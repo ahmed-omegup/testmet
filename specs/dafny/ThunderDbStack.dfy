@@ -215,6 +215,46 @@ module ThunderDbStack {
     else [ids[0]] + RemoveDocIdReference(ids[1..], id)
   }
 
+  lemma RemoveDocIdReferencePreservesExclusion(ids: seq<DocId>, id: DocId, excluded: DocId)
+    requires !ContainsId(ids, excluded)
+    ensures !ContainsId(RemoveDocIdReference(ids, id), excluded)
+    decreases |ids|
+  {
+    if |ids| > 0 {
+      var tail := ids[1..];
+      assert excluded != ids[0];
+      assert !ContainsId(tail, excluded);
+      RemoveDocIdReferencePreservesExclusion(tail, id, excluded);
+      if ids[0] == id {
+        assert RemoveDocIdReference(ids, id) == tail;
+      } else {
+        assert RemoveDocIdReference(ids, id) == [ids[0]] + RemoveDocIdReference(tail, id);
+      }
+    }
+  }
+
+  lemma RemoveDocIdReferencePreservesUniqueAndExcludesId(ids: seq<DocId>, id: DocId)
+    requires UniqueDocIds(ids)
+    ensures UniqueDocIds(RemoveDocIdReference(ids, id))
+    ensures !(id in RemoveDocIdReference(ids, id))
+    decreases |ids|
+  {
+    if |ids| > 0 {
+      var tail := ids[1..];
+      RemoveDocIdReferencePreservesUniqueAndExcludesId(tail, id);
+      if ids[0] == id {
+        assert RemoveDocIdReference(ids, id) == tail;
+      } else {
+        assert ids[0] != id;
+        assert RemoveDocIdReference(ids, id) == [ids[0]] + RemoveDocIdReference(tail, id);
+        assert UniqueDocIds(tail);
+        assert !ContainsId(tail, ids[0]);
+        RemoveDocIdReferencePreservesExclusion(tail, id, ids[0]);
+        assert !(ids[0] in RemoveDocIdReference(tail, id));
+      }
+    }
+  }
+
   function RemoveDocIdFrom(ids: seq<DocId>, id: DocId, index: nat): (result: seq<DocId>)
     requires index <= |ids|
     ensures RemoveDocIdFrom(ids, id, index) == ids[..index] + RemoveDocIdReference(ids[index..], id)

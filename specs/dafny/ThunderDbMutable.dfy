@@ -941,7 +941,15 @@ module ThunderDbMutable {
         }
       } else {
         this.store := RemoveStoredDoc(this.store, id);
-        this.docIds := RemoveDocId(this.docIds, id);
+        ghost var oldDocIds := this.docIds;
+        var removedDocIds := RemoveDocId(this.docIds, id);
+        this.docIds := removedDocIds;
+        if UniqueDocIds(oldDocIds) {
+          RemoveDocIdReferencePreservesUniqueAndExcludesId(oldDocIds, id);
+          assert this.docIds == RemoveDocIdReference(oldDocIds, id);
+          assert UniqueDocIds(this.docIds);
+          assert !(id in this.docIds);
+        }
       }
 
       ghost var branchStore := this.store;
