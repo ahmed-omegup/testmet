@@ -49,3 +49,16 @@ Benchmark details:
 Measured with `./specs/clean-dafny/run-clean-limit-400k.sh` using `specs/dafny-ts/CleanLimitMutablePerf400k.dfy`, a verification-independent mutable array/bucket runtime. `specs/dafny-ts/MutableDocumentIndexProof.dfy` separately verifies a small native mutable-index contract, but it does not prove this benchmark runtime. This benchmark avoided the immutable clean-engine store/treap copying that stalled in the proof-oriented 400k run. The eviction and retrieval summaries are not yet equivalent to the TypeScript implementation and must not be interpreted as end-to-end networked parity.
 
 The existing 1,651-event clean-engine benchmark remains a separate proof-oriented smoke/performance sample; it does not scale to this workload.
+
+
+## Dafny Mutable Engine Comparison
+
+Matched nominal workload: 400,000 seeded documents, 10,000 queries, five ticks of 70,000 updates, limit 50, density 10, seed 42, retrieval enabled, 3 GB RAM, 2 CPUs.
+
+| Implementation | Wall time | Matches | Evictions | Retrieval batches | Retrieval docs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TypeScript | 21.405 s total (19.133 s processing) | 319,092 | 437,463 | 246,112 | 866,982 |
+| Dafny, persistent query index (current) | 59.267 s | 318,708 | 438,288 | 255,803 | 938,030 |
+| Dafny, mutable query-index treap (reverted) | 101.944 s | 318,708 | 438,288 | 255,803 | 938,030 |
+
+The current Dafny run is about 2.77x slower than TypeScript; earlier persistent-index runs measured 55.696 s and 58.037 s. The mutable query-index experiment preserved Dafny's event totals but regressed runtime and was removed. These totals differ from TypeScript, so this is a nominal workload comparison, not full event parity. The bounded functional/mutable parity scenario passes with 311 events (258 matches, 353 evictions, 219 retrieval batches, 716 retrieval docs). Dafny verification reports 302 verified, 0 errors, but runtime hot-path methods annotated `{:verify false}` are not covered by those proofs.

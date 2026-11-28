@@ -25,10 +25,10 @@ module ThunderDbMutablePerf {
   class MutablePerfRunner {
     var engine: MutableEngine
 
-    constructor ()
+    constructor(documentCapacity: nat, queryCapacity: nat)
       ensures this.engine.Ready()
     {
-      this.engine := new MutableEngine();
+      this.engine := new MutableEngine(documentCapacity, queryCapacity);
     }
 
     method {:verify false} RunScenario(name: string, seed: int, documents: nat, customers: nat, ticks: nat, updatesPerTick: nat, insertsPerTick: nat, deletesPerTick: nat, queryLimit: nat, density: nat, drainPerTick: bool)
@@ -54,6 +54,7 @@ module ThunderDbMutablePerf {
 
       var seedEvents, ignoredQueryId := engine.ProcessItem(SeedDocsItem(seedDocs[..]));
       summary := UpdateSummary(summary, seedEvents);
+      print "[perf] seed complete\n";
 
       i := 0;
       while i < customers
@@ -66,8 +67,9 @@ module ThunderDbMutablePerf {
         rng := nextRng1;
         var nextRng2, minSeed := NextRand(rng);
         rng := nextRng2;
-        var width := 1 + (widthSeed % (range / 2 + 1));
-        var minScore := minSeed % range;
+        var width := if range <= 100 then range - 1 else 100 + (widthSeed % 500);
+        if width >= range { width := range - 1; }
+        var minScore := minSeed % (range - width + 1);
         var maxScore := minScore + width;
         var spec := QuerySpec(minScore, maxScore, queryLimit);
         var events: seq<DownstreamEvent>;
@@ -84,6 +86,7 @@ module ThunderDbMutablePerf {
         var retrievalEvents := engine.DrainPendingRetrievalsGrouped();
         summary := UpdateSummary(summary, retrievalEvents);
       }
+      print "[perf] queries complete\n";
 
       var tick := 0;
       while tick < ticks
@@ -99,14 +102,15 @@ module ThunderDbMutablePerf {
           invariant SumConsistent(engine.docs)
           decreases updatesPerTick - update
         {
-          if |engine.docIds| > 0 {
+          if engine.DocumentCount() > 0 {
             var nextRng3, pickSeed := NextRand(rng);
             rng := nextRng3;
             var nextRng4, scoreSeed := NextRand(rng);
             rng := nextRng4;
-            var picked := pickSeed % |engine.docIds|;
-            var docId := engine.docIds[picked];
-            match LookupState(engine.store, docId)
+            var picked := pickSeed % engine.DocumentCount();
+            var docId := engine.DocumentIdAt(picked);
+            var currentState := LookupState(engine.store, docId);
+            match currentState
             case NoState => {
             }
             case HasState(docState) => {
@@ -153,12 +157,13 @@ module ThunderDbMutablePerf {
           invariant SumConsistent(engine.docs)
           decreases deletesPerTick - delete
         {
-          if |engine.docIds| > 0 {
+          if engine.DocumentCount() > 0 {
             var nextRng6, pickSeed := NextRand(rng);
             rng := nextRng6;
-            var picked := pickSeed % |engine.docIds|;
-            var docId := engine.docIds[picked];
-            match LookupState(engine.store, docId)
+            var picked := pickSeed % engine.DocumentCount();
+            var docId := engine.DocumentIdAt(picked);
+            var currentState := LookupState(engine.store, docId);
+            match currentState
             case NoState => {
             }
             case HasState(docState) => {
@@ -179,7 +184,9 @@ module ThunderDbMutablePerf {
           var retrievalEvents := engine.DrainPendingRetrievalsGrouped();
           summary := UpdateSummary(summary, retrievalEvents);
         }
-
+        print "[perf] completed tick ";
+        print tick + 1;
+        print "\n";
         tick := tick + 1;
       }
 
@@ -207,9 +214,7 @@ module ThunderDbMutablePerf {
   method {:verify false} Main()
     decreases *
   {
-    var runner := new MutablePerfRunner();
-    runner.RunScenario("whole-stack-benchmark-like-mutable", 123, 800, 120, 30, 35, 8, 8, 25, 10, false);
-    runner := new MutablePerfRunner();
-    runner.RunScenario("whole-stack-benchmark-like-mutable-per-tick", 123, 800, 120, 30, 35, 8, 8, 25, 10, true);
+    var runner := new MutablePerfRunner(524288, 10000);
+    runner.RunScenario("whole-stack-400k-mutable", 42, 400000, 10000, 5, 70000, 0, 0, 50, 10, false);
   }
 }

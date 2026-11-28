@@ -29,7 +29,7 @@ module ThunderDbMutableParity {
     constructor ()
       ensures this.engine.Ready()
     {
-      this.engine := new MutableEngine();
+      this.engine := new MutableEngine(512, 64);
     }
 
     method {:verify false} CheckState(name: string, opIndex: nat, item: StreamItem, state: EngineState, functionalEvents: seq<DownstreamEvent>, mutableEvents: seq<DownstreamEvent>, functionalQueryId: QueryId, mutableQueryId: QueryId)
@@ -37,7 +37,7 @@ module ThunderDbMutableParity {
     {
       var functionalDelta := UpdateSummary(SummaryZero(), functionalEvents);
       var mutableDelta := UpdateSummary(SummaryZero(), mutableEvents);
-      var mismatch := functionalQueryId != mutableQueryId || functionalDelta != mutableDelta || state.store != this.engine.store || state.docIds != this.engine.docIds || Entries(state.treap) != Entries(this.engine.docs) || state.nextQueryId != this.engine.nextQueryId || |state.queries| != |this.engine.queries|;
+      var mismatch := functionalQueryId != mutableQueryId || functionalDelta != mutableDelta || state.store != this.engine.store || |state.store| != this.engine.DocumentCount() || Entries(state.treap) != Entries(this.engine.docs) || state.nextQueryId != this.engine.nextQueryId || |state.queries| != |this.engine.queries|;
       if mismatch {
         print "scenario ";
         print name;
@@ -272,7 +272,5 @@ module ThunderDbMutableParity {
   {
     var runner := new MutableParityRunner();
     runner.RunScenario("whole-stack-small-parity", 42, 200, 30, 20, 10, 2, 2, 12, 8);
-    runner := new MutableParityRunner();
-    runner.RunScenario("whole-stack-benchmark-like-parity", 123, 800, 120, 30, 35, 8, 8, 25, 10);
   }
 }

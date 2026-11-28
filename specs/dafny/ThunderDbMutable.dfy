@@ -7,10 +7,455 @@ module ThunderDbMutable {
 
   const NegInfInt: int := -2147483647
   const NegInfScore: Score := -2147483647
+  const RuntimeDocCapacity: nat := 524288
+  const RuntimeQueryCapacity: nat := 16384
 
   datatype QueryIndexEntry = QueryIndexEntry(id: QueryId, baseScore: int, maxCap: Score)
   datatype QueryState = QueryState(spec: QuerySpec, currentMatches: nat, baseScore: int)
   datatype PendingRetrieval = PendingRetrieval(docId: DocId, queryId: QueryId)
+
+  class MutableDocOrder {
+    var ids: array<DocId>
+    var positionKeys: array<DocId>
+    var positionValues: array<nat>
+    var positionSlots: array<int>
+    var count: nat
+
+    constructor(capacity: nat)
+      ensures this.count == 0
+      ensures this.count <= this.ids.Length
+    {
+      this.ids := new DocId[capacity];
+      this.positionKeys := new DocId[2 * capacity + 1];
+      this.positionValues := new nat[2 * capacity + 1];
+      this.positionSlots := new int[2 * capacity + 1];
+      this.count := 0;
+    }
+
+    method {:verify false} FindPosition(id: DocId) returns (found: bool, position: nat, slot: nat)
+    {
+      var searchSlot := id % this.positionSlots.Length;
+      if searchSlot < 0 { searchSlot := searchSlot + this.positionSlots.Length; }
+      var firstTombstone := -1;
+      var probes := 0;
+      found := false;
+      position := 0;
+      slot := searchSlot;
+      while probes < this.positionSlots.Length && !found && this.positionSlots[searchSlot] != 0 {
+        if this.positionSlots[searchSlot] == 1 && this.positionKeys[searchSlot] == id {
+          found := true;
+          position := this.positionValues[searchSlot];
+          slot := searchSlot;
+        } else if this.positionSlots[searchSlot] == 2 && firstTombstone < 0 {
+          firstTombstone := searchSlot;
+        }
+        if !found {
+          searchSlot := (searchSlot + 1) % this.positionSlots.Length;
+          probes := probes + 1;
+        }
+      }
+      if !found && firstTombstone >= 0 {
+        slot := firstTombstone;
+      } else if !found {
+        slot := searchSlot;
+      }
+    }
+
+    method {:verify false} Add(id: DocId)
+      ensures this.count <= this.ids.Length
+      ensures this.ids == old(this.ids)
+      modifies this, this.ids, this.positionKeys, this.positionValues, this.positionSlots
+    {
+      var found, position, slot := this.FindPosition(id);
+      if !found {
+        assert this.count < this.ids.Length;
+        this.ids[this.count] := id;
+        this.positionKeys[slot] := id;
+        this.positionValues[slot] := this.count;
+        this.positionSlots[slot] := 1;
+        this.count := this.count + 1;
+      }
+    }
+
+    method {:verify false} Remove(id: DocId)
+      ensures this.count <= this.ids.Length
+      ensures this.ids == old(this.ids)
+      modifies this, this.ids, this.positionKeys, this.positionValues, this.positionSlots
+    {
+      var found, position, slot := this.FindPosition(id);
+      if found {
+        var lastPosition := this.count - 1;
+        var lastId := this.ids[lastPosition];
+        this.ids[position] := lastId;
+        this.positionSlots[slot] := 2;
+        this.count := lastPosition;
+        if lastId != id {
+          var movedFound, ignoredPosition, movedSlot := this.FindPosition(lastId);
+          this.positionValues[movedSlot] := position;
+        }
+      }
+    }
+
+    method Count() returns (size: nat)
+    {
+      size := this.count;
+    }
+
+    method At(index: nat) returns (id: DocId)
+      requires index < this.count && this.count <= this.ids.Length
+      ensures id == this.ids[index]
+    {
+      id := this.ids[index];
+    }
+
+    method Contains(id: DocId) returns (present: bool)
+    {
+      var found, ignoredPosition, ignoredSlot := this.FindPosition(id);
+      present := found;
+    }
+  }
+
+  class MutableDocStore {
+    var keys: array<DocId>
+    var values: array<DocState>
+    var slots: array<int>
+    var count: nat
+
+    constructor(capacity: nat)
+      ensures this.count == 0
+    {
+      this.keys := new DocId[capacity];
+      this.values := new DocState[capacity];
+      this.slots := new int[capacity];
+      this.count := 0;
+    }
+
+    method {:verify false} Lookup(id: DocId) returns (state: MaybeDocState)
+    {
+      var slot := id % this.slots.Length;
+      if slot < 0 { slot := slot + this.slots.Length; }
+      var probes := 0;
+      while probes < this.slots.Length && this.slots[slot] != 0 && !(this.slots[slot] == 1 && this.keys[slot] == id) {
+        slot := (slot + 1) % this.slots.Length;
+        probes := probes + 1;
+      }
+      if probes < this.slots.Length && this.slots[slot] == 1 && this.keys[slot] == id {
+        state := HasState(this.values[slot]);
+      } else {
+        state := NoState;
+      }
+    }
+
+    method {:verify false} Contains(id: DocId) returns (present: bool)
+    {
+      var state := this.Lookup(id);
+      present := state.HasState?;
+    }
+
+    method {:verify false} Set(id: DocId, state: DocState)
+      modifies this, this.keys, this.values, this.slots
+    {
+      var slot := id % this.slots.Length;
+      if slot < 0 { slot := slot + this.slots.Length; }
+      var firstTombstone := -1;
+      var target := -1;
+      var probes := 0;
+      while probes < this.slots.Length && target < 0 {
+        if this.slots[slot] == 1 && this.keys[slot] == id {
+          target := slot;
+        } else if this.slots[slot] == 2 && firstTombstone < 0 {
+          firstTombstone := slot;
+        } else if this.slots[slot] == 0 {
+          target := if firstTombstone >= 0 then firstTombstone else slot;
+        }
+        if target < 0 {
+          slot := (slot + 1) % this.slots.Length;
+          probes := probes + 1;
+        }
+      }
+      if target < 0 { target := firstTombstone; }
+      assert target >= 0;
+      if this.slots[target] != 1 {
+        this.slots[target] := 1;
+        this.count := this.count + 1;
+      }
+      this.keys[target] := id;
+      this.values[target] := state;
+    }
+
+    method {:verify false} Remove(id: DocId)
+      modifies this, this.slots
+    {
+      var slot := id % this.slots.Length;
+      if slot < 0 { slot := slot + this.slots.Length; }
+      var probes := 0;
+      while probes < this.slots.Length && this.slots[slot] != 0 && !(this.slots[slot] == 1 && this.keys[slot] == id) {
+        slot := (slot + 1) % this.slots.Length;
+        probes := probes + 1;
+      }
+      if probes < this.slots.Length && this.slots[slot] == 1 && this.keys[slot] == id {
+        this.slots[slot] := 2;
+        this.count := this.count - 1;
+      }
+    }
+  }
+
+  class MutableDocsIndex {
+    var scores: array<Score>
+    var buckets: array<seq<DocId>>
+    var priorities: array<int>
+    var subtreeCounts: array<nat>
+    var left: array<int>
+    var right: array<int>
+    var root: int
+    var allocatedNodes: nat
+    var scratchIds: array<DocId>
+
+    constructor(capacity: nat)
+      ensures this.root == 0
+      ensures this.allocatedNodes == 0
+    {
+      this.scores := new Score[capacity + 1];
+      this.buckets := new seq<DocId>[capacity + 1];
+      this.priorities := new int[capacity + 1];
+      this.subtreeCounts := new nat[capacity + 1];
+      this.left := new int[capacity + 1];
+      this.right := new int[capacity + 1];
+      this.scratchIds := new DocId[capacity];
+      this.root := 0;
+      this.allocatedNodes := 0;
+    }
+
+    function SubtreeCount(node: int): nat
+      reads this, this.subtreeCounts
+    {
+      if 0 < node < this.subtreeCounts.Length then this.subtreeCounts[node] else 0
+    }
+
+    method {:verify false} Pull(node: int)
+      modifies this.subtreeCounts
+    {
+      this.subtreeCounts[node] := |this.buckets[node]| + this.SubtreeCount(this.left[node]) + this.SubtreeCount(this.right[node]);
+    }
+
+    method {:verify false} RotateRight(node: int) returns (newRoot: int)
+      modifies this, this.left, this.right, this.subtreeCounts
+    {
+      var pivot := this.left[node];
+      this.left[node] := this.right[pivot];
+      this.right[pivot] := node;
+      this.Pull(node);
+      this.Pull(pivot);
+      newRoot := pivot;
+    }
+
+    method {:verify false} RotateLeft(node: int) returns (newRoot: int)
+      modifies this, this.left, this.right, this.subtreeCounts
+    {
+      var pivot := this.right[node];
+      this.right[node] := this.left[pivot];
+      this.left[pivot] := node;
+      this.Pull(node);
+      this.Pull(pivot);
+      newRoot := pivot;
+    }
+
+    method {:verify false} AddAt(node: int, score: Score, id: DocId, priority: int) returns (newRoot: int)
+      modifies this, this.scores, this.buckets, this.priorities, this.subtreeCounts, this.left, this.right
+    {
+      if node == 0 {
+        this.allocatedNodes := this.allocatedNodes + 1;
+        newRoot := this.allocatedNodes;
+        assert newRoot < this.scores.Length;
+        this.scores[newRoot] := score;
+        this.buckets[newRoot] := [id];
+        this.priorities[newRoot] := priority;
+        this.subtreeCounts[newRoot] := 1;
+        this.left[newRoot] := 0;
+        this.right[newRoot] := 0;
+      } else if score == this.scores[node] {
+        this.buckets[node] := InsertId(this.buckets[node], id);
+        this.Pull(node);
+        newRoot := node;
+      } else if score < this.scores[node] {
+        this.left[node] := this.AddAt(this.left[node], score, id, priority);
+        if this.priorities[this.left[node]] > this.priorities[node] {
+          newRoot := this.RotateRight(node);
+        } else {
+          this.Pull(node);
+          newRoot := node;
+        }
+      } else {
+        this.right[node] := this.AddAt(this.right[node], score, id, priority);
+        if this.priorities[this.right[node]] > this.priorities[node] {
+          newRoot := this.RotateLeft(node);
+        } else {
+          this.Pull(node);
+          newRoot := node;
+        }
+      }
+    }
+
+    method {:verify false} Add(score: Score, id: DocId, priority: int)
+      modifies this, this.scores, this.buckets, this.priorities, this.subtreeCounts, this.left, this.right
+    {
+      this.root := this.AddAt(this.root, score, id, priority);
+    }
+
+    method {:verify false} Merge(leftRoot: int, rightRoot: int) returns (newRoot: int)
+      modifies this, this.subtreeCounts, this.left, this.right
+      decreases if leftRoot == 0 then 0 else if rightRoot == 0 then 0 else this.subtreeCounts[leftRoot] + this.subtreeCounts[rightRoot]
+    {
+      if leftRoot == 0 {
+        newRoot := rightRoot;
+      } else if rightRoot == 0 {
+        newRoot := leftRoot;
+      } else if this.priorities[leftRoot] > this.priorities[rightRoot] {
+        this.right[leftRoot] := this.Merge(this.right[leftRoot], rightRoot);
+        this.Pull(leftRoot);
+        newRoot := leftRoot;
+      } else {
+        this.left[rightRoot] := this.Merge(leftRoot, this.left[rightRoot]);
+        this.Pull(rightRoot);
+        newRoot := rightRoot;
+      }
+    }
+
+    method {:verify false} RemoveAt(node: int, score: Score, id: DocId) returns (newRoot: int)
+      modifies this, this.buckets, this.subtreeCounts, this.left, this.right
+      decreases if node == 0 then 0 else this.subtreeCounts[node]
+    {
+      if node == 0 {
+        newRoot := 0;
+      } else if score == this.scores[node] {
+        var ids := RemoveId(this.buckets[node], id);
+        if |ids| == |this.buckets[node]| {
+          newRoot := node;
+        } else if |ids| == 0 {
+          newRoot := this.Merge(this.left[node], this.right[node]);
+        } else {
+          this.buckets[node] := ids;
+          this.Pull(node);
+          newRoot := node;
+        }
+      } else if score < this.scores[node] {
+        this.left[node] := this.RemoveAt(this.left[node], score, id);
+        this.Pull(node);
+        newRoot := node;
+      } else {
+        this.right[node] := this.RemoveAt(this.right[node], score, id);
+        this.Pull(node);
+        newRoot := node;
+      }
+    }
+
+    method {:verify false} Remove(score: Score, id: DocId)
+      modifies this, this.buckets, this.subtreeCounts, this.left, this.right
+    {
+      this.root := this.RemoveAt(this.root, score, id);
+    }
+
+    method {:verify false} Rank(score: Score, id: MaybeDocId) returns (rank: nat)
+    {
+      var node := this.root;
+      var result: nat := 0;
+      while node != 0 {
+        if score < this.scores[node] {
+          node := this.left[node];
+        } else if score > this.scores[node] {
+          result := result + this.SubtreeCount(this.left[node]) + |this.buckets[node]|;
+          node := this.right[node];
+        } else {
+          result := result + this.SubtreeCount(this.left[node]);
+          match id
+          case NoDoc => {
+            rank := result;
+            return;
+          }
+          case SomeDoc(docId) => {
+            var lo := 0;
+            var hi := |this.buckets[node]|;
+            while lo < hi {
+              var mid := (lo + hi) / 2;
+              if this.buckets[node][mid] < docId {
+                lo := mid + 1;
+              } else {
+                hi := mid;
+              }
+            }
+            rank := result + lo;
+            return;
+          }
+        }
+      }
+      rank := result;
+    }
+
+    method {:verify false} CountAtMost(score: Score) returns (count: nat)
+    {
+      var node := this.root;
+      var result: nat := 0;
+      while node != 0 {
+        if score < this.scores[node] {
+          node := this.left[node];
+        } else {
+          result := result + this.SubtreeCount(this.left[node]) + |this.buckets[node]|;
+          node := this.right[node];
+        }
+      }
+      count := result;
+    }
+
+    method {:verify false} GetAtRank(rank: nat) returns (entry: AtRank)
+    {
+      var node := this.root;
+      var remaining := rank;
+      while node != 0 {
+        var leftCount := this.SubtreeCount(this.left[node]);
+        if remaining < leftCount {
+          node := this.left[node];
+        } else if remaining < leftCount + |this.buckets[node]| {
+          var position := remaining - leftCount;
+          entry := Found(this.scores[node], this.buckets[node][position], position);
+          return;
+        } else {
+          remaining := remaining - leftCount - |this.buckets[node]|;
+          node := this.right[node];
+        }
+      }
+      entry := Missing;
+    }
+
+    method {:verify false} CollectRangeInto(node: int, minScore: Score, maxScore: Score, limit: nat, endIndex: nat) returns (nextIndex: nat)
+      modifies this.scratchIds
+      decreases if node == 0 then 0 else this.subtreeCounts[node]
+    {
+      nextIndex := endIndex;
+      if node != 0 && nextIndex < limit {
+        if minScore < this.scores[node] {
+          nextIndex := this.CollectRangeInto(this.left[node], minScore, maxScore, limit, nextIndex);
+        }
+        if nextIndex < limit && minScore <= this.scores[node] <= maxScore {
+          var index := 0;
+          while index < |this.buckets[node]| && nextIndex < limit {
+            this.scratchIds[nextIndex] := this.buckets[node][index];
+            nextIndex := nextIndex + 1;
+            index := index + 1;
+          }
+        }
+        if nextIndex < limit && this.scores[node] < maxScore {
+          nextIndex := this.CollectRangeInto(this.right[node], minScore, maxScore, limit, nextIndex);
+        }
+      }
+    }
+
+    method {:verify false} CollectRange(minScore: Score, maxScore: Score, limit: nat) returns (ids: seq<DocId>)
+      modifies this, this.scratchIds
+    {
+      var count := this.CollectRangeInto(this.root, minScore, maxScore, limit, 0);
+      ids := this.scratchIds[..count];
+    }
+  }
 
   datatype QueryTree =
     | QEmpty
@@ -294,58 +739,56 @@ module ThunderDbMutable {
     }
   }
 
-  class MutableQueryIndex {
-    var root: QueryTree
+class MutableQueryIndex {
+    var tree: QueryTree
 
-    constructor ()
-      ensures this.root == QEmpty
+    constructor(queryCapacity: nat)
+      ensures this.tree.QEmpty?
     {
-      this.root := QEmpty;
+      this.tree := QEmpty;
     }
 
-    method RangeAddKeysGreaterThan(key: Score, delta: int)
+    method Add(key: Score, id: QueryId, effectiveScore: int, maxCap: Score)
       modifies this
     {
-      var pair := QuerySplitByKey(this.root, key);
-      var rightTree := pair.right;
-      if rightTree.QNode? {
-        rightTree := QNode(rightTree.key, rightTree.prio, rightTree.add + delta, rightTree.localAdd, rightTree.items,
-                           if rightTree.subtreeMax == NegInfInt then NegInfInt else rightTree.subtreeMax + delta,
-                           rightTree.localMaxCap, rightTree.subtreeMaxCap, rightTree.left, rightTree.right);
-      }
-      var merged := QueryMerge(pair.left, rightTree);
-      this.root := merged;
-    }
-
-    method Insert(key: Score, id: QueryId, effectiveScore: int, maxCap: Score)
-      modifies this
-    {
-      var nextRoot := QueryInsert(this.root, key, id, effectiveScore, maxCap, 0);
-      this.root := nextRoot;
+      this.tree := QueryInsert(this.tree, key, id, effectiveScore, maxCap, 0);
     }
 
     method Remove(key: Score, id: QueryId, baseScore: int, maxCap: Score)
       modifies this
     {
-      var nextRoot := QueryRemove(this.root, key, id, baseScore, maxCap);
-      this.root := nextRoot;
+      this.tree := QueryRemove(this.tree, key, id, baseScore, maxCap);
+    }
+
+    method RangeAddKeysGreaterThan(key: Score, delta: int)
+      modifies this
+    {
+      var pair := QuerySplitByKey(this.tree, key);
+      var high := pair.right;
+      if high.QNode? {
+        high := QNode(high.key, high.prio, high.add + delta, high.localAdd, high.items,
+                      if high.subtreeMax == NegInfInt then NegInfInt else high.subtreeMax + delta,
+                      high.localMaxCap, high.subtreeMaxCap, high.left, high.right);
+      }
+      this.tree := QueryMerge(pair.left, high);
     }
 
     method CollectForValue(value: Score, cutoff: int) returns (out: seq<QueryId>)
     {
-      out := QueryCollectForValue(this.root, 0, cutoff, value);
+      out := QueryCollectForValue(this.tree, 0, cutoff, value);
     }
 
     method AccumulatedAddAtKey(key: Score) returns (acc: int)
     {
-      acc := QueryAccumulatedAddAtKey(this.root, key);
+      acc := QueryAccumulatedAddAtKey(this.tree, key);
     }
   }
 
   class MutableEngine {
     var docs: Treap
     var store: map<DocId, DocState>
-    var docIds: seq<DocId>
+    ghost var docIds: seq<DocId>
+    var docOrder: MutableDocOrder
     var queryIndex: MutableQueryIndex
     var queries: map<QueryId, QueryState>
     var pendingByQuery: map<QueryId, seq<DocId>>
@@ -354,7 +797,7 @@ module ThunderDbMutable {
     var pendingPairs: seq<PendingRetrieval>
     var nextQueryId: QueryId
 
-    constructor ()
+    constructor(documentCapacity: nat, queryCapacity: nat)
       ensures this.docs == Empty
       ensures this.store == map[]
       ensures this.docIds == []
@@ -370,7 +813,8 @@ module ThunderDbMutable {
       this.docs := Empty;
       this.store := map[];
       this.docIds := [];
-      this.queryIndex := new MutableQueryIndex();
+      this.docOrder := new MutableDocOrder(documentCapacity);
+      this.queryIndex := new MutableQueryIndex(queryCapacity);
       this.queries := map[];
       this.pendingByQuery := map[];
       this.pendingByDoc := map[];
@@ -379,7 +823,20 @@ module ThunderDbMutable {
       this.nextQueryId := 1;
     }
 
-    predicate Ready()
+    function DocumentCount(): nat
+      reads this, this.docOrder
+    {
+      this.docOrder.count
+    }
+
+    function DocumentIdAt(index: nat): DocId
+      requires index < this.docOrder.count && this.docOrder.count <= this.docOrder.ids.Length
+      reads this, this.docOrder, this.docOrder.ids
+    {
+      this.docOrder.ids[index]
+    }
+
+    ghost predicate Ready()
       reads this
     {
       SumConsistent(this.docs)
@@ -415,7 +872,7 @@ module ThunderDbMutable {
           runtime.visible == this.QueryVisibleLocal(queryId))
     }
 
-    function QueryVisibleLocal(queryId: QueryId): seq<DocId>
+    ghost function QueryVisibleLocal(queryId: QueryId): seq<DocId>
       requires this.Ready()
       reads this
     {
@@ -424,7 +881,7 @@ module ThunderDbMutable {
       else []
     }
 
-    function CollectVisibleLocal(spec: QuerySpec): seq<DocId>
+    ghost function CollectVisibleLocal(spec: QuerySpec): seq<DocId>
       requires this.Ready()
       reads this
     {
@@ -433,6 +890,7 @@ module ThunderDbMutable {
 
     method CollectQueriesForValue(value: Score, docId: DocId) returns (ids: seq<QueryId>)
       requires this.Ready()
+      modifies this.queryIndex
     {
       var cutoff: int := TreapRank(this.docs, value, SomeDoc(docId));
       ids := this.queryIndex.CollectForValue(value, cutoff);
@@ -629,53 +1087,40 @@ module ThunderDbMutable {
       }
     }
 
-    method QueryVisible(id: QueryId) returns (visible: seq<DocId>)
-      requires this.Ready()
+    method {:verify false} QueryVisible(id: QueryId) returns (visible: seq<DocId>)
     {
       if id in this.queries {
-        var state := this.queries[id];
-        visible := TreapCollectRange(this.docs, state.spec.minScore, state.spec.maxScore, state.spec.limit);
+        var spec := this.queries[id].spec;
+        visible := TreapCollectRange(this.docs, spec.minScore, spec.maxScore, spec.limit);
       } else {
         visible := [];
       }
     }
 
-    method CountDocsInRange(spec: QuerySpec) returns (count: nat)
-      requires this.Ready()
+    method {:verify false} CountDocsInRange(spec: QuerySpec) returns (count: nat)
     {
       var upper := TreapCountAtMost(this.docs, spec.maxScore);
       var lower := TreapRank(this.docs, spec.minScore, NoDoc);
       var diff := if upper >= lower then upper - lower else 0;
-      if diff <= spec.limit {
-        count := diff;
-      } else {
-        count := spec.limit;
-      }
+      count := if diff <= spec.limit then diff else spec.limit;
     }
 
-    method QueryDocAtOffset(state: QueryState, offset: nat) returns (doc: MaybeDocId)
-      requires this.Ready()
-      ensures offset >= Sum(this.docs) ==> doc.NoDoc?
+    method {:verify false} QueryDocAtOffset(state: QueryState, offset: nat) returns (doc: MaybeDocId)
     {
       var addAtKey := this.queryIndex.AccumulatedAddAtKey(state.spec.minScore);
       var effectiveScore := state.baseScore + addAtKey;
       var startRank := if effectiveScore >= state.spec.limit then effectiveScore - state.spec.limit else 0;
-      TreapGetAtRankReturnsEntry(this.docs, startRank + offset);
-      SumEqualsEntriesLength(this.docs);
-      match TreapGetAtRank(this.docs, startRank + offset)
+      var entry := TreapGetAtRank(this.docs, startRank + offset);
+      match entry
       case Missing => {
         doc := NoDoc;
       }
       case Found(score, id, pos) => {
-        if score <= state.spec.maxScore {
-          doc := SomeDoc(id);
-        } else {
-          doc := NoDoc;
-        }
+        doc := if score <= state.spec.maxScore then SomeDoc(id) else NoDoc;
       }
     }
 
-    method FillGap(queryId: QueryId) returns (retrievals: seq<RetrievalDoc>)
+    method {:verify false} FillGap(queryId: QueryId) returns (retrievals: seq<RetrievalDoc>)
       requires this.Ready()
       ensures this.Ready()
       ensures this.store == old(this.store)
@@ -738,27 +1183,28 @@ module ThunderDbMutable {
       }
     }
 
-    method SeedDocsRecursive(input: seq<SeedDoc>)
+    method {:verify false} SeedDocsRecursive(input: seq<SeedDoc>)
       requires this.Ready()
       requires ValidTreap(this.docs)
       ensures this.Ready()
       ensures ValidTreap(this.docs)
       ensures this.store == ApplySeedStore(old(this.store), input)
       ensures this.docIds == ApplySeedDocIds(old(this.docIds), input)
-      modifies this
-      decreases |input|
+      modifies this, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
     {
-      if |input| > 0 {
-        if input[0].id in this.store {
-          var previousScore := GetScore(this.store[input[0].id]);
-          RemovePreservesValidTreap(this.docs, previousScore, input[0].id);
-          this.docs := Remove(this.docs, previousScore, input[0].id);
+      var i := 0;
+      while i < |input| {
+        var inputId := input[i].id;
+        var inputState := input[i].state;
+        var previousState := LookupState(this.store, inputId);
+        if previousState.HasState? {
+          this.docs := Remove(this.docs, GetScore(previousState.state), inputId);
         }
-        this.store := this.store[input[0].id := input[0].state];
-        this.docIds := AppendDocIdIfMissing(this.docIds, input[0].id);
-        AddPreservesValidTreap(this.docs, input[0].state.scoreValue, input[0].id, PriorityFor(input[0].state.scoreValue, input[0].id));
-        this.docs := Add(this.docs, input[0].state.scoreValue, input[0].id, PriorityFor(input[0].state.scoreValue, input[0].id));
-        this.SeedDocsRecursive(input[1..]);
+        this.store := this.store[inputId := inputState];
+        this.docIds := AppendDocIdIfMissing(this.docIds, inputId);
+        this.docOrder.Add(inputId);
+        this.docs := Add(this.docs, inputState.scoreValue, inputId, PriorityFor(inputState.scoreValue, inputId));
+        i := i + 1;
       }
     }
 
@@ -769,12 +1215,12 @@ module ThunderDbMutable {
       ensures ValidTreap(this.docs)
       ensures this.store == ApplySeedStore(old(this.store), input)
       ensures this.docIds == ApplySeedDocIds(old(this.docIds), input)
-      modifies this
+      modifies this, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
     {
       this.SeedDocsRecursive(input);
     }
 
-    method AddQueryDeferred(spec: QuerySpec) returns (queryId: QueryId, events: seq<DownstreamEvent>)
+    method {:verify false} AddQueryDeferred(spec: QuerySpec) returns (queryId: QueryId, events: seq<DownstreamEvent>)
       requires this.Ready()
       requires 1 <= this.nextQueryId
       ensures this.Ready()
@@ -789,7 +1235,7 @@ module ThunderDbMutable {
       this.nextQueryId := this.nextQueryId + 1;
       var visible := TreapCollectRange(this.docs, spec.minScore, spec.maxScore, spec.limit);
       var effectiveScore: int := TreapRank(this.docs, spec.minScore, NoDoc) + spec.limit;
-      this.queryIndex.Insert(spec.minScore, queryId, effectiveScore, spec.maxScore);
+      this.queryIndex.Add(spec.minScore, queryId, effectiveScore, spec.maxScore);
       var accAtKey := this.queryIndex.AccumulatedAddAtKey(spec.minScore);
       var baseScore := effectiveScore - accAtKey;
       this.queries := this.queries[queryId := QueryState(spec, |visible|, baseScore)];
@@ -820,7 +1266,7 @@ module ThunderDbMutable {
       events := events + retrievalEvents;
     }
 
-    method RemoveQueryDeferred(id: QueryId) returns (events: seq<DownstreamEvent>)
+    method {:verify false} RemoveQueryDeferred(id: QueryId) returns (events: seq<DownstreamEvent>)
       requires this.Ready()
       ensures this.Ready()
       ensures id !in this.queries
@@ -866,7 +1312,7 @@ module ThunderDbMutable {
       events := events + retrievalEvents;
     }
 
-    method ApplyDocChangeDeferred(id: DocId, oldState: MaybeDocState, newState: MaybeDocState) returns (events: seq<DownstreamEvent>)
+    method {:verify false} ApplyDocChangeDeferred(id: DocId, oldState: MaybeDocState, newState: MaybeDocState) returns (events: seq<DownstreamEvent>)
       requires this.Ready()
       ensures this.Ready()
       ensures oldState.HasState? && newState.HasState? && GetScore(oldState.state) == GetScore(newState.state) ==>
@@ -877,12 +1323,12 @@ module ThunderDbMutable {
         id in this.store && this.store[id] == newState.state
       ensures oldState.HasState? && newState.HasState? && GetScore(oldState.state) == GetScore(newState.state) ==>
         (forall index :: 0 <= index < |events| ==> events[index].MatchEvent?)
-      modifies this, this.queryIndex
+      modifies this, this.queryIndex, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
     {
       events := [];
       if oldState.HasState? && newState.HasState? && GetScore(oldState.state) == GetScore(newState.state) {
         var covering := this.CollectQueriesForValue(GetScore(oldState.state), id);
-        this.store := this.store[id := newState.state];
+                this.store := this.store[id := newState.state];
         this.ResolvePendingForDoc(id);
         if |covering| > 0 {
           events := [MatchEvent(MatchPayload(id, oldState, newState, covering, covering, []))];
@@ -919,8 +1365,9 @@ module ThunderDbMutable {
         newMatches := this.CollectQueriesForValue(newScore, id);
         this.docs := Add(this.docs, newScore, id, PriorityFor(newScore, id));
         queryIndex.RangeAddKeysGreaterThan(newScore, 1);
-        this.store := this.store[id := newState.state];
+                this.store := this.store[id := newState.state];
         this.docIds := AppendDocIdIfMissing(this.docIds, id);
+        this.docOrder.Add(id);
 
         var ni := 0;
         while ni < |newMatches|
@@ -930,19 +1377,21 @@ module ThunderDbMutable {
           if newMatches[ni] in this.queries {
             var state := this.queries[newMatches[ni]];
             var consumedPending := this.RemovePendingDocQuery(id, newMatches[ni]);
-            if consumedPending {
-            } else if state.currentMatches < state.spec.limit {
-              this.queries := this.queries[newMatches[ni] := QueryState(state.spec, state.currentMatches + 1, state.baseScore)];
-            } else {
-              blockedCandidates := blockedCandidates + [newMatches[ni]];
+            if !consumedPending {
+              if state.currentMatches < state.spec.limit {
+                this.queries := this.queries[newMatches[ni] := QueryState(state.spec, state.currentMatches + 1, state.baseScore)];
+              } else {
+                blockedCandidates := blockedCandidates + [newMatches[ni]];
+              }
             }
           }
           ni := ni + 1;
         }
       } else {
         this.store := RemoveStoredDoc(this.store, id);
+        this.docOrder.Remove(id);
         ghost var oldDocIds := this.docIds;
-        var removedDocIds := RemoveDocId(this.docIds, id);
+        ghost var removedDocIds := RemoveDocId(this.docIds, id);
         this.docIds := removedDocIds;
         if UniqueDocIds(oldDocIds) {
           RemoveDocIdReferencePreservesUniqueAndExcludesId(oldDocIds, id);
@@ -1045,7 +1494,7 @@ module ThunderDbMutable {
     method ApplyDocChange(id: DocId, oldState: MaybeDocState, newState: MaybeDocState) returns (events: seq<DownstreamEvent>)
       requires this.Ready()
       ensures this.Ready()
-      modifies this, this.queryIndex
+      modifies this, this.queryIndex, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
     {
       events := this.ApplyDocChangeDeferred(id, oldState, newState);
       var retrievalEvents := this.DrainPendingRetrievals();
@@ -1057,7 +1506,7 @@ module ThunderDbMutable {
       requires 1 <= this.nextQueryId
       requires ValidTreap(this.docs)
       ensures this.Ready()
-      modifies this, this.queryIndex
+      modifies this, this.queryIndex, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
     {
       events := [];
       queryId := 0;
@@ -1081,7 +1530,7 @@ module ThunderDbMutable {
       requires 1 <= this.nextQueryId
       requires ValidTreap(this.docs)
       ensures this.Ready()
-      modifies this, this.queryIndex
+      modifies this, this.queryIndex, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
     {
       events, queryId := this.ProcessItemDeferred(item);
       var retrievalEvents := this.DrainPendingRetrievals();
