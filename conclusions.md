@@ -62,3 +62,15 @@ Matched nominal workload: 400,000 seeded documents, 10,000 queries, five ticks o
 | Dafny, mutable query-index treap (reverted) | 101.944 s | 318,708 | 438,288 | 255,803 | 938,030 |
 
 The current Dafny run is about 2.77x slower than TypeScript; earlier persistent-index runs measured 55.696 s and 58.037 s. The mutable query-index experiment preserved Dafny's event totals but regressed runtime and was removed. These totals differ from TypeScript, so this is a nominal workload comparison, not full event parity. The bounded functional/mutable parity scenario passes with 311 events (258 matches, 353 evictions, 219 retrieval batches, 716 retrieval docs). Dafny verification reports 302 verified, 0 errors, but runtime hot-path methods annotated `{:verify false}` are not covered by those proofs.
+
+
+## Shared-Trace Replay
+
+The TS generator wrote one JSONL input (`185` batch records, `360,098` expanded stream items; SHA-256 `fdac125cbed178e5cb8b166a495252124fc6d4674081eaef0157b28a9289ed13`). Both engines loaded that file before timing under 3 GB / 2 CPU limits. TS used Node 24.22.3; Dafny used the Release C# build from Dafny 4.11.
+
+| Engine | Timed replay | Matches | Evictions | Retrieval batches | Retrieval docs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TypeScript | 17.877 s | 319,092 | 437,463 | 245,904 | 868,314 |
+| Dafny MutableEngine | 36.940 s | 319,092 | 437,463 | 256,377 | 937,380 |
+
+Dafny was 2.07x slower on this exact input. Match and eviction totals agree; retrieval batch/document totals do not, so this is not full event parity. TS uses its asynchronous retrieval worker while Dafny drains retrievals synchronously per item. File parsing and Dafny item construction are outside the timed interval. Reproduce with [`run-mutable-trace-benchmark.sh`](specs/dafny/run-mutable-trace-benchmark.sh); the TS CLI supports `PERF_TRACE_WRITE` and `PERF_TRACE_INPUT`.

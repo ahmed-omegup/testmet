@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import { createWriteStream, readFileSync } from 'node:fs';
 import net from 'node:net';
 import readline from 'node:readline';
 import { once } from 'node:events';
@@ -226,15 +227,52 @@ const buildEvents = function* (): Generator<WireStreamItem> {
   if (!debugEvictions) if (!debugEvictions) console.log(`[perf] ${nbEvents} events processing took ${(end - upStart).toFixed(2)} ms`);
 };
 
+async function writeTrace(filePath: string): Promise<void> {
+  const output = createWriteStream(filePath, { encoding: 'utf8' });
+  for (const item of buildEvents()) {
+    if (!output.write(`${JSON.stringify(item)}\n`)) await once(output, 'drain');
+  }
+  output.end();
+  await once(output, 'finish');
+}
+
+function readTrace(filePath: string): WireStreamItem[] {
+  return readFileSync(filePath, 'utf8')
+    .split(/\r?\n/)
+    .filter(line => line.length > 0)
+    .map(line => JSON.parse(line) as WireStreamItem);
+}
+
+function countTraceItems(items: WireStreamItem[]): number {
+  return items.reduce((count, item) => {
+    switch (item.kind) {
+      case 'seed-docs': return count + 1;
+      case 'query-adds': return count + item.specs.length;
+      case 'query-removes': return count + item.ids.length;
+      case 'doc-changes': return count + item.changes.length;
+    }
+  }, 0);
+}
+
 const formatNumber = (value: number) => value.toLocaleString('en-US');
 
 async function main() {
   if (!debugEvictions) console.log('[perf] configuration:', config);
 
-  const events = buildEvents();
+  const traceOutput = process.env.PERF_TRACE_WRITE;
+  if (traceOutput) {
+    await writeTrace(traceOutput);
+    console.log(`[perf] wrote trace ${traceOutput}`);
+    return;
+  }
+
+  const traceInput = process.env.PERF_TRACE_INPUT;
+  const traceEvents = traceInput ? readTrace(traceInput) : undefined;
+  const events = traceEvents ?? buildEvents();
   const seedEventCount = Math.ceil(config.documents / SEED_BATCH_SIZE);
-  const nbEvents = config.duration * (config.updatesPerTick + config.insertsPerTick + config.deletesPerTick)
+  const generatedItemCount = config.duration * (config.updatesPerTick + config.insertsPerTick + config.deletesPerTick)
     + seedEventCount + config.customers;
+  const nbEvents = traceEvents ? countTraceItems(traceEvents) : generatedItemCount;
   if (!debugEvictions) console.log(`[perf] generated ${formatNumber(nbEvents)} stream items`);
 
   let summary: WorkerRunSummary;
