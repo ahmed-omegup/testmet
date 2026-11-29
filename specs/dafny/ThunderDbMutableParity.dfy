@@ -73,11 +73,26 @@ module ThunderDbMutableParity {
       this.engine := new MutableEngine(512, 64);
     }
 
+    method {:verify false} StoreMatches(state: EngineState) returns (matches: bool)
+    {
+      matches := |state.store| == this.engine.DocumentCount();
+      var index := 0;
+      while index < |state.docIds| {
+        var id := state.docIds[index];
+        var actualState := this.engine.LookupDocState(id);
+        if actualState != LookupState(state.store, id) {
+          matches := false;
+        }
+        index := index + 1;
+      }
+    }
+
     method {:verify false} CheckState(name: string, opIndex: nat, item: StreamItem, state: EngineState, functionalEvents: seq<DownstreamEvent>, mutableEvents: seq<DownstreamEvent>, functionalQueryId: QueryId, mutableQueryId: QueryId)
       decreases *
     {
       var functionalDelta := UpdateSummary(SummaryZero(), functionalEvents);
       var mutableDelta := UpdateSummary(SummaryZero(), mutableEvents);
+      var storeMatches := this.StoreMatches(state);
       var sameEventContent := SameEventsIgnoringOrder(functionalEvents, mutableEvents);
       if functionalEvents != mutableEvents && sameEventContent {
         print "scenario ";
@@ -86,7 +101,7 @@ module ThunderDbMutableParity {
         print opIndex;
         print "\n";
       }
-      var mismatch := functionalQueryId != mutableQueryId || !sameEventContent || functionalDelta != mutableDelta || state.store != this.engine.store || |state.store| != this.engine.DocumentCount() || Entries(state.treap) != Entries(this.engine.docs) || state.nextQueryId != this.engine.nextQueryId || |state.queries| != |this.engine.queries|;
+      var mismatch := functionalQueryId != mutableQueryId || !sameEventContent || functionalDelta != mutableDelta || !storeMatches || Entries(state.treap) != Entries(this.engine.docs) || state.nextQueryId != this.engine.nextQueryId || |state.queries| != |this.engine.queries|;
       if mismatch {
         print "scenario ";
         print name;
@@ -140,8 +155,8 @@ module ThunderDbMutableParity {
           }
           print "\nfunctional store=";
           print state.store;
-          print "\nmutable store=";
-          print this.engine.store;
+          print "\nmutable document count=";
+          print this.engine.DocumentCount();
           print "\n";
           mismatch := true;
         }

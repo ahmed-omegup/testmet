@@ -68,12 +68,13 @@ The current Dafny run is about 2.77x slower than TypeScript; earlier persistent-
 
 The TS generator wrote one JSONL input (`185` batch records, `360,098` expanded stream items; SHA-256 `fdac125cbed178e5cb8b166a495252124fc6d4674081eaef0157b28a9289ed13`). Both engines loaded that file before timing under 3 GB / 2 CPU limits. TS used Node 24.22.3; Dafny used the Release C# build from Dafny 4.11.
 
-| Engine | Timed replay | Matches | Evictions | Retrieval batches | Retrieval docs |
+| Implementation | Timed replay | Matches | Evictions | Retrieval batches | Retrieval docs |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | TypeScript | 17.877 s | 319,092 | 437,463 | 245,904 | 868,314 |
-| Dafny MutableEngine | 36.940 s | 319,092 | 437,463 | 256,377 | 937,380 |
+| Dafny, map-backed runtime store | 36.940 s | 319,092 | 437,463 | 256,377 | 937,380 |
+| Dafny, MutableDocStore (median of 3) | 32.385 s | 319,092 | 437,463 | 256,377 | 937,380 |
 
-Dafny was 2.07x slower on this exact input. Full event-level comparison found zero match/query content mismatches and zero retrieval-association mismatches across all 360,098 steps. The raw retrieval counters differ because TS coalesces query IDs for a document and batches asynchronously, while Dafny emits per-query retrieval entries and drains synchronously. Parsing and item construction are outside both timers. Reproduce timing with [`run-mutable-trace-benchmark.sh`](specs/dafny/run-mutable-trace-benchmark.sh) and event parity with `PARITY_PROFILE=full` using [`run-mutable-event-parity.sh`](specs/dafny/run-mutable-event-parity.sh).
+The mutable-store comparison used the same trace SHA-256 shown above. Paired timings were 43.057 / 38.566 / 39.131 s for the map-backed store and 32.385 / 32.360 / 33.224 s for `MutableDocStore`, a 17.3% median wall-time reduction. Full event-level comparison found zero match/query content mismatches and zero retrieval-association mismatches across all 360,098 steps. Raw retrieval counters differ because TS coalesces query IDs per document and batches asynchronously, while Dafny emits per-query retrieval entries and drains synchronously. Parsing and item construction are outside both timers. Reproduce timing with [`run-mutable-trace-benchmark.sh`](specs/dafny/run-mutable-trace-benchmark.sh) and full event parity with `PARITY_PROFILE=full` using [`run-mutable-event-parity.sh`](specs/dafny/run-mutable-event-parity.sh).
 
 
 ## Fixed-width Score Experiment (Reverted)

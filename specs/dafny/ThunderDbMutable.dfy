@@ -786,7 +786,8 @@ class MutableQueryIndex {
 
   class MutableEngine {
     var docs: Treap
-    var store: map<DocId, DocState>
+    ghost var store: map<DocId, DocState>
+    var mutableStore: MutableDocStore
     ghost var docIds: seq<DocId>
     var docOrder: MutableDocOrder
     var queryIndex: MutableQueryIndex
@@ -812,6 +813,7 @@ class MutableQueryIndex {
     {
       this.docs := Empty;
       this.store := map[];
+      this.mutableStore := new MutableDocStore(documentCapacity);
       this.docIds := [];
       this.docOrder := new MutableDocOrder(documentCapacity);
       this.queryIndex := new MutableQueryIndex(queryCapacity);
@@ -834,6 +836,11 @@ class MutableQueryIndex {
       reads this, this.docOrder, this.docOrder.ids
     {
       this.docOrder.ids[index]
+    }
+
+    method {:verify false} LookupDocState(id: DocId) returns (state: MaybeDocState)
+    {
+      state := this.mutableStore.Lookup(id);
     }
 
     ghost predicate Ready()
@@ -1035,7 +1042,8 @@ class MutableQueryIndex {
         var docId := queued[i].docId;
         var queryId := queued[i].queryId;
         if docId in this.pendingByDoc && ContainsQueryId(this.pendingByDoc[docId], queryId) {
-          match LookupState(this.store, docId)
+          var retrievedState := this.mutableStore.Lookup(docId);
+          match retrievedState
           case NoState => {
           }
           case HasState(docState) => {
@@ -1069,7 +1077,8 @@ class MutableQueryIndex {
         var docId := queued[i];
         if docId in this.pendingByDoc {
           var queriesForDoc := this.pendingByDoc[docId];
-          match LookupState(this.store, docId)
+          var retrievedState := this.mutableStore.Lookup(docId);
+          match retrievedState
           case NoState => {
           }
           case HasState(docState) => {
@@ -1190,17 +1199,18 @@ class MutableQueryIndex {
       ensures ValidTreap(this.docs)
       ensures this.store == ApplySeedStore(old(this.store), input)
       ensures this.docIds == ApplySeedDocIds(old(this.docIds), input)
-      modifies this, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
+      modifies this, this.mutableStore, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
     {
       var i := 0;
       while i < |input| {
         var inputId := input[i].id;
         var inputState := input[i].state;
-        var previousState := LookupState(this.store, inputId);
+        var previousState := this.mutableStore.Lookup(inputId);
         if previousState.HasState? {
           this.docs := Remove(this.docs, GetScore(previousState.state), inputId);
         }
         this.store := this.store[inputId := inputState];
+        this.mutableStore.Set(inputId, inputState);
         this.docIds := AppendDocIdIfMissing(this.docIds, inputId);
         this.docOrder.Add(inputId);
         this.docs := Add(this.docs, inputState.scoreValue, inputId, PriorityFor(inputState.scoreValue, inputId));
@@ -1215,7 +1225,7 @@ class MutableQueryIndex {
       ensures ValidTreap(this.docs)
       ensures this.store == ApplySeedStore(old(this.store), input)
       ensures this.docIds == ApplySeedDocIds(old(this.docIds), input)
-      modifies this, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
+      modifies this, this.mutableStore, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
     {
       this.SeedDocsRecursive(input);
     }
@@ -1323,12 +1333,13 @@ class MutableQueryIndex {
         id in this.store && this.store[id] == newState.state
       ensures oldState.HasState? && newState.HasState? && GetScore(oldState.state) == GetScore(newState.state) ==>
         (forall index :: 0 <= index < |events| ==> events[index].MatchEvent?)
-      modifies this, this.queryIndex, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
+      modifies this, this.mutableStore, this.queryIndex, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
     {
       events := [];
       if oldState.HasState? && newState.HasState? && GetScore(oldState.state) == GetScore(newState.state) {
         var covering := this.CollectQueriesForValue(GetScore(oldState.state), id);
                 this.store := this.store[id := newState.state];
+        this.mutableStore.Set(id, newState.state);
         this.ResolvePendingForDoc(id);
         if |covering| > 0 {
           events := [MatchEvent(MatchPayload(id, oldState, newState, covering, covering, []))];
@@ -1366,6 +1377,7 @@ class MutableQueryIndex {
         this.docs := Add(this.docs, newScore, id, PriorityFor(newScore, id));
         queryIndex.RangeAddKeysGreaterThan(newScore, 1);
                 this.store := this.store[id := newState.state];
+        this.mutableStore.Set(id, newState.state);
         this.docIds := AppendDocIdIfMissing(this.docIds, id);
         this.docOrder.Add(id);
 
@@ -1389,6 +1401,7 @@ class MutableQueryIndex {
         }
       } else {
         this.store := RemoveStoredDoc(this.store, id);
+        this.mutableStore.Remove(id);
         this.docOrder.Remove(id);
         ghost var oldDocIds := this.docIds;
         ghost var removedDocIds := RemoveDocId(this.docIds, id);
@@ -1494,7 +1507,7 @@ class MutableQueryIndex {
     method ApplyDocChange(id: DocId, oldState: MaybeDocState, newState: MaybeDocState) returns (events: seq<DownstreamEvent>)
       requires this.Ready()
       ensures this.Ready()
-      modifies this, this.queryIndex, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
+      modifies this, this.mutableStore, this.queryIndex, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
     {
       events := this.ApplyDocChangeDeferred(id, oldState, newState);
       var retrievalEvents := this.DrainPendingRetrievals();
@@ -1506,7 +1519,7 @@ class MutableQueryIndex {
       requires 1 <= this.nextQueryId
       requires ValidTreap(this.docs)
       ensures this.Ready()
-      modifies this, this.queryIndex, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
+      modifies this, this.mutableStore, this.queryIndex, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
     {
       events := [];
       queryId := 0;
@@ -1530,7 +1543,7 @@ class MutableQueryIndex {
       requires 1 <= this.nextQueryId
       requires ValidTreap(this.docs)
       ensures this.Ready()
-      modifies this, this.queryIndex, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
+      modifies this, this.mutableStore, this.queryIndex, this.docOrder, this.docOrder.ids, this.docOrder.positionKeys, this.docOrder.positionValues, this.docOrder.positionSlots
     {
       events, queryId := this.ProcessItemDeferred(item);
       var retrievalEvents := this.DrainPendingRetrievals();

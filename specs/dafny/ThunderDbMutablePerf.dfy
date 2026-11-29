@@ -109,7 +109,7 @@ module ThunderDbMutablePerf {
             rng := nextRng4;
             var picked := pickSeed % engine.DocumentCount();
             var docId := engine.DocumentIdAt(picked);
-            var currentState := LookupState(engine.store, docId);
+            var currentState := engine.LookupDocState(docId);
             match currentState
             case NoState => {
             }
@@ -162,7 +162,7 @@ module ThunderDbMutablePerf {
             rng := nextRng6;
             var picked := pickSeed % engine.DocumentCount();
             var docId := engine.DocumentIdAt(picked);
-            var currentState := LookupState(engine.store, docId);
+            var currentState := engine.LookupDocState(docId);
             match currentState
             case NoState => {
             }
