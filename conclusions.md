@@ -73,4 +73,23 @@ The TS generator wrote one JSONL input (`185` batch records, `360,098` expanded 
 | TypeScript | 17.877 s | 319,092 | 437,463 | 245,904 | 868,314 |
 | Dafny MutableEngine | 36.940 s | 319,092 | 437,463 | 256,377 | 937,380 |
 
-Dafny was 2.07x slower on this exact input. Match and eviction totals agree; retrieval batch/document totals do not, so this is not full event parity. TS uses its asynchronous retrieval worker while Dafny drains retrievals synchronously per item. File parsing and Dafny item construction are outside the timed interval. Reproduce with [`run-mutable-trace-benchmark.sh`](specs/dafny/run-mutable-trace-benchmark.sh); the TS CLI supports `PERF_TRACE_WRITE` and `PERF_TRACE_INPUT`.
+Dafny was 2.07x slower on this exact input. Full event-level comparison found zero match/query content mismatches and zero retrieval-association mismatches across all 360,098 steps. The raw retrieval counters differ because TS coalesces query IDs for a document and batches asynchronously, while Dafny emits per-query retrieval entries and drains synchronously. Parsing and item construction are outside both timers. Reproduce timing with [`run-mutable-trace-benchmark.sh`](specs/dafny/run-mutable-trace-benchmark.sh) and event parity with `PARITY_PROFILE=full` using [`run-mutable-event-parity.sh`](specs/dafny/run-mutable-event-parity.sh).
+
+
+## Fixed-width Score Experiment (Reverted)
+
+Dafny 4.11 generates `bv64` as C# `ulong`. The experiment biased each signed score by $2^{63}+1$ so ordering was preserved and zero remained the empty-cap sentinel; the shared trace stayed unchanged.
+
+| Paired run | Dafny `int` | Dafny `bv64` |
+| --- | ---: | ---: |
+| 1 | 63.257 s | 46.584 s |
+| 2 | 37.847 s | 35.799 s |
+| 3 | 37.479 s | 36.582 s |
+| Median | 37.847 s | 36.582 s |
+
+Every pair produced identical summary counters: 319,092 matches, 437,463 evictions, 256,377 retrieval batches, and 937,380 retrieval docs. The bounded functional/mutable parity harness also passed. However, the full verifier timed out on `EntriesSortedFromTree` at 30 s and `CountAtMostMonotone` at 60 s; restoring `Score = int` returned verification to 302 verified, 0 errors. The ~3.3% median gain was not worth regressing proof completion, so `bv64` was reverted. This verifies primitive `ulong` code generation, not elimination of BigInteger costs elsewhere (IDs, ranks, maps, and priority calculations still use Dafny `int`). Raw retrieval counters differ from TypeScript due to output grouping, while the full trace's normalized retrieval associations match.
+
+
+## Event-Level Parity
+
+[`run-mutable-event-parity.sh`](specs/dafny/run-mutable-event-parity.sh) supports both a small and full profile. The 271-step small trace and the 360,098-step performance trace each report zero match/query content mismatches and zero retrieval-association mismatches. Match payloads are checked per input step; retrieval is compared globally as a multiset of `(docId, score, queryId)` associations. The comparator intentionally ignores asynchronous retrieval timing and batch boundaries, so this proves semantic association parity on these traces, not identical delivery timing.

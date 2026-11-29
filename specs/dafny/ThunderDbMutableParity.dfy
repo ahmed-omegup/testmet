@@ -23,6 +23,47 @@ module ThunderDbMutableParity {
     value := nextState;
   }
 
+  datatype RetrievalSignature = RetrievalSignature(docId: DocId, state: DocState, queries: multiset<QueryId>)
+  datatype MatchSignature = MatchSignature(docId: DocId, oldState: MaybeDocState, newState: MaybeDocState, matchesOld: multiset<QueryId>, matchesNew: multiset<QueryId>, evictions: multiset<(QueryId, DocId)>)
+
+  function QueryIdMultiset(ids: seq<QueryId>): multiset<QueryId>
+    decreases |ids|
+  {
+    if |ids| == 0 then multiset{}
+    else multiset{ids[0]} + QueryIdMultiset(ids[1..])
+  }
+
+  function EvictionMultiset(evictions: seq<Eviction>): multiset<(QueryId, DocId)>
+    decreases |evictions|
+  {
+    if |evictions| == 0 then multiset{}
+    else multiset{(evictions[0].queryId, evictions[0].docId)} + EvictionMultiset(evictions[1..])
+  }
+
+  function MatchSignatureOf(payload: MatchPayload): MatchSignature {
+    MatchSignature(payload.docId, payload.oldState, payload.newState, QueryIdMultiset(payload.matchesOld), QueryIdMultiset(payload.matchesNew), EvictionMultiset(payload.evictions))
+  }
+
+  function RetrievalSignatures(docs: seq<RetrievalDoc>): multiset<RetrievalSignature>
+    decreases |docs|
+  {
+    if |docs| == 0 then multiset{}
+    else multiset{RetrievalSignature(docs[0].docId, docs[0].state, QueryIdMultiset(docs[0].queries))} + RetrievalSignatures(docs[1..])
+  }
+
+  function SameEventIgnoringOrder(left: DownstreamEvent, right: DownstreamEvent): bool {
+    if left.MatchEvent? then right.MatchEvent? && MatchSignatureOf(left.payload) == MatchSignatureOf(right.payload)
+    else left.RetrievalEvent? && right.RetrievalEvent? && RetrievalSignatures(left.docs) == RetrievalSignatures(right.docs)
+  }
+
+  function SameEventsIgnoringOrder(left: seq<DownstreamEvent>, right: seq<DownstreamEvent>): bool
+    decreases |left|
+  {
+    if |left| == 0 then |right| == 0
+    else |right| > 0 && SameEventIgnoringOrder(left[0], right[0]) &&
+      SameEventsIgnoringOrder(left[1..], right[1..])
+  }
+
   class MutableParityRunner {
     var engine: MutableEngine
 
@@ -37,7 +78,15 @@ module ThunderDbMutableParity {
     {
       var functionalDelta := UpdateSummary(SummaryZero(), functionalEvents);
       var mutableDelta := UpdateSummary(SummaryZero(), mutableEvents);
-      var mismatch := functionalQueryId != mutableQueryId || functionalDelta != mutableDelta || state.store != this.engine.store || |state.store| != this.engine.DocumentCount() || Entries(state.treap) != Entries(this.engine.docs) || state.nextQueryId != this.engine.nextQueryId || |state.queries| != |this.engine.queries|;
+      var sameEventContent := SameEventsIgnoringOrder(functionalEvents, mutableEvents);
+      if functionalEvents != mutableEvents && sameEventContent {
+        print "scenario ";
+        print name;
+        print " ordering-only event difference at op ";
+        print opIndex;
+        print "\n";
+      }
+      var mismatch := functionalQueryId != mutableQueryId || !sameEventContent || functionalDelta != mutableDelta || state.store != this.engine.store || |state.store| != this.engine.DocumentCount() || Entries(state.treap) != Entries(this.engine.docs) || state.nextQueryId != this.engine.nextQueryId || |state.queries| != |this.engine.queries|;
       if mismatch {
         print "scenario ";
         print name;

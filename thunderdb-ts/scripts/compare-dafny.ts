@@ -1,4 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { createReadStream } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { performance } from 'node:perf_hooks';
 import { runLimitStream, StreamItem } from '../src/limit-index/limitStream';
 import { DocId, DocStateDom, DownstreamEvent, QueryId, Score } from '../src/limit-index/types';
@@ -43,6 +45,24 @@ function normalize(event: DownstreamEvent<State>): TraceEvent {
   };
 }
 
+function parseTraceRecord(line: string): TraceRecord {
+  return JSON.parse(line, (_key, value: unknown) => {
+    if (typeof value === 'number' && !Number.isSafeInteger(value)) throw new Error('Trace contains an unsafe integer');
+    return value;
+  }) as TraceRecord;
+}
+
+async function* readTraceFile(filePath: string): AsyncGenerator<TraceRecord> {
+  const lines = createInterface({ input: createReadStream(filePath), crlfDelay: Infinity });
+  for await (const line of lines) {
+    if (line.trim()) yield parseTraceRecord(line);
+  }
+}
+
+async function* asAsync(records: Iterable<TraceRecord>): AsyncGenerator<TraceRecord> {
+  for (const record of records) yield record;
+}
+
 function canonicalize(event: TraceEvent): TraceEvent {
   if (event.kind === 'match') {
     return {
@@ -59,15 +79,26 @@ function canonicalize(event: TraceEvent): TraceEvent {
   };
 }
 
-async function compare(records: TraceRecord[], validate: boolean): Promise<{ mismatches: number; orderingDifferences: number; durationMs: number }> {
+async function compare(records: AsyncIterable<TraceRecord>, validate: boolean): Promise<{ steps: number; mismatches: number; orderingDifferences: number; retrievalPairMismatches: number; durationMs: number }> {
   const docs = new Map<DocId, State>();
   let emitted: DownstreamEvent<State>[] = [];
+  const expectedRetrievalPairs = new Map<string, number>();
+  const actualRetrievalPairs = new Map<string, number>();
   const retrieval = new RetrievalJobWorker<State>(
     async ids => new Map(ids.flatMap(id => {
       const value = docs.get(id);
       return value ? [[id, value] as const] : [];
     })),
-    event => { if (validate) emitted.push(event); },
+    event => {
+      if (!validate) return;
+      emitted.push(event);
+      for (const doc of event.docs) {
+        for (const queryId of doc.queries) {
+          const pair = `${Number(doc.docId)}:${doc.state.value}:${Number(queryId)}`;
+          actualRetrievalPairs.set(pair, (actualRetrievalPairs.get(pair) ?? 0) + 1);
+        }
+      }
+    },
   );
   const stream = runLimitStream<State>(value => value.value, event => { if (validate) emitted.push(event); }, { retrievalJob: retrieval });
   stream.next();
@@ -75,11 +106,24 @@ async function compare(records: TraceRecord[], validate: boolean): Promise<{ mis
   let mismatches = 0;
   let orderingDifferences = 0;
   const start = performance.now();
+  let index = 0;
 
   try {
-    for (const [index, record] of records.entries()) {
+    for await (const record of records) {
       emitted = [];
+      const currentIndex = index++;
       const input = record.input;
+      if (validate) {
+        for (const event of record.events) {
+          if (event.kind !== 'retrieval') continue;
+          for (const doc of event.docs) {
+            for (const queryId of doc.queries) {
+              const pair = `${doc.docId}:${doc.score}:${queryId}`;
+              expectedRetrievalPairs.set(pair, (expectedRetrievalPairs.get(pair) ?? 0) + 1);
+            }
+          }
+        }
+      }
       let item: StreamItem<State>;
       let expectedQueryId = 0;
       switch (input.kind) {
@@ -99,7 +143,7 @@ async function compare(records: TraceRecord[], validate: boolean): Promise<{ mis
         case 'doc-change': {
           const id = docId(input.id);
           const previous = docs.get(id)?.value ?? null;
-          if (previous !== input.old) throw new Error(`Step ${index + 1} has inconsistent old document state`);
+          if (previous !== input.old) throw new Error(`Step ${currentIndex + 1} has inconsistent old document state`);
           const next = maybeState(input.new);
           if (next) docs.set(id, next); else docs.delete(id);
           item = { kind: 'doc-change', change: { id, old: maybeState(input.old), new: next } };
@@ -111,13 +155,15 @@ async function compare(records: TraceRecord[], validate: boolean): Promise<{ mis
       await new Promise<void>(resolve => setImmediate(resolve));
       if (!validate) continue;
       const actual = emitted.map(normalize);
-      const differentOrder = JSON.stringify(record.events) !== JSON.stringify(actual);
+      const expectedMatches = record.events.filter((event): event is Extract<TraceEvent, { kind: 'match' }> => event.kind === 'match');
+      const actualMatches = actual.filter((event): event is Extract<TraceEvent, { kind: 'match' }> => event.kind === 'match');
+      const differentOrder = JSON.stringify(expectedMatches) !== JSON.stringify(actualMatches);
       const differentContent = record.queryId !== expectedQueryId ||
-        JSON.stringify(record.events.map(canonicalize)) !== JSON.stringify(actual.map(canonicalize));
+        JSON.stringify(expectedMatches.map(canonicalize)) !== JSON.stringify(actualMatches.map(canonicalize));
       if (differentContent) {
         mismatches += 1;
         if (mismatches <= 5) {
-          console.error(`step ${index + 1}: ${JSON.stringify(input)}`);
+          console.error(`step ${currentIndex + 1}: ${JSON.stringify(input)}`);
           console.error(`  Dafny: ${JSON.stringify({ queryId: record.queryId, events: record.events })}`);
           console.error(`  TypeScript: ${JSON.stringify({ queryId: expectedQueryId, events: actual })}`);
         }
@@ -129,7 +175,10 @@ async function compare(records: TraceRecord[], validate: boolean): Promise<{ mis
     stream.next();
     await retrieval.stop();
   }
-  return { mismatches, orderingDifferences, durationMs: performance.now() - start };
+  const allPairs = new Set([...expectedRetrievalPairs.keys(), ...actualRetrievalPairs.keys()]);
+  let retrievalPairMismatches = 0;
+  for (const pair of allPairs) retrievalPairMismatches += Math.abs((expectedRetrievalPairs.get(pair) ?? 0) - (actualRetrievalPairs.get(pair) ?? 0));
+  return { steps: index, mismatches, orderingDifferences, retrievalPairMismatches, durationMs: performance.now() - start };
 }
 
 function measureDafny(command: string, args: string[]): Promise<number> {
@@ -173,29 +222,42 @@ async function main(): Promise<void> {
   const argumentsList = process.argv.slice(2);
   const benchmark = argumentsList[0] === '--benchmark';
   if (benchmark) argumentsList.shift();
+  const recordsFileIndex = argumentsList.indexOf('--records-file');
+  const recordsFile = recordsFileIndex < 0 ? undefined : argumentsList[recordsFileIndex + 1];
+  if (recordsFileIndex >= 0) {
+    if (!recordsFile) throw new Error('--records-file requires a path');
+    argumentsList.splice(recordsFileIndex, 2);
+  }
   const timedIndex = argumentsList.indexOf('--timed');
   const timedCommand = timedIndex < 0 ? [] : argumentsList.splice(timedIndex + 1);
   if (timedIndex >= 0) argumentsList.pop();
   if (timedIndex >= 0 && (!benchmark || timedCommand.length === 0)) throw new Error('--timed requires --benchmark and a command');
-  const [command, ...args] = argumentsList;
-  if (!command) throw new Error('Provide the Dafny trace executable and its arguments');
-  const result = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 120_000 });
-  if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error(`Trace command failed (${result.status}): ${result.stderr}`);
-  const output = result.stdout.trim();
-  if (!output) throw new Error('Trace contains no inputs');
-  const records = output.split('\n').map(line => JSON.parse(line, (_key, value: unknown) => {
-    if (typeof value === 'number' && !Number.isSafeInteger(value)) throw new Error('Trace contains an unsafe integer');
-    return value;
-  }) as TraceRecord);
-  if (!records[0]?.input) throw new Error('Trace contains no inputs');
-  const comparison = await compare(records, true);
-  console.log(`Compared ${records.length} steps: ${comparison.mismatches} content mismatches, ${comparison.orderingDifferences} ordering-only differences`);
-  if (comparison.mismatches) {
+
+  let records: () => AsyncIterable<TraceRecord>;
+  if (recordsFile) {
+    if (benchmark) throw new Error('--records-file validation does not support benchmark timing');
+    records = () => readTraceFile(recordsFile);
+  } else {
+    const [command, ...args] = argumentsList;
+    if (!command) throw new Error('Provide the Dafny trace executable or --records-file <path>');
+    const result = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 120_000 });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(`Trace command failed (${result.status}): ${result.stderr}`);
+    const output = result.stdout.trim();
+    if (!output) throw new Error('Trace contains no inputs');
+    const parsedRecords = output.split('\n').map(parseTraceRecord);
+    if (!parsedRecords[0]?.input) throw new Error('Trace contains no inputs');
+    records = () => asAsync(parsedRecords);
+  }
+
+  const comparison = await compare(records(), true);
+  if (comparison.steps === 0) throw new Error('Trace contains no inputs');
+  console.log(`Compared ${comparison.steps} steps: ${comparison.mismatches} match/query content mismatches, ${comparison.orderingDifferences} ordering-only differences, ${comparison.retrievalPairMismatches} retrieval association mismatches`);
+  if (comparison.mismatches || comparison.retrievalPairMismatches) {
     process.exitCode = 1;
   } else if (benchmark) {
     const durations: number[] = [];
-    for (let run = 0; run < 3; run++) durations.push((await compare(records, false)).durationMs);
+    for (let run = 0; run < 3; run++) durations.push((await compare(records(), false)).durationMs);
     console.log(`TypeScript replay wall time (ms): ${durations.map(duration => duration.toFixed(2)).join(', ')}`);
     if (timedCommand.length) {
       const [executable, ...timedArgs] = timedCommand;
