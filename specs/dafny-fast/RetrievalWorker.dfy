@@ -493,6 +493,11 @@ module FastRetrievalWorker {
       ensures this.entries == old(this.entries) && this.count <= this.entries.Length
       ensures forall position :: 0 <= position < this.count ==> this.entries[position] != null
       ensures old(this.Valid()) ==> this.Valid()
+      ensures this.count <= old(this.count)
+      ensures old(this.Valid()) ==> this.EntryObjects() <= old(this.EntryObjects())
+      ensures old(this.Valid()) ==> this.QueryArrays() <= old(this.QueryArrays())
+      ensures old(this.Valid()) ==> (removed <==> docId in old(this.Snapshot()))
+      ensures old(this.Valid()) && !removed ==> this.Snapshot() == old(this.Snapshot())
       ensures removed <==> exists position :: 0 <= position < old(this.count) && old(this.entries[position]) != null && old(this.entries[position].docId) == docId
       ensures !removed ==> this.entries[..this.count] == old(this.entries[..this.count])
       ensures removed ==> (exists position :: 0 <= position < old(this.count) &&
@@ -716,16 +721,40 @@ module FastRetrievalWorker {
       }
     }
 
-    method {:verify false} Resolve(docId: int, batchHint: nat) returns (removed: bool) {
+    method {:isolate_assertions} Resolve(docId: int, batchHint: nat) returns (removed: bool)
+      requires this.Valid()
+      modifies this, this.pending, this.processing, this.pending.entries, this.processing.entries
+      ensures this.Valid()
+      ensures this.pending == old(this.pending) && this.processing == old(this.processing)
+      ensures this.pendingNumber == old(this.pendingNumber)
+      ensures this.stopped == old(this.stopped) && this.exhausted == old(this.exhausted) && this.failures == old(this.failures)
+      ensures removed <==> (docId in old(this.pending.Snapshot()) || docId in old(this.processing.Snapshot()))
+    {
+      ghost var beforePending := this.pending.Snapshot();
+      ghost var beforeProcessing := this.processing.Snapshot();
       removed := false;
       if batchHint != 0 && batchHint == this.processingNumber {
         removed := this.processing.Resolve(docId);
       } else if batchHint != 0 && batchHint == this.pendingNumber {
         removed := this.pending.Resolve(docId);
       }
+      if !removed {
+        assert this.pending.Snapshot() == beforePending;
+        assert this.processing.Snapshot() == beforeProcessing;
+      }
+      label BeforeProcessingFallback:
       if !removed && this.processingNumber != 0 { removed := this.processing.Resolve(docId); }
+      if !removed {
+        assert this.pending.Snapshot() == old@BeforeProcessingFallback(this.pending.Snapshot());
+        assert this.pending.Snapshot() == beforePending;
+        assert this.processing.Snapshot() == beforeProcessing;
+      }
       if !removed { removed := this.pending.Resolve(docId); }
       if this.processing.count == 0 { this.processingNumber := 0; }
+      assert this.pending.Valid() && this.processing.Valid();
+      assert this.pending.EntryObjects() !! this.processing.EntryObjects();
+      assert this.pending.QueryArrays() !! this.processing.QueryArrays();
+      assert removed <==> (docId in beforePending || docId in beforeProcessing);
     }
 
     method Begin() returns (started: bool)
