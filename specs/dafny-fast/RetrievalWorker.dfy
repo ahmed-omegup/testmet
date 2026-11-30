@@ -3,6 +3,29 @@ module FastRetrievalWorker {
     forall left, right :: 0 <= left < right < |ids| ==> ids[left] != ids[right]
   }
 
+  lemma QuerySetAfterAdd(ids: seq<int>, queryId: int)
+    ensures (set query: int | query in (if queryId in ids then ids else ids + [queryId]) :: query) ==
+      (set query: int | query in ids :: query) + {queryId}
+  {
+  }
+
+  lemma SingletonQuerySet(queryId: int)
+    ensures (set query: int | query in [queryId] :: query) == {queryId}
+  {
+    ghost var queries := set query: int | query in [queryId] :: query;
+    forall query: int | query in {queryId}
+      ensures query in queries
+    {
+      assert query == queryId;
+      assert query in [queryId];
+    }
+    forall query: int | query in queries
+      ensures query in {queryId}
+    {
+      assert query in [queryId];
+    }
+  }
+
   class BatchEntry {
     var docId: int
     var queries: array<int>
@@ -121,9 +144,132 @@ module FastRetrievalWorker {
     var entries: array<BatchEntry?>
     var count: nat
 
+    ghost function EntryObjects(): set<BatchEntry>
+      reads this, this.entries
+    {
+      set entry: BatchEntry | entry in this.entries[..] :: entry
+    }
+
+    ghost function QueryArrays(): set<array<int>>
+      reads this, this.entries, this.EntryObjects()
+    {
+      set entry: BatchEntry | entry in this.EntryObjects() :: entry.queries
+    }
+
+    ghost predicate Valid()
+      reads this, this.entries, this.entries[..]
+      reads set position: int | 0 <= position < this.entries.Length && this.entries[position] != null :: this.entries[position].queries
+    {
+      0 < this.entries.Length && this.count <= this.entries.Length &&
+      (forall position :: 0 <= position < this.count ==>
+        this.entries[position] != null &&
+        0 < this.entries[position].count <= this.entries[position].queries.Length &&
+        0 < this.entries[position].queries.Length &&
+        UniqueQueryIds(this.entries[position].queries[..this.entries[position].count])) &&
+      (forall left, right :: 0 <= left < right < this.count ==>
+        this.entries[left].docId != this.entries[right].docId &&
+        this.entries[left].queries != this.entries[right].queries)
+    }
+
+    ghost predicate ValidExceptEmpty(excluded: nat)
+      reads this, this.entries, this.entries[..]
+      reads set position: int | 0 <= position < this.entries.Length && this.entries[position] != null :: this.entries[position].queries
+    {
+      0 < this.entries.Length && this.count <= this.entries.Length &&
+      (forall position :: 0 <= position < this.count ==>
+        this.entries[position] != null &&
+        (position == excluded || 0 < this.entries[position].count) &&
+        this.entries[position].count <= this.entries[position].queries.Length &&
+        0 < this.entries[position].queries.Length &&
+        UniqueQueryIds(this.entries[position].queries[..this.entries[position].count])) &&
+      (forall left, right :: 0 <= left < right < this.count ==>
+        this.entries[left].docId != this.entries[right].docId &&
+        this.entries[left].queries != this.entries[right].queries)
+    }
+
+    ghost predicate ArrayContains(docId: int, queryId: int)
+      requires this.Valid()
+      reads this, this.entries, this.entries[..]
+      reads set position: int | 0 <= position < this.entries.Length && this.entries[position] != null :: this.entries[position].queries
+    {
+      exists position :: 0 <= position < this.count && this.entries[position] != null &&
+        this.entries[position].docId == docId && queryId in this.entries[position].queries[..this.entries[position].count]
+    }
+
+    ghost function Snapshot(): map<int, set<int>>
+      requires this.Valid()
+      reads this, this.entries, this.entries[..]
+      reads set position: int | 0 <= position < this.entries.Length && this.entries[position] != null :: this.entries[position].queries
+    {
+      map position: int | 0 <= position < this.count ::
+        this.entries[position].docId :=
+          set query: int | query in this.entries[position].queries[..this.entries[position].count] :: query
+    }
+
+    lemma SnapshotContains(docId: int, queryId: int)
+      requires this.Valid()
+      ensures this.ArrayContains(docId, queryId) <==>
+        (docId in this.Snapshot() && queryId in this.Snapshot()[docId])
+    {
+    }
+
+    lemma SnapshotAt(position: nat)
+      requires this.Valid() && position < this.count
+      ensures this.entries[position].docId in this.Snapshot()
+      ensures this.Snapshot()[this.entries[position].docId] ==
+        (set query: int | query in this.entries[position].queries[..this.entries[position].count] :: query)
+    {
+    }
+
+    ghost predicate Contains(docId: int, queryId: int)
+      requires this.Valid()
+      reads this, this.entries, this.entries[..]
+      reads set position: int | 0 <= position < this.entries.Length && this.entries[position] != null :: this.entries[position].queries
+    {
+      docId in this.Snapshot() && queryId in this.Snapshot()[docId]
+    }
+
+    twostate lemma {:isolate_assertions} PreserveOtherAssociations(changedDoc: int)
+      requires old(this.Valid()) && this.Valid()
+      requires forall previous :: 0 <= previous < old(this.count) && old(this.entries[previous].docId) != changedDoc ==>
+        exists current :: 0 <= current < this.count && this.entries[current] == old(this.entries[previous]) &&
+          unchanged(old(this.entries[previous]), old(this.entries[previous].queries))
+      requires forall current :: 0 <= current < this.count && this.entries[current].docId != changedDoc ==>
+        exists previous :: 0 <= previous < old(this.count) && this.entries[current] == old(this.entries[previous]) &&
+          unchanged(old(this.entries[previous]), old(this.entries[previous].queries))
+      ensures forall otherDoc: int, otherQuery: int :: otherDoc != changedDoc ==>
+        (this.Contains(otherDoc, otherQuery) <==> old(this.Contains(otherDoc, otherQuery)))
+    {
+      forall otherDoc: int, otherQuery: int | otherDoc != changedDoc
+        ensures this.Contains(otherDoc, otherQuery) <==> old(this.Contains(otherDoc, otherQuery))
+      {
+        this.SnapshotContains(otherDoc, otherQuery);
+        if old(this.Contains(otherDoc, otherQuery)) {
+          var previous: int :| 0 <= previous < old(this.count) &&
+            old(this.entries[previous].docId) == otherDoc &&
+            otherQuery in old(this.entries[previous].queries[..this.entries[previous].count]);
+          var current: int :| 0 <= current < this.count && this.entries[current] == old(this.entries[previous]) &&
+            unchanged(old(this.entries[previous]), old(this.entries[previous].queries));
+          assert this.entries[current].docId == old(this.entries[previous].docId);
+          assert this.entries[current].queries[..this.entries[current].count] ==
+            old(this.entries[previous].queries[..this.entries[previous].count]);
+          assert otherQuery in this.entries[current].queries[..this.entries[current].count];
+          assert this.ArrayContains(otherDoc, otherQuery);
+        }
+        if this.Contains(otherDoc, otherQuery) {
+          var current: int :| 0 <= current < this.count && this.entries[current].docId == otherDoc &&
+            otherQuery in this.entries[current].queries[..this.entries[current].count];
+          var previous: int :| 0 <= previous < old(this.count) && this.entries[current] == old(this.entries[previous]) &&
+            unchanged(old(this.entries[previous]), old(this.entries[previous].queries));
+          assert old(this.ArrayContains(otherDoc, otherQuery));
+        }
+      }
+    }
+
     constructor()
       ensures this.count == 0 && this.entries.Length > 0
       ensures fresh(this.entries)
+      ensures this.Valid()
     {
       this.entries := new BatchEntry?[8];
       this.count := 0;
@@ -146,29 +292,82 @@ module FastRetrievalWorker {
       found := index < this.count;
     }
 
-    method {:verify false} Register(docId: int, queryId: int) {
+    method {:isolate_assertions} Register(docId: int, queryId: int)
+      requires this.Valid()
+      modifies this, this.entries, this.entries[..]
+      modifies set position: int | 0 <= position < this.entries.Length && this.entries[position] != null :: this.entries[position].queries
+      ensures this.Valid()
+      ensures exists position :: 0 <= position < this.count && this.entries[position] != null &&
+        this.entries[position].docId == docId && queryId in this.entries[position].queries[..this.entries[position].count]
+      ensures forall otherDoc: int, otherQuery: int :: otherDoc != docId ==>
+        (this.Contains(otherDoc, otherQuery) <==> old(this.Contains(otherDoc, otherQuery)))
+      ensures forall otherQuery: int :: otherQuery != queryId ==>
+        (this.Contains(docId, otherQuery) <==> old(this.Contains(docId, otherQuery)))
+    {
+      ghost var beforeSnapshot := this.Snapshot();
       var found, index := this.Find(docId);
-      if found { this.entries[index].Add(queryId); return; }
+      if found {
+        this.SnapshotAt(index);
+        ghost var beforeQueries := this.entries[index].queries[..this.entries[index].count];
+        assert this.entries[index].docId == docId;
+        assert beforeSnapshot[docId] == (set query: int | query in beforeQueries :: query);
+        this.entries[index].Add(queryId);
+        assert this.entries[..this.count] == old(this.entries[..this.count]);
+        assert forall position :: 0 <= position < this.count && position != index ==>
+          unchanged(this.entries[position], this.entries[position].queries);
+        assert this.Valid();
+        this.SnapshotAt(index);
+        assert this.entries[index].docId == docId;
+        assert this.Snapshot()[docId] == (set query: int | query in this.entries[index].queries[..this.entries[index].count] :: query);
+        assert this.entries[index].queries[..this.entries[index].count] ==
+          (if queryId in beforeQueries then beforeQueries else beforeQueries + [queryId]);
+        QuerySetAfterAdd(beforeQueries, queryId);
+        assert this.Snapshot()[docId] == beforeSnapshot[docId] + {queryId};
+        this.PreserveOtherAssociations(docId);
+        return;
+      }
+      assert forall position :: 0 <= position < this.count ==> this.entries[position].docId != docId;
+      assert docId !in beforeSnapshot;
       if this.count == this.entries.Length {
         var expanded := new BatchEntry?[2 * this.entries.Length];
         index := 0;
-        while index < this.count {
+        while index < this.count
+          invariant 0 <= index <= this.count <= this.entries.Length
+          invariant this.Valid()
+          invariant expanded.Length == 2 * this.entries.Length
+          invariant expanded[..index] == this.entries[..index]
+          modifies expanded
+        {
           expanded[index] := this.entries[index];
           index := index + 1;
         }
         this.entries := expanded;
       }
+      assert this.entries[..this.count] == old(this.entries[..this.count]);
+      assert forall position :: 0 <= position < this.count ==> this.entries[position].docId != docId;
       this.entries[this.count] := new BatchEntry(docId, queryId);
       this.count := this.count + 1;
+      assert this.entries[..this.count - 1] == old(this.entries[..this.count]);
+      assert forall position :: 0 <= position < old(this.count) ==>
+        unchanged(old(this.entries[position]), old(this.entries[position].queries));
+      assert this.Valid();
+      this.SnapshotAt(this.count - 1);
+      assert this.entries[this.count - 1].docId == docId;
+      assert this.entries[this.count - 1].queries[..this.entries[this.count - 1].count] == [queryId];
+      SingletonQuerySet(queryId);
+      assert this.Snapshot()[docId] == {queryId};
+      this.PreserveOtherAssociations(docId);
     }
 
-    method RemoveAt(index: nat)
+    method {:isolate_assertions} RemoveAt(index: nat)
       requires this.count <= this.entries.Length && index < this.count
       modifies this, this.entries
       ensures this.entries == old(this.entries)
       ensures this.count + 1 == old(this.count)
       ensures this.entries[..this.count] == old(this.entries[..this.count])[..index] + old(this.entries[..this.count])[index + 1..]
       ensures this.entries[this.count] == null
+      ensures old(this.Valid()) ==> this.Valid()
+      ensures old(this.ValidExceptEmpty(index)) ==> this.Valid()
     {
       ghost var before := this.entries[..this.count];
       var next := index;
@@ -190,8 +389,34 @@ module FastRetrievalWorker {
         assert before[index + 1..next + 2] == before[index + 1..next + 1] + [before[next + 1]];
         next := next + 1;
       }
+      assert next + 1 == this.count;
+      assert this.entries[..next] == this.entries[..index] + this.entries[index..next];
+      assert before[index + 1..] == before[index + 1..next + 1];
       this.count := this.count - 1;
+      assert this.entries[..this.count] == before[..index] + before[index + 1..];
       this.entries[this.count] := null;
+      if old(this.Valid()) || old(this.ValidExceptEmpty(index)) {
+        forall position | 0 <= position < this.count
+          ensures this.entries[position] != null &&
+            0 < this.entries[position].count <= this.entries[position].queries.Length &&
+            0 < this.entries[position].queries.Length &&
+            UniqueQueryIds(this.entries[position].queries[..this.entries[position].count])
+        {
+          var previous := if position < index then position else position + 1;
+          assert 0 <= previous < old(this.count);
+          assert this.entries[position] == before[previous] == old(this.entries[previous]);
+        }
+        forall left, right | 0 <= left < right < this.count
+          ensures this.entries[left].docId != this.entries[right].docId &&
+            this.entries[left].queries != this.entries[right].queries
+        {
+          var previousLeft := if left < index then left else left + 1;
+          var previousRight := if right < index then right else right + 1;
+          assert 0 <= previousLeft < previousRight < old(this.count);
+          assert this.entries[left] == before[previousLeft] == old(this.entries[previousLeft]);
+          assert this.entries[right] == before[previousRight] == old(this.entries[previousRight]);
+        }
+      }
     }
 
     method Resolve(docId: int) returns (removed: bool)
@@ -200,6 +425,7 @@ module FastRetrievalWorker {
       modifies this, this.entries
       ensures this.entries == old(this.entries) && this.count <= this.entries.Length
       ensures forall position :: 0 <= position < this.count ==> this.entries[position] != null
+      ensures old(this.Valid()) ==> this.Valid()
       ensures removed <==> exists position :: 0 <= position < old(this.count) && old(this.entries[position]) != null && old(this.entries[position].docId) == docId
       ensures !removed ==> this.entries[..this.count] == old(this.entries[..this.count])
       ensures removed ==> (exists position :: 0 <= position < old(this.count) &&
@@ -211,13 +437,36 @@ module FastRetrievalWorker {
       if found { this.RemoveAt(index); }
     }
 
-    method {:verify false} Cancel(docId: int, queryId: int) returns (removed: bool) {
+    method {:isolate_assertions} Cancel(docId: int, queryId: int) returns (removed: bool)
+      requires this.Valid()
+      modifies this, this.entries, this.entries[..]
+      modifies set position: int | 0 <= position < this.entries.Length && this.entries[position] != null :: this.entries[position].queries
+      ensures this.Valid()
+      ensures removed <==> old(this.Contains(docId, queryId))
+      ensures !this.Contains(docId, queryId)
+      ensures forall otherDoc: int, otherQuery: int :: otherDoc != docId ==>
+        (this.Contains(otherDoc, otherQuery) <==> old(this.Contains(otherDoc, otherQuery)))
+      ensures forall otherQuery: int :: otherQuery != queryId ==>
+        (this.Contains(docId, otherQuery) <==> old(this.Contains(docId, otherQuery)))
+    {
       var found, index := this.Find(docId);
       removed := false;
       if !found { return; }
       var entry := this.entries[index];
+      ghost var beforeQueries := entry.queries[..entry.count];
       removed := entry.Remove(queryId);
-      if removed && entry.count == 0 { this.RemoveAt(index); }
+      assert UniqueQueryIds(beforeQueries);
+      assert queryId !in entry.queries[..entry.count];
+      assert forall position :: 0 <= position < this.count && position != index ==>
+        unchanged(this.entries[position], this.entries[position].queries);
+      if removed && entry.count == 0 {
+        assert this.ValidExceptEmpty(index);
+        this.RemoveAt(index);
+        assert !this.Contains(docId, queryId);
+      } else {
+        assert this.Valid();
+        assert !this.Contains(docId, queryId);
+      }
     }
   }
 
