@@ -31,22 +31,25 @@ implementation is claimed. No percentage is inferred from verifier counts.
    proofs of refinement. Gate: reviewed contracts and explicit assumptions for
    every externally visible operation and environmental failure.
 
-2. **Retrieval entries and batches - In progress.** `BatchEntry.Add` and
-   `BatchEntry.Remove` are proved under their stated array-bounds preconditions.
-   Add proves duplicate-preserving append and growth; Remove proves existence,
-   first-occurrence removal and preservation of the other sequence entries.
-   The caller must still establish those preconditions. Next prove batch array
-   bounds, non-null and unique document entries, query-ID uniqueness, lookup,
-   registration, cancellation and removal, including resize and empty cases.
-   Gate: methods preserve a shared representation invariant and refine a
-   finite-map/set model; verified callers establish all preconditions.
+2. **Retrieval entries and batches - In progress.** `BatchEntry` construction,
+  `Add` and `Remove` prove initial uniqueness and preservation of query-ID
+  uniqueness, as well as precise sequence behavior under the stated bounds
+  preconditions. `Batch.Find` proves first-match lookup; `RemoveAt` proves
+  exact sequence removal; `Resolve` composes them and preserves non-null
+  active entries. The caller must still establish the preconditions. Next
+  prove registration and cancellation, unique document entries, resizing and
+  a shared batch invariant. Gate: all methods preserve that invariant and
+  refine a finite-map/set model; verified callers establish all preconditions.
 
-3. **Retrieval state machine - Not started.** Prove pending/processing batch
-   ownership, batch numbers, coalescing, cancellation, resolution with stale
-   hints, stop, retries and failure exhaustion. Model interleavings, absence
-   versus failure, and liveness only under explicit environmental assumptions.
-   Gate: implementation refines the agreed transition model, including
-   concurrent or asynchronous host interactions.
+3. **Retrieval state machine - In progress.** `LoadFailed`, `RetryFailed` and
+  `Stop` have checked transition contracts preserving batch references and
+  batch numbers. A verified smoke helper establishes exhaustion after four
+  failures when processing is nonempty and the initial failure count is zero.
+  Next prove pending/processing ownership, coalescing, cancellation, resolution
+  with stale hints and the remaining lifecycle. Model interleavings, absence
+  versus failure, and liveness only under explicit environmental assumptions.
+  Gate: implementation refines the agreed transition model, including
+  concurrent or asynchronous host interactions.
 
 4. **Document index - Not started.** Prove bucket ordering and uniqueness,
    treap ordering/priority/acyclic ownership, cached subtree counts and
@@ -97,19 +100,23 @@ implementation is claimed. No percentage is inferred from verifier counts.
 
 ## Evidence and current progress
 
-- `RetrievalWorker.dfy` verifies with **7 verified, 0 errors** using the command
-  below. This includes constructors and the two entry methods, not all worker
-  operations: `{:verify false}` methods remain unchecked. Contracts are proved
-  only for states satisfying their preconditions.
+- `RetrievalWorker.dfy` verifies with **0 errors** using the command below.
+  The checked methods include `BatchEntry.Add` and `Remove`, `Batch.Find`,
+  `RemoveAt`, `Resolve`, `LoadFailed`, `RetryFailed`, `Stop` and constructors.
+  Verifier obligation counts vary with proof splitting and do not measure
+  feature coverage. Other methods marked `{:verify false}` remain unchecked;
+  callers must establish preconditions.
 - The retrieval smoke executable passes duplicate, growth, middle/first/last
-  removal and missing-ID cases, as well as existing worker scenarios. These
-  examples do not prove worker correctness.
+  removal and missing-ID cases, batch growth and lookup, and existing worker
+  scenarios. The four-failure helper is proved separately; the other examples
+  do not prove worker correctness.
 - Earlier full LMDB shared-trace comparison covered 360,098 steps with zero
   normalized match/query or retrieval-association mismatches; it does not prove
   delivery ordering or asynchronous behavior. The million-document candidate
   matched aggregate counts but was not the original historical workload.
 - After the entry proofs, the same million-document LMDB replay took 20.971 s
-  once versus the earlier 20.757 s median, with matching aggregate counts.
+  once, and after the batch proofs 20.672 s once, versus the earlier 20.757 s
+  median, with matching aggregate counts.
   The benchmark build uses `--no-verify`; the separate verifier command below
   checks the proof. A single timing cannot establish a regression threshold.
 - The LMDB host stores JSON in a temporary database and deletes it on exit; the

@@ -3,6 +3,18 @@ include "RetrievalWorker.dfy"
 module FastRetrievalWorkerSmoke {
   import opened FastRetrievalWorker
 
+  method FourFailedLoads(worker: RetrievalWorker)
+    requires worker.processing.count > 0 && worker.failures == 0 && !worker.exhausted
+    modifies worker
+    ensures worker.exhausted && worker.failures == 3
+    ensures worker.pending == old(worker.pending) && worker.processing == old(worker.processing)
+  {
+    worker.LoadFailed();
+    worker.LoadFailed();
+    worker.LoadFailed();
+    worker.LoadFailed();
+  }
+
   method {:verify false} Main() {
     var entry := new BatchEntry(7, 1);
     entry.Add(1);
@@ -20,6 +32,21 @@ module FastRetrievalWorkerSmoke {
     expect entryRemoved && entry.queries[..entry.count] == [2, 4, 5];
     entryRemoved := entry.Remove(5);
     expect entryRemoved && entry.queries[..entry.count] == [2, 4];
+    var batch := new Batch();
+    var index := 0;
+    while index < 12 {
+      batch.Register(index, index + 100);
+      index := index + 1;
+    }
+    var found, position := batch.Find(5);
+    expect found && position == 5 && batch.count == 12;
+    var batchRemoved := batch.Resolve(5);
+    expect batchRemoved && batch.count == 11 && batch.entries[5].docId == 6;
+    expect batch.entries[batch.count] == null;
+    found, position := batch.Find(5);
+    expect !found && position == batch.count;
+    batchRemoved := batch.Resolve(42);
+    expect !batchRemoved && batch.count == 11;
     var worker := new RetrievalWorker();
     var first := worker.Register(5, 1);
     var same := worker.Register(5, 2);
@@ -35,10 +62,7 @@ module FastRetrievalWorkerSmoke {
     expect removed && worker.pending.count == 0;
     var ignored := worker.Register(8, 4);
     started := worker.Begin();
-    worker.LoadFailed();
-    worker.LoadFailed();
-    worker.LoadFailed();
-    worker.LoadFailed();
+    FourFailedLoads(worker);
     expect worker.exhausted && worker.processing.count == 1;
     var restarted := worker.RetryFailed();
     expect restarted && !worker.exhausted;

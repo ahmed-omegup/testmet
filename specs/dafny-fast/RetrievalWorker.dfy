@@ -1,10 +1,19 @@
 module FastRetrievalWorker {
+  ghost predicate UniqueQueryIds(ids: seq<int>) {
+    forall left, right :: 0 <= left < right < |ids| ==> ids[left] != ids[right]
+  }
+
   class BatchEntry {
     var docId: int
     var queries: array<int>
     var count: nat
 
-    constructor(docId: int, queryId: int) {
+    constructor(docId: int, queryId: int)
+      ensures 0 < this.queries.Length && this.count <= this.queries.Length
+      ensures this.docId == docId && this.queries[..this.count] == [queryId]
+      ensures UniqueQueryIds(this.queries[..this.count])
+      ensures fresh(this.queries)
+    {
       this.docId := docId;
       var initial := new int[4];
       initial[0] := queryId;
@@ -16,14 +25,18 @@ module FastRetrievalWorker {
       requires 0 < this.queries.Length && this.count <= this.queries.Length
       modifies this, this.queries
       ensures 0 < this.queries.Length && this.count <= this.queries.Length
+      ensures this.docId == old(this.docId)
+      ensures this.queries == old(this.queries) || fresh(this.queries)
       ensures this.queries[..this.count] ==
         (if queryId in old(this.queries[..this.count]) then old(this.queries[..this.count])
          else old(this.queries[..this.count]) + [queryId])
+      ensures UniqueQueryIds(old(this.queries[..this.count])) ==> UniqueQueryIds(this.queries[..this.count])
     {
       ghost var before := this.queries[..this.count];
       var index := 0;
       while index < this.count
         invariant 0 <= index <= this.count <= this.queries.Length
+        invariant this.docId == old(this.docId)
         invariant 0 < this.queries.Length
         invariant this.queries[..this.count] == before
         invariant queryId !in this.queries[..index]
@@ -36,6 +49,7 @@ module FastRetrievalWorker {
         index := 0;
         while index < this.count
           invariant 0 <= index <= this.count <= this.queries.Length
+          invariant this.docId == old(this.docId)
           invariant 0 < this.queries.Length && expanded.Length == 2 * this.queries.Length
           invariant this.queries[..this.count] == before
           invariant expanded[..index] == before[..index]
@@ -49,10 +63,11 @@ module FastRetrievalWorker {
       this.count := this.count + 1;
     }
 
-    method Remove(queryId: int) returns (removed: bool)
+    method {:isolate_assertions} Remove(queryId: int) returns (removed: bool)
       requires this.count <= this.queries.Length
       modifies this, this.queries
       ensures this.queries == old(this.queries) && this.count <= this.queries.Length
+      ensures this.docId == old(this.docId)
       ensures removed <==> queryId in old(this.queries[..this.count])
       ensures !removed ==> this.queries[..this.count] == old(this.queries[..this.count])
       ensures removed ==> exists index ::
@@ -60,6 +75,7 @@ module FastRetrievalWorker {
         old(this.queries[..this.count])[index] == queryId &&
         queryId !in old(this.queries[..this.count])[..index] &&
         this.queries[..this.count] == old(this.queries[..this.count])[..index] + old(this.queries[..this.count])[index + 1..]
+      ensures UniqueQueryIds(old(this.queries[..this.count])) ==> UniqueQueryIds(this.queries[..this.count])
     {
       ghost var before := this.queries[..this.count];
       var index := 0;
@@ -91,7 +107,13 @@ module FastRetrievalWorker {
         assert before[foundIndex + 1..index + 2] == before[foundIndex + 1..index + 1] + [before[index + 1]];
         index := index + 1;
       }
+      assert index + 1 == this.count;
+      assert this.queries[..index] == this.queries[..foundIndex] + this.queries[foundIndex..index];
+      assert before[foundIndex + 1..] == before[foundIndex + 1..index + 1];
       this.count := this.count - 1;
+      assert before == old(this.queries[..this.count]);
+      assert before[foundIndex] == queryId && queryId !in before[..foundIndex];
+      assert this.queries[..this.count] == before[..foundIndex] + before[foundIndex + 1..];
     }
   }
 
@@ -99,14 +121,28 @@ module FastRetrievalWorker {
     var entries: array<BatchEntry?>
     var count: nat
 
-    constructor() {
+    constructor()
+      ensures this.count == 0 && this.entries.Length > 0
+      ensures fresh(this.entries)
+    {
       this.entries := new BatchEntry?[8];
       this.count := 0;
     }
 
-    method {:verify false} Find(docId: int) returns (found: bool, index: nat) {
+    method Find(docId: int) returns (found: bool, index: nat)
+      requires this.count <= this.entries.Length
+      requires forall position :: 0 <= position < this.count ==> this.entries[position] != null
+      ensures index <= this.count
+      ensures found <==> index < this.count
+      ensures found ==> this.entries[index] != null && this.entries[index].docId == docId
+      ensures forall position :: 0 <= position < index ==> this.entries[position] != null && this.entries[position].docId != docId
+    {
       index := 0;
-      while index < this.count && this.entries[index].docId != docId { index := index + 1; }
+      while index < this.count && this.entries[index].docId != docId
+        invariant 0 <= index <= this.count <= this.entries.Length
+        invariant forall position :: 0 <= position < this.count ==> this.entries[position] != null
+        invariant forall position :: 0 <= position < index ==> this.entries[position] != null && this.entries[position].docId != docId
+      { index := index + 1; }
       found := index < this.count;
     }
 
@@ -126,17 +162,50 @@ module FastRetrievalWorker {
       this.count := this.count + 1;
     }
 
-    method {:verify false} RemoveAt(index: nat) {
+    method RemoveAt(index: nat)
+      requires this.count <= this.entries.Length && index < this.count
+      modifies this, this.entries
+      ensures this.entries == old(this.entries)
+      ensures this.count + 1 == old(this.count)
+      ensures this.entries[..this.count] == old(this.entries[..this.count])[..index] + old(this.entries[..this.count])[index + 1..]
+      ensures this.entries[this.count] == null
+    {
+      ghost var before := this.entries[..this.count];
       var next := index;
-      while next + 1 < this.count {
+      while next + 1 < this.count
+        invariant 0 <= index <= next < this.count <= this.entries.Length
+        invariant this.entries == old(this.entries) && |before| == this.count
+        invariant this.entries[..index] == before[..index]
+        invariant this.entries[index..next] == before[index + 1..next + 1]
+        invariant this.entries[next..this.count] == before[next..]
+        modifies this.entries
+      {
+        ghost var prefix := this.entries[index..next];
+        ghost var suffix := this.entries[next + 1..this.count];
+        assert suffix == before[next + 1..];
+        assert this.entries[next + 1] == before[next + 1];
         this.entries[next] := this.entries[next + 1];
+        assert this.entries[index..next + 1] == prefix + [before[next + 1]];
+        assert this.entries[next + 1..this.count] == suffix;
+        assert before[index + 1..next + 2] == before[index + 1..next + 1] + [before[next + 1]];
         next := next + 1;
       }
       this.count := this.count - 1;
       this.entries[this.count] := null;
     }
 
-    method {:verify false} Resolve(docId: int) returns (removed: bool) {
+    method Resolve(docId: int) returns (removed: bool)
+      requires this.count <= this.entries.Length
+      requires forall position :: 0 <= position < this.count ==> this.entries[position] != null
+      modifies this, this.entries
+      ensures this.entries == old(this.entries) && this.count <= this.entries.Length
+      ensures forall position :: 0 <= position < this.count ==> this.entries[position] != null
+      ensures removed <==> exists position :: 0 <= position < old(this.count) && old(this.entries[position]) != null && old(this.entries[position].docId) == docId
+      ensures !removed ==> this.entries[..this.count] == old(this.entries[..this.count])
+      ensures removed ==> (exists position :: 0 <= position < old(this.count) &&
+        old(this.entries[position]) != null && old(this.entries[position].docId) == docId &&
+        this.entries[..this.count] == old(this.entries[..this.count])[..position] + old(this.entries[..this.count])[position + 1..])
+    {
       var found, index := this.Find(docId);
       removed := found;
       if found { this.RemoveAt(index); }
@@ -203,13 +272,28 @@ module FastRetrievalWorker {
       started := true;
     }
 
-    method {:verify false} LoadFailed() {
+    method LoadFailed()
+      modifies this
+      ensures this.pending == old(this.pending) && this.processing == old(this.processing)
+      ensures this.pendingNumber == old(this.pendingNumber) && this.processingNumber == old(this.processingNumber)
+      ensures this.stopped == old(this.stopped)
+      ensures this.failures == (if old(this.processing.count) == 0 then 0 else if old(this.failures) >= 3 then old(this.failures) else old(this.failures) + 1)
+      ensures this.exhausted == (old(this.exhausted) || (old(this.processing.count) > 0 && old(this.failures) >= 3))
+    {
       if this.processing.count == 0 { this.failures := 0; }
       else if this.failures >= 3 { this.exhausted := true; }
       else { this.failures := this.failures + 1; }
     }
 
-    method {:verify false} RetryFailed() returns (restarted: bool) {
+    method RetryFailed() returns (restarted: bool)
+      modifies this
+      ensures restarted == old(this.exhausted)
+      ensures this.pending == old(this.pending) && this.processing == old(this.processing)
+      ensures this.pendingNumber == old(this.pendingNumber) && this.processingNumber == old(this.processingNumber)
+      ensures this.stopped == old(this.stopped)
+      ensures this.exhausted == false
+      ensures this.failures == (if restarted then 0 else old(this.failures))
+    {
       restarted := this.exhausted;
       if restarted { this.exhausted, this.failures := false, 0; }
     }
@@ -219,6 +303,12 @@ module FastRetrievalWorker {
       this.processingNumber, this.failures := 0, 0;
     }
 
-    method {:verify false} Stop() { this.stopped := true; }
+    method Stop()
+      modifies this
+      ensures this.stopped
+      ensures this.pending == old(this.pending) && this.processing == old(this.processing)
+      ensures this.pendingNumber == old(this.pendingNumber) && this.processingNumber == old(this.processingNumber)
+      ensures this.failures == old(this.failures) && this.exhausted == old(this.exhausted)
+    { this.stopped := true; }
   }
 }
