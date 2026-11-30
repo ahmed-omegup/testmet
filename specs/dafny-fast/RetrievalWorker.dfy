@@ -563,6 +563,21 @@ module FastRetrievalWorker {
         assert this.Snapshot()[docId] == (set query: int | query in entry.queries[..entry.count] :: query);
         assert !this.Contains(docId, queryId);
       }
+      forall otherQuery: int | otherQuery != queryId
+        ensures this.Contains(docId, otherQuery) <==> old(this.Contains(docId, otherQuery))
+      {
+        assert (otherQuery in entry.queries[..entry.count]) <==> (otherQuery in beforeQueries);
+        if removedEntry {
+          assert entry.count == 0;
+          assert otherQuery !in beforeQueries;
+          assert docId !in this.Snapshot();
+        } else {
+          assert docId in this.Snapshot();
+          assert (otherQuery in this.Snapshot()[docId]) <==> (otherQuery in entry.queries[..entry.count]);
+        }
+        assert docId in beforeSnapshot;
+        assert (otherQuery in beforeSnapshot[docId]) <==> (otherQuery in beforeQueries);
+      }
       forall previous | 0 <= previous < old(this.count) && old(this.entries[previous].docId) != docId
         ensures exists current :: 0 <= current < this.count && this.entries[current] == old(this.entries[previous]) &&
           unchanged(old(this.entries[previous]), old(this.entries[previous].queries))

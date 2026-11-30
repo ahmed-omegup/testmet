@@ -39,8 +39,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
   active entries. `Batch.Register` and `Cancel` preserve the shared validity
   invariant and all unrelated document-query associations, with a ghost map
   proved equivalent to array membership in the previous complete verification.
-  After the latest frame changes, selected cancellation postconditions were
-  rechecked, but the complete batch proof has not yet finished under the cap.
+  After the latest frame changes, all cancellation postconditions and the
+  main body assertions passed in separate filtered checks, including the
+  previously timed-out same-document preservation and its new bridge. A check
+  including the method declaration reached its deadline; the complete batch
+  proof has not yet finished under the cap.
   Gate: all methods preserve the invariant and refine a finite-map/set model;
   verified callers establish all preconditions.
 
@@ -125,9 +128,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
   do not prove worker correctness.
 - The latest runtime smoke test passed when built with `--no-verify`. A full
   resource-limited proof build stopped at its 45-second overall timeout. The
-  batch cancellation ownership, result, pair removal and unrelated-document
-  postcondition slices passed; the same-document preservation slice timed out.
-  Complete included-file verification after the latest changes remains open.
+  batch cancellation postconditions, same-document bridge, and two body slices
+  passed separately with one CPU and 1 GiB RAM. A further check including the
+  method declaration hit its deadline; filtered checks may rely on other
+  assertions and method contracts. Complete included-file verification after
+  the latest changes remains open.
 - Earlier full LMDB shared-trace comparison covered 360,098 steps with zero
   normalized match/query or retrieval-association mismatches; it does not prove
   delivery ordering or asynchronous behavior. The million-document candidate
