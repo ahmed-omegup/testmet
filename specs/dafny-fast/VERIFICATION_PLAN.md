@@ -38,17 +38,21 @@ implementation is claimed. No percentage is inferred from verifier counts.
   exact sequence removal; `Resolve` composes them and preserves non-null
   active entries. `Batch.Register` and `Cancel` preserve the shared validity
   invariant and all unrelated document-query associations, with a ghost map
-  proved equivalent to array membership. Callers must still establish the
-  preconditions. Next connect the worker to this invariant and prove its
-  lifecycle. Gate: all methods preserve that invariant and refine a
-  finite-map/set model; verified callers establish all preconditions.
+  proved equivalent to array membership in the previous complete verification.
+  After the latest frame changes, selected cancellation postconditions were
+  rechecked, but the complete batch proof has not yet finished under the cap.
+  Gate: all methods preserve the invariant and refine a finite-map/set model;
+  verified callers establish all preconditions.
 
-3. **Retrieval state machine - In progress.** `LoadFailed`, `RetryFailed` and
-  `Stop` have checked transition contracts preserving batch references and
-  batch numbers. A verified smoke helper establishes exhaustion after four
-  failures when processing is nonempty and the initial failure count is zero.
-  Next prove pending/processing ownership, coalescing, cancellation, resolution
-  with stale hints and the remaining lifecycle. Model interleavings, absence
+3. **Retrieval state machine - In progress.** Focused checks pass for worker
+  `Register`, `Cancel`, `Begin` and `Finish`, conditional on their stated
+  preconditions and called-method contracts. Cancellation checks the batch
+  number, leaves processing and unrelated pending associations unchanged, and
+  preserves the ownership invariant. `LoadFailed`, `RetryFailed` and `Stop`
+  have checked transition contracts; a verified smoke helper establishes
+  exhaustion after four failures when processing is nonempty and the initial
+  failure count is zero. Next recheck all dependencies together and prove
+  resolution with stale hints and the remaining lifecycle. Model interleavings, absence
   versus failure, and liveness only under explicit environmental assumptions.
   Gate: implementation refines the agreed transition model, including
   concurrent or asynchronous host interactions.
@@ -107,9 +111,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
   obligations are checked; a timeout is not a successful verification.
   The checked methods include `BatchEntry.Add` and `Remove`, `Batch.Find`,
   `Register`, `Cancel`, `RemoveAt`, `Resolve`, `LoadFailed`, `RetryFailed`,
-  `Stop` and constructors. Worker-level `Register` separately verified under
-  a 1 CPU / 1 GiB container limit with one solver core and a 10-second solver
-  limit; worker-level cancellation remains unverified.
+  `Stop` and constructors. After the latest changes, worker-level `Register`,
+  `Cancel`, `Begin` and `Finish` separately verified under a 1 CPU / 1 GiB
+  container limit with one solver core and a 10-second solver limit. These
+  filtered checks rely on called-method contracts; they are not a complete
+  verification of the included implementations.
   Verifier obligation counts vary with proof splitting and do not measure
   feature coverage. Other methods marked `{:verify false}` remain unchecked;
   callers must establish preconditions.
@@ -117,9 +123,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
   removal and missing-ID cases, batch growth and lookup, and existing worker
   scenarios. The four-failure helper is proved separately; the other examples
   do not prove worker correctness.
-- A later resource-limited smoke build stopped at its 45-second overall timeout
-  before creating an executable; the complete verification and smoke run for
-  those later changes remain unverified.
+- The latest runtime smoke test passed when built with `--no-verify`. A full
+  resource-limited proof build stopped at its 45-second overall timeout. The
+  batch cancellation ownership, result, pair removal and unrelated-document
+  postcondition slices passed; the same-document preservation slice timed out.
+  Complete included-file verification after the latest changes remains open.
 - Earlier full LMDB shared-trace comparison covered 360,098 steps with zero
   normalized match/query or retrieval-association mismatches; it does not prove
   delivery ordering or asynchronous behavior. The million-document candidate
