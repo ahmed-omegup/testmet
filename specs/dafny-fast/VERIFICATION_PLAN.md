@@ -36,10 +36,12 @@ implementation is claimed. No percentage is inferred from verifier counts.
   uniqueness, as well as precise sequence behavior under the stated bounds
   preconditions. `Batch.Find` proves first-match lookup; `RemoveAt` proves
   exact sequence removal; `Resolve` composes them and preserves non-null
-  active entries. The caller must still establish the preconditions. Next
-  prove registration and cancellation, unique document entries, resizing and
-  a shared batch invariant. Gate: all methods preserve that invariant and
-  refine a finite-map/set model; verified callers establish all preconditions.
+  active entries. `Batch.Register` and `Cancel` preserve the shared validity
+  invariant and all unrelated document-query associations, with a ghost map
+  proved equivalent to array membership. Callers must still establish the
+  preconditions. Next connect the worker to this invariant and prove its
+  lifecycle. Gate: all methods preserve that invariant and refine a
+  finite-map/set model; verified callers establish all preconditions.
 
 3. **Retrieval state machine - In progress.** `LoadFailed`, `RetryFailed` and
   `Stop` have checked transition contracts preserving batch references and
@@ -102,7 +104,9 @@ implementation is claimed. No percentage is inferred from verifier counts.
 
 - `RetrievalWorker.dfy` verifies with **0 errors** using the command below.
   The checked methods include `BatchEntry.Add` and `Remove`, `Batch.Find`,
-  `RemoveAt`, `Resolve`, `LoadFailed`, `RetryFailed`, `Stop` and constructors.
+  `Register`, `Cancel`, `RemoveAt`, `Resolve`, `LoadFailed`, `RetryFailed`,
+  `Stop` and constructors. Worker-level registration and cancellation remain
+  unverified.
   Verifier obligation counts vary with proof splitting and do not measure
   feature coverage. Other methods marked `{:verify false}` remain unchecked;
   callers must establish preconditions.
@@ -114,9 +118,12 @@ implementation is claimed. No percentage is inferred from verifier counts.
   normalized match/query or retrieval-association mismatches; it does not prove
   delivery ordering or asynchronous behavior. The million-document candidate
   matched aggregate counts but was not the original historical workload.
+- After the ghost-map proof, a 451-step LMDB comparison had zero normalized
+  match/query and retrieval-association mismatches; it does not check async
+  delivery order or prove whole-system correctness.
 - After the entry proofs, the same million-document LMDB replay took 20.971 s
-  once, and after the batch proofs 20.672 s once, versus the earlier 20.757 s
-  median, with matching aggregate counts.
+  once, after the batch proofs 20.672 s once, and after the ghost-map proof
+  20.966 s once, versus the earlier 20.757 s median, with matching counts.
   The benchmark build uses `--no-verify`; the separate verifier command below
   checks the proof. A single timing cannot establish a regression threshold.
 - The LMDB host stores JSON in a temporary database and deletes it on exit; the
@@ -124,9 +131,9 @@ implementation is claimed. No percentage is inferred from verifier counts.
 
 ```sh
 docker run --rm -v "$PWD:/work" -w /work xtrm0/dafny:4.11.0 \
-  dafny verify specs/dafny-fast/RetrievalWorker.dfy --allow-warnings
+  dafny verify specs/dafny-fast/RetrievalWorker.dfy --allow-warnings --verification-time-limit 60
 docker run --rm -v "$PWD:/work" -v /tmp:/output -w /work xtrm0/dafny:4.11.0 \
-  dafny build specs/dafny-fast/RetrievalWorkerSmoke.dfy --verify-included-files --allow-warnings -o /output/FastRetrievalProofSmoke
+  dafny build specs/dafny-fast/RetrievalWorkerSmoke.dfy --verify-included-files --allow-warnings --verification-time-limit 60 -o /output/FastRetrievalProofSmoke
 docker run --rm -v /tmp:/output xtrm0/dafny:4.11.0 dotnet /output/FastRetrievalProofSmoke.dll
 ```
 

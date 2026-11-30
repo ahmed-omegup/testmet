@@ -26,6 +26,44 @@ module FastRetrievalWorker {
     }
   }
 
+  lemma AddingQueryPreservesOthers(before: set<int>, after: set<int>, queryId: int)
+    requires after == before + {queryId}
+    ensures forall other: int :: other != queryId ==> (other in after <==> other in before)
+  {
+  }
+
+  lemma RemovingQueryPreservesOthers(before: seq<int>, after: seq<int>, queryId: int)
+    requires after == before || (exists index :: 0 <= index < |before| && before[index] == queryId &&
+      after == before[..index] + before[index + 1..])
+    ensures forall other: int :: other != queryId ==> (other in after <==> other in before)
+  {
+    if after != before {
+      var index: int :| 0 <= index < |before| && before[index] == queryId &&
+        after == before[..index] + before[index + 1..];
+      forall other: int | other != queryId
+        ensures other in after <==> other in before
+      {
+        if other in before {
+          var position: int :| 0 <= position < |before| && before[position] == other;
+          assert position != index;
+        }
+      }
+    }
+  }
+
+  lemma RetainedPosition<T>(before: seq<T>, after: seq<T>, removed: nat, previous: nat)
+    requires removed < |before| && previous < |before| && previous != removed
+    requires after == before[..removed] + before[removed + 1..]
+    ensures var current := if previous > removed then previous - 1 else previous;
+      current < |after| && after[current] == before[previous]
+  {
+    if previous < removed {
+      assert after[previous] == before[..removed][previous];
+    } else {
+      assert after[previous - 1] == before[removed + 1..][previous - removed - 1];
+    }
+  }
+
   class BatchEntry {
     var docId: int
     var queries: array<int>
@@ -323,6 +361,9 @@ module FastRetrievalWorker {
           (if queryId in beforeQueries then beforeQueries else beforeQueries + [queryId]);
         QuerySetAfterAdd(beforeQueries, queryId);
         assert this.Snapshot()[docId] == beforeSnapshot[docId] + {queryId};
+        AddingQueryPreservesOthers(beforeSnapshot[docId], this.Snapshot()[docId], queryId);
+        assert forall otherQuery: int :: otherQuery != queryId ==>
+          (this.Contains(docId, otherQuery) <==> old(this.Contains(docId, otherQuery)));
         this.PreserveOtherAssociations(docId);
         return;
       }
@@ -356,6 +397,8 @@ module FastRetrievalWorker {
       assert this.entries[this.count - 1].queries[..this.entries[this.count - 1].count] == [queryId];
       SingletonQuerySet(queryId);
       assert this.Snapshot()[docId] == {queryId};
+      assert forall otherQuery: int :: otherQuery != queryId ==>
+        (this.Contains(docId, otherQuery) <==> old(this.Contains(docId, otherQuery)));
       this.PreserveOtherAssociations(docId);
     }
 
@@ -449,24 +492,79 @@ module FastRetrievalWorker {
       ensures forall otherQuery: int :: otherQuery != queryId ==>
         (this.Contains(docId, otherQuery) <==> old(this.Contains(docId, otherQuery)))
     {
+      ghost var beforeSnapshot := this.Snapshot();
+      ghost var beforeEntries := this.entries[..this.count];
+      assert beforeEntries == old(this.entries[..this.count]);
       var found, index := this.Find(docId);
       removed := false;
-      if !found { return; }
+      if !found {
+        assert docId !in beforeSnapshot;
+        return;
+      }
       var entry := this.entries[index];
+      this.SnapshotAt(index);
       ghost var beforeQueries := entry.queries[..entry.count];
+      assert beforeSnapshot[docId] == (set query: int | query in beforeQueries :: query);
       removed := entry.Remove(queryId);
       assert UniqueQueryIds(beforeQueries);
       assert queryId !in entry.queries[..entry.count];
+      RemovingQueryPreservesOthers(beforeQueries, entry.queries[..entry.count], queryId);
       assert forall position :: 0 <= position < this.count && position != index ==>
         unchanged(this.entries[position], this.entries[position].queries);
+      assert entry.docId == docId;
+      assert forall position :: 0 <= position < this.count && position != index ==>
+        this.entries[position].docId != docId;
+      ghost var removedEntry := removed && entry.count == 0;
       if removed && entry.count == 0 {
         assert this.ValidExceptEmpty(index);
         this.RemoveAt(index);
+        assert this.entries[..this.count] == beforeEntries[..index] + beforeEntries[index + 1..];
+        forall position | 0 <= position < this.count
+          ensures this.entries[position].docId != docId
+        {
+          var previous := if position < index then position else position + 1;
+          assert previous != index;
+          assert this.entries[position] == beforeEntries[previous];
+        }
+        assert forall position :: 0 <= position < this.count ==> this.entries[position].docId != docId;
+        assert docId !in this.Snapshot();
         assert !this.Contains(docId, queryId);
       } else {
         assert this.Valid();
+        assert this.entries[..this.count] == beforeEntries;
+        this.SnapshotAt(index);
+        assert this.Snapshot()[docId] == (set query: int | query in entry.queries[..entry.count] :: query);
         assert !this.Contains(docId, queryId);
       }
+      forall previous | 0 <= previous < old(this.count) && old(this.entries[previous].docId) != docId
+        ensures exists current :: 0 <= current < this.count && this.entries[current] == old(this.entries[previous]) &&
+          unchanged(old(this.entries[previous]), old(this.entries[previous].queries))
+      {
+        assert previous != index;
+        var current := if removedEntry && previous > index then previous - 1 else previous;
+        if removedEntry {
+          RetainedPosition(beforeEntries, this.entries[..this.count], index, previous);
+        }
+        assert 0 <= current < this.count;
+        assert this.entries[current] == beforeEntries[previous];
+        assert beforeEntries[previous] == old(this.entries[previous]);
+        assert unchanged(old(this.entries[previous]), old(this.entries[previous].queries));
+      }
+      forall current | 0 <= current < this.count && this.entries[current].docId != docId
+        ensures exists previous :: 0 <= previous < old(this.count) && this.entries[current] == old(this.entries[previous]) &&
+          unchanged(old(this.entries[previous]), old(this.entries[previous].queries))
+      {
+        var previous := if removedEntry && current >= index then current + 1 else current;
+        assert 0 <= previous < old(this.count) && previous != index;
+        if removedEntry {
+          RetainedPosition(beforeEntries, this.entries[..this.count], index, previous);
+          assert current == (if previous > index then previous - 1 else previous);
+        }
+        assert this.entries[current] == beforeEntries[previous];
+        assert beforeEntries[previous] == old(this.entries[previous]);
+        assert unchanged(old(this.entries[previous]), old(this.entries[previous].queries));
+      }
+      this.PreserveOtherAssociations(docId);
     }
   }
 
