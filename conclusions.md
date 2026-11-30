@@ -72,9 +72,10 @@ The TS generator wrote one JSONL input (`185` batch records, `360,098` expanded 
 | --- | ---: | ---: | ---: | ---: | ---: |
 | TypeScript | 17.877 s | 319,092 | 437,463 | 245,904 | 868,314 |
 | Dafny, map-backed runtime store | 36.940 s | 319,092 | 437,463 | 256,377 | 937,380 |
-| Dafny, MutableDocStore (median of 3) | 32.385 s | 319,092 | 437,463 | 256,377 | 937,380 |
+| Dafny, MutableDocStore | 30.078 s | 319,092 | 437,463 | 256,377 | 937,380 |
+| Dafny, MutableDocStore + MutableDocsIndex | 49.619 s | 319,092 | 437,463 | 256,377 | 937,380 |
 
-The mutable-store comparison used the same trace SHA-256 shown above. Paired timings were 43.057 / 38.566 / 39.131 s for the map-backed store and 32.385 / 32.360 / 33.224 s for `MutableDocStore`, a 17.3% median wall-time reduction. Full event-level comparison found zero match/query content mismatches and zero retrieval-association mismatches across all 360,098 steps. Raw retrieval counters differ because TS coalesces query IDs per document and batches asynchronously, while Dafny emits per-query retrieval entries and drains synchronously. Parsing and item construction are outside both timers. Reproduce timing with [`run-mutable-trace-benchmark.sh`](specs/dafny/run-mutable-trace-benchmark.sh) and full event parity with `PARITY_PROFILE=full` using [`run-mutable-event-parity.sh`](specs/dafny/run-mutable-event-parity.sh).
+The same trace SHA-256 was used for these runs. The mutable document store improved the median paired map-backed result from 39.131 s to 32.385 s across earlier cold runs, then a current final store-only replay measured 30.078 s. Adding `MutableDocsIndex` regressed to 49.619 s and was reverted. Full event-level comparison found zero match/query content mismatches and zero retrieval-association mismatches across all 360,098 steps. Raw retrieval counters differ because TS coalesces query IDs per document and batches asynchronously, while Dafny emits per-query retrieval entries and drains synchronously. Parsing and item construction are outside both timers. Reproduce timing with [`run-mutable-trace-benchmark.sh`](specs/dafny/run-mutable-trace-benchmark.sh) and full event parity with `PARITY_PROFILE=full` using [`run-mutable-event-parity.sh`](specs/dafny/run-mutable-event-parity.sh).
 
 
 ## Fixed-width Score Experiment (Reverted)

@@ -98,6 +98,10 @@ module FastEngine {
       this.ranges.SeedDocument(score, id);
     }
 
+    method {:verify false} SeedExternal(id: int, score: int) {
+      this.ranges.SeedDocument(score, id);
+    }
+
     method {:verify false} AddQuery(minScore: int, maxScore: int, limit: nat) returns (id: nat, retrievals: seq<Retrieval>) {
       id := this.ranges.AddQuery(minScore, maxScore, limit);
       var docs := this.ranges.GetDocs(id);
@@ -127,7 +131,15 @@ module FastEngine {
     }
 
     method {:verify false} ChangeDeferred(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result) {
-      var change := this.Change(id, hasOld, oldScore, hasNew, newScore);
+      result := this.ChangeDeferredCore(id, hasOld, oldScore, hasNew, newScore, true);
+    }
+
+    method {:verify false} ChangeDeferredExternal(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result) {
+      result := this.ChangeDeferredCore(id, hasOld, oldScore, hasNew, newScore, false);
+    }
+
+    method {:verify false} ChangeDeferredCore(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int, inMemory: bool) returns (result: Result) {
+      var change := this.ChangeCore(id, hasOld, oldScore, hasNew, newScore, inMemory);
       var index := 0;
       while index < |change.retrievals| {
         var retrieval := change.retrievals[index];
@@ -173,7 +185,13 @@ module FastEngine {
     }
 
     method {:verify false} Change(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result) {
-      if hasNew { this.Put(id, newScore); } else { this.Delete(id); }
+      result := this.ChangeCore(id, hasOld, oldScore, hasNew, newScore, true);
+    }
+
+    method {:verify false} ChangeCore(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int, inMemory: bool) returns (result: Result) {
+      if inMemory {
+        if hasNew { this.Put(id, newScore); } else { this.Delete(id); }
+      }
       if hasOld && hasNew && oldScore == newScore {
         var covering := this.ranges.Covering(oldScore, id);
         result := Result(covering, covering, [], []);
@@ -193,7 +211,8 @@ module FastEngine {
         if !(queryId in newMatches) {
           var hasReplacement, replacement := this.ranges.FillGap(queryId);
           if hasReplacement {
-            var found, score := this.Lookup(replacement);
+            var found, score := true, 0;
+            if inMemory { found, score := this.Lookup(replacement); }
             if found {
               retrievals[retrievalCount] := Retrieval(replacement, score, queryId);
               retrievalCount := retrievalCount + 1;

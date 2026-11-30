@@ -899,7 +899,7 @@ class MutableQueryIndex {
       requires this.Ready()
       modifies this.queryIndex
     {
-      var cutoff: int := TreapRank(this.docs, value, SomeDoc(docId));
+      var cutoff := TreapRank(this.docs, value, SomeDoc(docId));
       ids := this.queryIndex.CollectForValue(value, cutoff);
     }
 
@@ -1208,12 +1208,14 @@ class MutableQueryIndex {
         var previousState := this.mutableStore.Lookup(inputId);
         if previousState.HasState? {
           this.docs := Remove(this.docs, GetScore(previousState.state), inputId);
+
         }
         this.store := this.store[inputId := inputState];
         this.mutableStore.Set(inputId, inputState);
         this.docIds := AppendDocIdIfMissing(this.docIds, inputId);
         this.docOrder.Add(inputId);
         this.docs := Add(this.docs, inputState.scoreValue, inputId, PriorityFor(inputState.scoreValue, inputId));
+
         i := i + 1;
       }
     }
@@ -1244,7 +1246,8 @@ class MutableQueryIndex {
       queryId := this.nextQueryId;
       this.nextQueryId := this.nextQueryId + 1;
       var visible := TreapCollectRange(this.docs, spec.minScore, spec.maxScore, spec.limit);
-      var effectiveScore: int := TreapRank(this.docs, spec.minScore, NoDoc) + spec.limit;
+      var startRank := TreapRank(this.docs, spec.minScore, NoDoc);
+      var effectiveScore: int := startRank + spec.limit;
       this.queryIndex.Add(spec.minScore, queryId, effectiveScore, spec.maxScore);
       var accAtKey := this.queryIndex.AccumulatedAddAtKey(spec.minScore);
       var baseScore := effectiveScore - accAtKey;
@@ -1355,6 +1358,7 @@ class MutableQueryIndex {
       if oldState.HasState? {
         oldMatches := this.CollectQueriesForValue(GetScore(oldState.state), id);
         this.docs := Remove(this.docs, GetScore(oldState.state), id);
+
         queryIndex.RangeAddKeysGreaterThan(GetScore(oldState.state), -1);
         var oi := 0;
         while oi < |oldMatches|
@@ -1375,6 +1379,7 @@ class MutableQueryIndex {
         var newScore := GetScore(newState.state);
         newMatches := this.CollectQueriesForValue(newScore, id);
         this.docs := Add(this.docs, newScore, id, PriorityFor(newScore, id));
+
         queryIndex.RangeAddKeysGreaterThan(newScore, 1);
                 this.store := this.store[id := newState.state];
         this.mutableStore.Set(id, newState.state);

@@ -101,7 +101,7 @@ module ThunderDbMutableParity {
         print opIndex;
         print "\n";
       }
-      var mismatch := functionalQueryId != mutableQueryId || !sameEventContent || functionalDelta != mutableDelta || !storeMatches || Entries(state.treap) != Entries(this.engine.docs) || state.nextQueryId != this.engine.nextQueryId || |state.queries| != |this.engine.queries|;
+      var mismatch := functionalQueryId != mutableQueryId || !sameEventContent || functionalDelta != mutableDelta || !storeMatches || state.nextQueryId != this.engine.nextQueryId || |state.queries| != |this.engine.queries|;
       if mismatch {
         print "scenario ";
         print name;

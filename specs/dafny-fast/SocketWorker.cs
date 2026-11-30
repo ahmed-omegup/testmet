@@ -74,7 +74,11 @@ internal static class FastSocketWorker {
                 }
                 break;
               case "query-removes":
-                foreach (var id in item.GetProperty("ids").EnumerateArray()) { engine.RemoveQuery(Number(id)); processed++; }
+                foreach (var id in item.GetProperty("ids").EnumerateArray()) {
+                  var queryId = Number(id);
+                  if (queryId >= 0) engine.RemoveQuery(queryId);
+                  processed++;
+                }
                 break;
               case "doc-changes":
                 foreach (var change in item.GetProperty("changes").EnumerateArray()) {

@@ -1,13 +1,73 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
+using System.Text;
 using System.Text.Json;
 using FastEngine;
+using LightningDB;
 
 internal static class FastTraceReplay {
   private sealed record Doc(long Id, long Score);
   private sealed record Item(string Kind, Doc[]? Docs = null, long Id = 0, long? Old = null,
     long? New = null, long Min = 0, long Max = 0, long Limit = 0);
+
+  private sealed class LmdbStore : IDisposable {
+    private readonly string directory;
+    private readonly LightningEnvironment environment;
+    private readonly LightningDatabase database;
+
+    public LmdbStore() {
+      directory = Path.Combine(Path.GetTempPath(), "thunderdb-fast-" + Guid.NewGuid().ToString("N"));
+      environment = new LightningEnvironment(directory, new EnvironmentConfiguration { MapSize = 2L * 1024 * 1024 * 1024 });
+      environment.Open(EnvironmentOpenFlags.NoSync | EnvironmentOpenFlags.NoMetaSync | EnvironmentOpenFlags.NoMemoryInitialization);
+      using var transaction = environment.BeginTransaction();
+      database = transaction.OpenDatabase();
+      Check(transaction.Commit());
+    }
+
+    private static void Check(MDBResultCode result) {
+      if (result != MDBResultCode.Success) throw new InvalidOperationException($"LMDB error: {result}");
+    }
+
+    private static byte[] Key(long id) => Encoding.UTF8.GetBytes(id.ToString(CultureInfo.InvariantCulture));
+    private static byte[] Value(long score) => JsonSerializer.SerializeToUtf8Bytes(new { scoreValue = score });
+
+    public void Seed(Doc[] docs) {
+      if (docs.Length == 0) return;
+      using var transaction = environment.BeginTransaction();
+      foreach (var doc in docs) Check(transaction.Put(database, Key(doc.Id), Value(doc.Score)));
+      Check(transaction.Commit());
+    }
+
+    public void Change(long id, long? score) {
+      using var transaction = environment.BeginTransaction();
+      var result = score.HasValue
+        ? transaction.Put(database, Key(id), Value(score.Value))
+        : transaction.Delete(database, Key(id));
+      if (result != MDBResultCode.NotFound || score.HasValue) Check(result);
+      Check(transaction.Commit());
+    }
+
+    public List<_ILoadedDocument> Load(Dafny.ISequence<BigInteger> ids) {
+      var loaded = new List<_ILoadedDocument>();
+      using var transaction = environment.BeginTransaction(TransactionBeginFlags.ReadOnly);
+      foreach (var id in ids) {
+        var (result, _, value) = transaction.Get(database, Key(checked((long)id)));
+        if (result == MDBResultCode.NotFound) continue;
+        Check(result);
+        using var document = JsonDocument.Parse(value.AsSpan().ToArray());
+        var score = Number(document.RootElement.GetProperty("scoreValue"));
+        loaded.Add(LoadedDocument.create_LoadedDocument(id, score));
+      }
+      return loaded;
+    }
+
+    public void Dispose() {
+      database.Dispose();
+      environment.Dispose();
+      Directory.Delete(directory, true);
+    }
+  }
 
   private static long Number(JsonElement value) => value.ValueKind == JsonValueKind.String
     ? long.Parse(value.GetString()!, CultureInfo.InvariantCulture) : value.GetInt64();
@@ -61,13 +121,15 @@ internal static class FastTraceReplay {
     docs = retrievals.Select(doc => new { docId = Safe(doc.dtor_docId), score = Safe(doc.dtor_score), queries = new[] { Safe(doc.dtor_queryId) } }).ToArray()
   };
 
-  private static Dafny.ISequence<_IRetrievedDocument> Drain(Engine engine) {
+  private static Dafny.ISequence<_IRetrievedDocument> Drain(Engine engine, LmdbStore? store) {
     engine.BeginRetrieval(out var started, out _, out var ids);
     if (!started) return Dafny.Sequence<_IRetrievedDocument>.Empty;
-    var loaded = new List<_ILoadedDocument>();
-    foreach (var id in ids) {
-      engine.Lookup(id, out var found, out var score);
-      if (found) loaded.Add(LoadedDocument.create_LoadedDocument(id, score));
+    var loaded = store?.Load(ids) ?? new List<_ILoadedDocument>();
+    if (store == null) {
+      foreach (var id in ids) {
+        engine.Lookup(id, out var found, out var score);
+        if (found) loaded.Add(LoadedDocument.create_LoadedDocument(id, score));
+      }
     }
     return engine.FinishRetrieval(Dafny.Helpers.SeqFromArray(loaded.ToArray()));
   }
@@ -75,9 +137,10 @@ internal static class FastTraceReplay {
   private static int Main(string[] args) {
     var trace = args.Contains("--trace");
     var deferred = args.Contains("--deferred");
-    var paths = args.Where(arg => arg != "--trace" && arg != "--deferred").ToArray();
-    if (paths.Length != 1 || args.Length != 1 + (trace ? 1 : 0) + (deferred ? 1 : 0)) {
-      Console.Error.WriteLine("usage: TraceReplay [--trace] [--deferred] <workload.jsonl>");
+    var lmdb = args.Contains("--lmdb");
+    var paths = args.Where(arg => arg != "--trace" && arg != "--deferred" && arg != "--lmdb").ToArray();
+    if (paths.Length != 1 || args.Length != 1 + (trace ? 1 : 0) + (deferred ? 1 : 0) + (lmdb ? 1 : 0) || (lmdb && !deferred)) {
+      Console.Error.WriteLine("usage: TraceReplay [--trace] [--deferred [--lmdb]] <workload.jsonl>");
       return 2;
     }
     var items = Load(paths[0]);
@@ -85,7 +148,8 @@ internal static class FastTraceReplay {
       + items.Count(item => item.Kind == "doc-change" && item.Old == null && item.New != null);
     var queryCapacity = items.Count(item => item.Kind == "query-add");
     var engine = new Engine();
-    engine.__ctor(documentCapacity, queryCapacity);
+    engine.__ctor(lmdb ? 0 : documentCapacity, queryCapacity);
+    using var store = lmdb ? new LmdbStore() : null;
     long matches = 0, evictions = 0, retrievalBatches = 0, retrievalDocs = 0;
     var allocatedBefore = GC.GetTotalAllocatedBytes(true);
     var gen0Before = GC.CollectionCount(0);
@@ -98,18 +162,24 @@ internal static class FastTraceReplay {
       Dafny.ISequence<_IRetrieval> retrievals = Dafny.Sequence<_IRetrieval>.Empty;
       switch (item.Kind) {
         case "seed-docs":
-          foreach (var doc in item.Docs!) engine.Seed(doc.Id, doc.Score);
+          if (store != null) store.Seed(item.Docs!);
+          foreach (var doc in item.Docs!) {
+            if (store != null) engine.SeedExternal(doc.Id, doc.Score);
+            else engine.Seed(doc.Id, doc.Score);
+          }
           break;
         case "query-add":
           if (deferred) queryId = engine.AddQueryDeferred(item.Min, item.Max, item.Limit);
           else engine.AddQuery(item.Min, item.Max, item.Limit, out queryId, out retrievals);
           break;
         case "query-remove":
-          engine.RemoveQuery(item.Id);
+          if (item.Id >= 0) engine.RemoveQuery(item.Id);
           break;
         case "doc-change":
-          var result = deferred
-            ? engine.ChangeDeferred(item.Id, item.Old.HasValue, item.Old ?? 0, item.New.HasValue, item.New ?? 0)
+          if (store != null) store.Change(item.Id, item.New);
+          var result = store != null
+            ? engine.ChangeDeferredExternal(item.Id, item.Old.HasValue, item.Old ?? 0, item.New.HasValue, item.New ?? 0)
+            : deferred ? engine.ChangeDeferred(item.Id, item.Old.HasValue, item.Old ?? 0, item.New.HasValue, item.New ?? 0)
             : engine.Change(item.Id, item.Old.HasValue, item.Old ?? 0, item.New.HasValue, item.New ?? 0);
           if (result.dtor_matchedOld.Count > 0 || result.dtor_matchedNew.Count > 0 || result.dtor_evictions.Count > 0) {
             matches++;
@@ -130,7 +200,7 @@ internal static class FastTraceReplay {
         if (trace) events!.Add(RetrievalEvent(retrievals));
       }
       if (deferred) {
-        var grouped = Drain(engine);
+        var grouped = Drain(engine, store);
         if (grouped.Count > 0) {
           retrievalBatches++;
           retrievalDocs += grouped.Count;

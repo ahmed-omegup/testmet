@@ -33,6 +33,20 @@ module FastEngineSmoke {
     expect started && batchNumber == 2 && pendingDocs == [2, 3];
     completed := engine.FinishRetrieval([LoadedDocument(2, 25), LoadedDocument(3, 30)]);
     expect completed == [RetrievedDocument(2, 25, [thirdId]), RetrievedDocument(3, 30, [thirdId])];
+    var external := new Engine(0, 1);
+    external.SeedExternal(1, 10);
+    external.SeedExternal(2, 20);
+    var externalId := external.AddQueryDeferred(0, 100, 1);
+    started, batchNumber, pendingDocs := external.BeginRetrieval();
+    expect started && pendingDocs == [1];
+    completed := external.FinishRetrieval([LoadedDocument(1, 10)]);
+    expect completed == [RetrievedDocument(1, 10, [externalId])];
+    result := external.ChangeDeferredExternal(1, true, 10, false, 0);
+    expect result.matchedOld == [externalId] && external.documentCount == 0;
+    started, batchNumber, pendingDocs := external.BeginRetrieval();
+    expect started && pendingDocs == [2];
+    completed := external.FinishRetrieval([LoadedDocument(2, 20)]);
+    expect completed == [RetrievedDocument(2, 20, [externalId])];
     print "engine smoke passed\n";
   }
 }

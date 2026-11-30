@@ -51,6 +51,8 @@ const remoteWorkerHost = remoteWorkerHostEnv ?? '127.0.0.1';
 const remoteWorkerPort = Number(process.env.PERF_WORKER_PORT ?? 4040);
 const remoteWorkerEmbedded = process.env.PERF_EMBED_WORKER === '1';
 const progressStep = Math.max(1, Number(process.env.PERF_PROGRESS_STEP ?? 10000));
+const quietProgress = process.env.PERF_QUIET_PROGRESS === '1';
+const syncRetrieval = process.env.PERF_SYNC_RETRIEVAL === '1';
 
 const config: PerfConfig & {
   range: number;
@@ -309,7 +311,7 @@ async function runLocal(
   for (const e of events) {
     gen.next(e);
     await new Promise(res => setImmediate(res))
-    if (++i % 1000 === 0) console.log(i)
+    if (++i % 1000 === 0 && !quietProgress) console.log(i)
   }
   const p = gen.next();
   if (p.done) return p.value;
@@ -344,7 +346,14 @@ function* runEmbed(
     : undefined;
   const retrievalJob = config.enableRetrieval && docStore
     ? new RetrievalJobWorker<PerfDocState>(
-      ids => docStore.getMany(ids),
+      syncRetrieval ? async ids => {
+        const loaded = new Map<DocId, PerfDocState>();
+        for (const id of ids) {
+          const value = docStore.get(id);
+          if (value) loaded.set(id, value);
+        }
+        return loaded;
+      } : ids => docStore.getMany(ids),
       event => {
         if (debugEvictions) {
           console.log('>>', JSON.stringify(event, (k, v) => typeof v === 'bigint' ? String(v) : v));
@@ -405,7 +414,7 @@ function* runEmbed(
     }
 
     streamedEvents += 1;
-    if (!debugEvictions && streamedEvents % progressStep === 0) {
+    if (!debugEvictions && !quietProgress && streamedEvents % progressStep === 0) {
       console.log(`[perf] processed ${formatNumber(streamedEvents)} events (local)`);
     }
     if (debugEvictions) {

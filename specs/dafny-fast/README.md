@@ -8,8 +8,28 @@ machine. The .NET replay host supplies the trace and controls retrieval batches.
 The engine uses Dafny `int`, compiled to .NET `BigInteger`. The replay host
 accepts integer scores and IDs within signed 64-bit range; the TS score type also
 allows fractional values, which this host does not support. Methods marked
-`{:verify false}` are not proved. This folder does not implement TS network
-transport, LMDB persistence, or a production asynchronous I/O scheduler.
+`{:verify false}` are not proved. The TCP worker implements the TS benchmark
+protocol with retrieval disabled, matching the default TS socket worker. It uses
+the in-memory document table. The replay host also offers an LMDB-backed mode;
+the TCP worker and a production asynchronous I/O scheduler do not use it.
+
+## TCP worker
+
+```sh
+bash specs/dafny-fast/run-worker.sh
+```
+
+The worker listens on `127.0.0.1:4040` by default; `WORKER_BIND_HOST` and
+`WORKER_PORT` change its host-side binding. It accepts the TS JSONL hello,
+event, and end messages and returns the worker summary. Scores must be signed
+64-bit integers. The worker does not persist documents across sessions.
+
+In three full 400k trace sessions with 3 GB and 2 CPUs per worker, the TS remote
+client reported 5.397, 4.677, and 4.700 seconds against this Dafny worker and
+8.657, 8.606, and 8.723 seconds against the TS worker. Retrieval was disabled
+and TS worker progress logging was disabled. Each session reported 319,092
+matches and 437,463 evictions. The medians were 4.700 and 8.657 seconds; this
+is not a retrieval-enabled or persistence-enabled comparison.
 
 ## Shared-trace benchmark
 
@@ -19,6 +39,9 @@ bash specs/dafny-fast/run-trace.sh
 
 # Use an existing TS-generated JSONL trace and compare emitted content to TS.
 CHECK_EVENTS=1 bash specs/dafny-fast/run-trace.sh /absolute/path/to/workload.jsonl
+
+# Use LMDB for document storage and retrieval in deferred mode.
+STORE_MODE=lmdb CHECK_EVENTS=1 bash specs/dafny-fast/run-trace.sh /absolute/path/to/workload.jsonl
 ```
 
 Set `OUTPUT_DIR` to retain the trace and build at a chosen location. Set
@@ -27,6 +50,49 @@ default deferred mode. The script runs Dafny replay with 3 GB and 2 CPUs. The
 replay parses the trace before timing and reports managed allocations and GC
 counts. Deferred mode starts and completes a retrieval batch after each input;
 it does not reproduce Node's real asynchronous scheduling.
+
+LMDB mode uses LightningDB 0.24.0, a 2 GiB map, and the same relaxed sync flags
+as the TS local benchmark. It batches seed writes, commits each document change,
+and reads each retrieval batch in a read transaction. The database is temporary
+and deleted after the replay; this is not a persistent service. LMDB replay
+defaults to the `mcr.microsoft.com/dotnet/runtime:9.0-noble` image because the
+LightningDB native library requires a newer glibc than the Dafny build image.
+Override `RUNTIME_IMAGE` to select another compatible runtime image.
+
+For a closer TS comparison, `PERF_SYNC_RETRIEVAL=1` makes the TS local runner
+perform synchronous LMDB lookups, allowing its existing per-item event-loop
+yield to drain each retrieval batch. `PERF_QUIET_PROGRESS=1` disables progress
+logging. The default async retrieval behavior remains unchanged. The two hosts
+still differ: TS yields to the event loop per item and uses its LMDB binding's
+MessagePack encoding and compression; C# executes synchronously and stores
+JSON without compression. Their bindings and read-transaction behavior also
+differ, so this is not an exact engine-only or production comparison.
+
+On a reconstructed historical-default trace (SHA-256
+`1c2462ddc9cdda9e2ed9e02eb7fc4f6eab5efb7adf0d6065fad4acb60b6a5e57`), with
+1,000,000 seeded documents, 100,000 queries, and 350,000 mixed changes, each
+container limited to 3 GB and 2 CPUs, aligned TS runs took 33.442, 33.391, and
+33.730 seconds; Dafny LMDB runs took 20.757, 20.592, and 20.800 seconds. Every
+run reported 348,681 matches, 1,474,553 evictions, 396,877 retrieval batches,
+and 5,948,025 retrieved documents. This trace is a reconstruction, not the
+unrecorded historical workload in the original conclusions.
+
+To repeat the aligned TS run on that trace, mount its directory at `/output`:
+
+```sh
+docker run --rm --memory=3g --cpus=2 \
+  -e PERF_DOCUMENTS=1000000 -e PERF_CUSTOMERS=100000 -e PERF_DURATION=5 \
+  -e PERF_UPDATE_RATE=0.05 -e PERF_INSERT_RATE=0.01 -e PERF_DELETE_RATE=0.01 \
+  -e PERF_QUERY_LIMIT=50 -e PERF_DENSITY=10 -e PERF_REMOTE_WORKER=0 \
+  -e PERF_ENABLE_RETRIEVAL=true -e PERF_SYNC_RETRIEVAL=1 -e PERF_QUIET_PROGRESS=1 \
+  -e PERF_TRACE_INPUT=/output/historical-candidate.jsonl \
+  -v "$PWD/thunderdb-ts:/work" -v /tmp:/output -w /work \
+  node:24-slim node --require ts-node/register src/perf.ts
+```
+
+The LMDB-backed Dafny replay also passed the full 400,000-document shared-trace
+event comparison: 360,098 steps, no match/query content mismatches and no
+retrieval-association mismatches. Batch timing and delivery order are not checked.
 
 On the shared 400,000-document, 10,000-query, 350,000-update trace (SHA-256
 `fdac125cbed178e5cb8b166a495252124fc6d4674081eaef0157b28a9289ed13`), three
