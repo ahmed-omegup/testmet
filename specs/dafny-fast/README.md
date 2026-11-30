@@ -1,5 +1,8 @@
 # Performance-first Dafny port
 
+The [verification plan](VERIFICATION_PLAN.md) tracks proved contracts, remaining
+milestones, and trusted boundaries for this implementation.
+
 This independent port leaves the existing Dafny engines unchanged. It contains
 mutable document and query treaps, a mutable query registry and document table,
 change/eviction/refill processing, and a pending/processing retrieval state

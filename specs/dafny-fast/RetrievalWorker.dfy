@@ -82,9 +82,12 @@ module FastRetrievalWorker {
         modifies this.queries
       {
         ghost var prefix := this.queries[foundIndex..index];
+        ghost var suffix := this.queries[index + 1..this.count];
+        assert suffix == before[index + 1..];
         assert this.queries[index + 1] == before[index + 1];
         this.queries[index] := this.queries[index + 1];
         assert this.queries[foundIndex..index + 1] == prefix + [before[index + 1]];
+        assert this.queries[index + 1..this.count] == suffix;
         assert before[foundIndex + 1..index + 2] == before[foundIndex + 1..index + 1] + [before[index + 1]];
         index := index + 1;
       }

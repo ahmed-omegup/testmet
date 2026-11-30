@@ -173,3 +173,7 @@ Acceptance Criteria (Future):
 - Isolated Dafny retry lemmas prove state preservation, bounded exhaustion after four completed consecutive failures with an unchanged nonempty processing batch, and preserved state on restart; successful payloads contain only documents in the returned store. Completion of each load is an environmental assumption. The asynchronous TypeScript implementation, its cancellation interleavings, recovery through the transport, and its refinement to the Dafny model remain unproved.
 - The 1,651-step in-memory replay still reports zero content mismatches and 1,086 ordering-only differences. Three TypeScript timings were 23.21, 20.87, and 18.71 ms; these are not a controlled before-and-after benchmark.
 - Mutable progress update: `ThunderDbMutable.dfy` verifies 283 obligations, including `ValidTreap` preservation through reseeding and stream-item processing. `ThunderDbMutableParity.dfy` passes small and 1,651-step executable reference comparisons. These results prove the stated structural contracts and finite scenarios, not full query/event/retrieval whole-system refinement.
+
+## Fast Implementation Verification (2026-11-30)
+
+- The independent fast engine's full proof plan and current evidence are tracked in `specs/dafny-fast/VERIFICATION_PLAN.md`. Entry insertion and removal are proved conditionally on their explicit array preconditions; the rest of the fast worker and engine remain to be proved.

@@ -63,3 +63,6 @@ This document persists user instructions and our operating agreements. It is aut
 - Prioritize proving whole-system correctness over performance and other work. Record proved contracts, assumptions, and remaining gaps explicitly.
 - Continue the per-query delivery proof while monitoring runtime performance; proof-only changes must not silently add execution overhead.
 - Address missing-document handling and retrieval load failures; distinguish authoritative absence from retryable failure and report the remaining proof and integration gaps.
+
+## This Instruction (2026-11-30)
+- The goal is a fully proved implementation; create a complete plan and track progress against it. Preserve the separate implementation versions and keep performance checks alongside the correctness work. See `specs/dafny-fast/VERIFICATION_PLAN.md`.
