@@ -12,16 +12,34 @@ module FastRetrievalWorker {
       this.count := 1;
     }
 
-    method {:verify false} Add(queryId: int) {
+    method Add(queryId: int)
+      requires 0 < this.queries.Length && this.count <= this.queries.Length
+      modifies this, this.queries
+      ensures 0 < this.queries.Length && this.count <= this.queries.Length
+      ensures this.queries[..this.count] ==
+        (if queryId in old(this.queries[..this.count]) then old(this.queries[..this.count])
+         else old(this.queries[..this.count]) + [queryId])
+    {
+      ghost var before := this.queries[..this.count];
       var index := 0;
-      while index < this.count {
+      while index < this.count
+        invariant 0 <= index <= this.count <= this.queries.Length
+        invariant 0 < this.queries.Length
+        invariant this.queries[..this.count] == before
+        invariant queryId !in this.queries[..index]
+      {
         if this.queries[index] == queryId { return; }
         index := index + 1;
       }
       if this.count == this.queries.Length {
         var expanded := new int[2 * this.queries.Length];
         index := 0;
-        while index < this.count {
+        while index < this.count
+          invariant 0 <= index <= this.count <= this.queries.Length
+          invariant 0 < this.queries.Length && expanded.Length == 2 * this.queries.Length
+          invariant this.queries[..this.count] == before
+          invariant expanded[..index] == before[..index]
+        {
           expanded[index] := this.queries[index];
           index := index + 1;
         }
@@ -31,13 +49,43 @@ module FastRetrievalWorker {
       this.count := this.count + 1;
     }
 
-    method {:verify false} Remove(queryId: int) returns (removed: bool) {
+    method Remove(queryId: int) returns (removed: bool)
+      requires this.count <= this.queries.Length
+      modifies this, this.queries
+      ensures this.queries == old(this.queries) && this.count <= this.queries.Length
+      ensures removed <==> queryId in old(this.queries[..this.count])
+      ensures !removed ==> this.queries[..this.count] == old(this.queries[..this.count])
+      ensures removed ==> exists index ::
+        0 <= index < |old(this.queries[..this.count])| &&
+        old(this.queries[..this.count])[index] == queryId &&
+        queryId !in old(this.queries[..this.count])[..index] &&
+        this.queries[..this.count] == old(this.queries[..this.count])[..index] + old(this.queries[..this.count])[index + 1..]
+    {
+      ghost var before := this.queries[..this.count];
       var index := 0;
-      while index < this.count && this.queries[index] != queryId { index := index + 1; }
+      while index < this.count && this.queries[index] != queryId
+        invariant 0 <= index <= this.count <= this.queries.Length
+        invariant this.queries[..this.count] == before
+        invariant queryId !in before[..index]
+      { index := index + 1; }
       removed := index < this.count;
       if !removed { return; }
-      while index + 1 < this.count {
+      ghost var foundIndex := index;
+      while index + 1 < this.count
+        invariant 0 <= foundIndex <= index < this.count <= this.queries.Length
+        invariant this.queries == old(this.queries)
+        invariant |before| == this.count && before[foundIndex] == queryId
+        invariant queryId !in before[..foundIndex]
+        invariant this.queries[..foundIndex] == before[..foundIndex]
+        invariant this.queries[foundIndex..index] == before[foundIndex + 1..index + 1]
+        invariant this.queries[index..this.count] == before[index..]
+        modifies this.queries
+      {
+        ghost var prefix := this.queries[foundIndex..index];
+        assert this.queries[index + 1] == before[index + 1];
         this.queries[index] := this.queries[index + 1];
+        assert this.queries[foundIndex..index + 1] == prefix + [before[index + 1]];
+        assert before[foundIndex + 1..index + 2] == before[foundIndex + 1..index + 1] + [before[index + 1]];
         index := index + 1;
       }
       this.count := this.count - 1;
