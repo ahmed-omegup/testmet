@@ -102,11 +102,14 @@ implementation is claimed. No percentage is inferred from verifier counts.
 
 ## Evidence and current progress
 
-- `RetrievalWorker.dfy` verifies with **0 errors** using the command below.
+- `RetrievalWorker.dfy` previously verified with **0 errors** using a larger
+  solver budget. The resource-limited commands below can time out before all
+  obligations are checked; a timeout is not a successful verification.
   The checked methods include `BatchEntry.Add` and `Remove`, `Batch.Find`,
   `Register`, `Cancel`, `RemoveAt`, `Resolve`, `LoadFailed`, `RetryFailed`,
-  `Stop` and constructors. Worker-level registration and cancellation remain
-  unverified.
+  `Stop` and constructors. Worker-level `Register` separately verified under
+  a 1 CPU / 1 GiB container limit with one solver core and a 10-second solver
+  limit; worker-level cancellation remains unverified.
   Verifier obligation counts vary with proof splitting and do not measure
   feature coverage. Other methods marked `{:verify false}` remain unchecked;
   callers must establish preconditions.
@@ -114,6 +117,9 @@ implementation is claimed. No percentage is inferred from verifier counts.
   removal and missing-ID cases, batch growth and lookup, and existing worker
   scenarios. The four-failure helper is proved separately; the other examples
   do not prove worker correctness.
+- A later resource-limited smoke build stopped at its 45-second overall timeout
+  before creating an executable; the complete verification and smoke run for
+  those later changes remain unverified.
 - Earlier full LMDB shared-trace comparison covered 360,098 steps with zero
   normalized match/query or retrieval-association mismatches; it does not prove
   delivery ordering or asynchronous behavior. The million-document candidate
@@ -129,12 +135,25 @@ implementation is claimed. No percentage is inferred from verifier counts.
 - The LMDB host stores JSON in a temporary database and deletes it on exit; the
   TCP worker has no LMDB integration. Neither currently proves durable recovery.
 
+The targeted worker-registration proof can be checked with a shorter deadline:
+
 ```sh
-docker run --rm -v "$PWD:/work" -w /work xtrm0/dafny:4.11.0 \
-  dafny verify specs/dafny-fast/RetrievalWorker.dfy --allow-warnings --verification-time-limit 60
-docker run --rm -v "$PWD:/work" -v /tmp:/output -w /work xtrm0/dafny:4.11.0 \
-  dafny build specs/dafny-fast/RetrievalWorkerSmoke.dfy --verify-included-files --allow-warnings --verification-time-limit 60 -o /output/FastRetrievalProofSmoke
-docker run --rm -v /tmp:/output xtrm0/dafny:4.11.0 dotnet /output/FastRetrievalProofSmoke.dll
+docker run --rm --cpus=1 --memory=1g --memory-swap=1g --pids-limit=128 \
+  -v "$PWD:/work" -w /work xtrm0/dafny:4.11.0 \
+  timeout -k 5s 45s dafny verify specs/dafny-fast/RetrievalWorker.dfy --allow-warnings --cores 1 --verification-time-limit 10 --filter-symbol FastRetrievalWorker.RetrievalWorker.Register
+```
+
+The following larger checks remain capped, but may be incomplete on timeout:
+
+```sh
+docker run --rm --cpus=1 --memory=1g --memory-swap=1g --pids-limit=128 \
+  -v "$PWD:/work" -w /work xtrm0/dafny:4.11.0 \
+  timeout -k 5s 120s dafny verify specs/dafny-fast/RetrievalWorker.dfy --allow-warnings --cores 1 --verification-time-limit 30
+docker run --rm --cpus=1 --memory=1g --memory-swap=1g --pids-limit=128 \
+  -v "$PWD:/work" -v /tmp:/output -w /work xtrm0/dafny:4.11.0 \
+  timeout -k 5s 120s dafny build specs/dafny-fast/RetrievalWorkerSmoke.dfy --verify-included-files --allow-warnings --cores 1 --verification-time-limit 30 -o /output/FastRetrievalProofSmoke
+docker run --rm --cpus=1 --memory=1g --memory-swap=1g --pids-limit=128 \
+  -v /tmp:/output xtrm0/dafny:4.11.0 timeout -k 5s 30s dotnet /output/FastRetrievalProofSmoke.dll
 ```
 
 `--allow-warnings` is currently required because unverified methods remain. It

@@ -66,3 +66,4 @@ This document persists user instructions and our operating agreements. It is aut
 
 ## This Instruction (2026-11-30)
 - The goal is a fully proved implementation; create a complete plan and track progress against it. Preserve the separate implementation versions and keep performance checks alongside the correctness work. See `specs/dafny-fast/VERIFICATION_PLAN.md`.
+- Keep verification from exhausting the user's machine: run Docker verification with at most one CPU, 1 GiB of RAM, no container swap, one Dafny solver core, and an overall timeout unless the user approves a different budget. Treat timeouts as incomplete checks.

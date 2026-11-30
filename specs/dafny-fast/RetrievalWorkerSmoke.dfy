@@ -60,7 +60,10 @@ module FastRetrievalWorkerSmoke {
     expect removed && worker.processing.count == 0 && worker.pending.count == 1;
     removed := worker.Cancel(5, 3, next);
     expect removed && worker.pending.count == 0;
-    var ignored := worker.Register(8, 4);
+    var registeredBatch := worker.Register(8, 4);
+    assert registeredBatch == worker.pendingNumber;
+    assert worker.pending.Contains(8, 4);
+    assert worker.Valid();
     started := worker.Begin();
     FourFailedLoads(worker);
     expect worker.exhausted && worker.processing.count == 1;

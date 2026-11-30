@@ -185,7 +185,7 @@ module FastRetrievalWorker {
     ghost function EntryObjects(): set<BatchEntry>
       reads this, this.entries
     {
-      set entry: BatchEntry | entry in this.entries[..] :: entry
+      set entry: BatchEntry | entry in this.entries[..(if this.count <= this.entries.Length then this.count else this.entries.Length)] :: entry
     }
 
     ghost function QueryArrays(): set<array<int>>
@@ -308,6 +308,7 @@ module FastRetrievalWorker {
       ensures this.count == 0 && this.entries.Length > 0
       ensures fresh(this.entries)
       ensures this.Valid()
+      ensures this.EntryObjects() == {} && this.QueryArrays() == {}
     {
       this.entries := new BatchEntry?[8];
       this.count := 0;
@@ -332,9 +333,14 @@ module FastRetrievalWorker {
 
     method {:isolate_assertions} Register(docId: int, queryId: int)
       requires this.Valid()
-      modifies this, this.entries, this.entries[..]
-      modifies set position: int | 0 <= position < this.entries.Length && this.entries[position] != null :: this.entries[position].queries
+      modifies this, this.entries, this.entries[..this.count]
+      modifies set position: int | 0 <= position < this.count && this.entries[position] != null :: this.entries[position].queries
       ensures this.Valid()
+      ensures this.entries == old(this.entries) || fresh(this.entries)
+      ensures fresh(this.EntryObjects() - old(this.EntryObjects()))
+      ensures fresh(this.QueryArrays() - old(this.QueryArrays()))
+      ensures forall entry :: entry in this.EntryObjects() ==> entry in old(this.EntryObjects()) || fresh(entry)
+      ensures forall queries :: queries in this.QueryArrays() ==> queries in old(this.QueryArrays()) || fresh(queries)
       ensures exists position :: 0 <= position < this.count && this.entries[position] != null &&
         this.entries[position].docId == docId && queryId in this.entries[position].queries[..this.entries[position].count]
       ensures forall otherDoc: int, otherQuery: int :: otherDoc != docId ==>
@@ -353,6 +359,15 @@ module FastRetrievalWorker {
         assert this.entries[..this.count] == old(this.entries[..this.count]);
         assert forall position :: 0 <= position < this.count && position != index ==>
           unchanged(this.entries[position], this.entries[position].queries);
+        forall position | 0 <= position < this.count
+          ensures this.entries[position].queries in old(this.QueryArrays()) || fresh(this.entries[position].queries)
+        {
+          if position != index {
+            assert this.entries[position] == old(this.entries[position]);
+            assert this.entries[position].queries == old(this.entries[position].queries);
+          }
+        }
+        assert fresh(this.QueryArrays() - old(this.QueryArrays()));
         assert this.Valid();
         this.SnapshotAt(index);
         assert this.entries[index].docId == docId;
@@ -395,6 +410,15 @@ module FastRetrievalWorker {
       this.SnapshotAt(this.count - 1);
       assert this.entries[this.count - 1].docId == docId;
       assert this.entries[this.count - 1].queries[..this.entries[this.count - 1].count] == [queryId];
+      forall position | 0 <= position < this.count
+        ensures this.entries[position].queries in old(this.QueryArrays()) || fresh(this.entries[position].queries)
+      {
+        if position < old(this.count) {
+          assert this.entries[position] == old(this.entries[position]);
+          assert this.entries[position].queries == old(this.entries[position].queries);
+        }
+      }
+      assert fresh(this.QueryArrays() - old(this.QueryArrays()));
       SingletonQuerySet(queryId);
       assert this.Snapshot()[docId] == {queryId};
       assert forall otherQuery: int :: otherQuery != queryId ==>
@@ -482,8 +506,8 @@ module FastRetrievalWorker {
 
     method {:isolate_assertions} Cancel(docId: int, queryId: int) returns (removed: bool)
       requires this.Valid()
-      modifies this, this.entries, this.entries[..]
-      modifies set position: int | 0 <= position < this.entries.Length && this.entries[position] != null :: this.entries[position].queries
+      modifies this, this.entries, this.entries[..this.count]
+      modifies set position: int | 0 <= position < this.count && this.entries[position] != null :: this.entries[position].queries
       ensures this.Valid()
       ensures removed <==> old(this.Contains(docId, queryId))
       ensures !this.Contains(docId, queryId)
@@ -577,7 +601,29 @@ module FastRetrievalWorker {
     var failures: nat
     var exhausted: bool
 
-    constructor() {
+    ghost predicate Valid()
+      reads this, this.pending, this.processing, this.pending.entries, this.processing.entries
+      reads this.pending.entries[..], this.processing.entries[..]
+      reads set position: int | 0 <= position < this.pending.entries.Length && this.pending.entries[position] != null :: this.pending.entries[position].queries
+      reads set position: int | 0 <= position < this.processing.entries.Length && this.processing.entries[position] != null :: this.processing.entries[position].queries
+    {
+      this.pending != this.processing && this.pending.entries != this.processing.entries &&
+      this.pending.Valid() && this.processing.Valid() &&
+      this.pending.EntryObjects() !! this.processing.EntryObjects() &&
+      this.pending.QueryArrays() !! this.processing.QueryArrays() &&
+      0 < this.pendingNumber &&
+      (this.processingNumber == 0 <==> this.processing.count == 0) &&
+      (this.processingNumber != 0 ==> this.processingNumber < this.pendingNumber)
+    }
+
+    constructor()
+      ensures this.Valid()
+      ensures this.pending.count == 0 && this.processing.count == 0
+      ensures this.pendingNumber == 1 && this.processingNumber == 0
+      ensures !this.stopped && !this.exhausted && this.failures == 0
+      ensures fresh(this.pending) && fresh(this.processing)
+      ensures fresh(this.pending.entries) && fresh(this.processing.entries)
+    {
       this.pending := new Batch();
       this.processing := new Batch();
       this.pendingNumber, this.processingNumber := 1, 0;
@@ -585,9 +631,25 @@ module FastRetrievalWorker {
       this.failures := 0;
     }
 
-    method {:verify false} Register(docId: int, queryId: int) returns (batchNumber: nat) {
-      expect !this.stopped && !this.exhausted;
+    method {:isolate_assertions} Register(docId: int, queryId: int) returns (batchNumber: nat)
+      requires this.Valid() && !this.stopped && !this.exhausted
+      modifies this.pending, this.pending.entries, this.pending.entries[..]
+      modifies set position: int | 0 <= position < this.pending.count && this.pending.entries[position] != null :: this.pending.entries[position].queries
+      ensures this.Valid()
+      ensures this.pending == old(this.pending)
+      ensures batchNumber == old(this.pendingNumber)
+      ensures this.pendingNumber == old(this.pendingNumber)
+      ensures this.processingNumber == old(this.processingNumber)
+      ensures this.processing == old(this.processing)
+      ensures this.stopped == old(this.stopped) && this.exhausted == old(this.exhausted)
+      ensures exists position :: 0 <= position < this.pending.count && this.pending.entries[position] != null &&
+        this.pending.entries[position].docId == docId && queryId in this.pending.entries[position].queries[..this.pending.entries[position].count]
+    {
       this.pending.Register(docId, queryId);
+      assert this.pending.Valid();
+      assert this.processing.Valid();
+      assert this.pending.EntryObjects() !! this.processing.EntryObjects();
+      assert this.pending.QueryArrays() !! this.processing.QueryArrays();
       batchNumber := this.pendingNumber;
     }
 
@@ -608,7 +670,20 @@ module FastRetrievalWorker {
       if this.processing.count == 0 { this.processingNumber := 0; }
     }
 
-    method {:verify false} Begin() returns (started: bool) {
+    method Begin() returns (started: bool)
+      requires this.Valid()
+      modifies this
+      ensures this.Valid()
+      ensures started <==> old(this.processing.count) == 0 && old(this.pending.count) > 0 && !old(this.exhausted)
+      ensures this.stopped == old(this.stopped) && this.exhausted == old(this.exhausted)
+      ensures started ==> this.processing == old(this.pending) && this.processing.Snapshot() == old(this.pending.Snapshot())
+      ensures started ==> this.processingNumber == old(this.pendingNumber) && this.pendingNumber == old(this.pendingNumber) + 1
+      ensures started ==> this.pending.count == 0 && this.failures == 0
+      ensures started ==> fresh(this.pending) && fresh(this.pending.entries)
+      ensures !started ==> this.pending == old(this.pending) && this.processing == old(this.processing)
+      ensures !started ==> this.pendingNumber == old(this.pendingNumber) && this.processingNumber == old(this.processingNumber)
+      ensures !started ==> this.failures == old(this.failures)
+    {
       started := false;
       if this.processing.count != 0 || this.pending.count == 0 || this.exhausted { return; }
       this.processing := this.pending;
@@ -645,7 +720,16 @@ module FastRetrievalWorker {
       if restarted { this.exhausted, this.failures := false, 0; }
     }
 
-    method {:verify false} Finish() {
+    method Finish()
+      requires this.Valid()
+      modifies this
+      ensures this.Valid()
+      ensures this.pending == old(this.pending) && this.pending.Snapshot() == old(this.pending.Snapshot())
+      ensures this.pendingNumber == old(this.pendingNumber)
+      ensures this.processing.count == 0 && this.processingNumber == 0 && this.failures == 0
+      ensures this.stopped == old(this.stopped) && this.exhausted == old(this.exhausted)
+      ensures fresh(this.processing) && fresh(this.processing.entries)
+    {
       this.processing := new Batch();
       this.processingNumber, this.failures := 0, 0;
     }
