@@ -1,0 +1,38 @@
+include "Engine.dfy"
+
+module FastEngineSmoke {
+  import opened FastEngine
+
+  method {:verify false} Main() {
+    var engine := new Engine(1, 8);
+    engine.Seed(1, 10);
+    engine.Seed(2, 20);
+    engine.Seed(3, 30);
+    expect engine.documentCount == 3;
+    var queryId, initial := engine.AddQuery(0, 100, 2);
+    expect |initial| == 2;
+    var result := engine.Change(1, true, 10, true, 40);
+    expect result.matchedOld == [queryId] && result.matchedNew == [];
+    expect result.retrievals == [Retrieval(3, 30, queryId)];
+    result := engine.Change(4, false, 0, true, 5);
+    expect result.matchedNew == [queryId];
+    expect result.evictions == [Eviction(queryId, 3)];
+    engine.RemoveQuery(queryId);
+    result := engine.Change(4, true, 5, false, 0);
+    expect result.matchedOld == [];
+    var deferredId := engine.AddQueryDeferred(0, 100, 2);
+    var secondId := engine.AddQueryDeferred(0, 100, 2);
+    var started, batchNumber, pendingDocs := engine.BeginRetrieval();
+    expect started && batchNumber == 1 && pendingDocs == [2, 3];
+    result := engine.ChangeDeferred(2, true, 20, true, 25);
+    expect result.retrievals == [] && engine.retrievalWorker.processing.count == 1;
+    var thirdId := engine.AddQueryDeferred(0, 100, 2);
+    var completed := engine.FinishRetrieval([LoadedDocument(2, 20), LoadedDocument(3, 30)]);
+    expect completed == [RetrievedDocument(3, 30, [deferredId, secondId])];
+    started, batchNumber, pendingDocs := engine.BeginRetrieval();
+    expect started && batchNumber == 2 && pendingDocs == [2, 3];
+    completed := engine.FinishRetrieval([LoadedDocument(2, 25), LoadedDocument(3, 30)]);
+    expect completed == [RetrievedDocument(2, 25, [thirdId]), RetrievedDocument(3, 30, [thirdId])];
+    print "engine smoke passed\n";
+  }
+}

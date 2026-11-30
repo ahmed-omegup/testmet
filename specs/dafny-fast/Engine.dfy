@@ -1,0 +1,223 @@
+include "RangeQueries.dfy"
+include "RetrievalWorker.dfy"
+
+module FastEngine {
+  import opened FastRangeQueries
+  import opened FastRetrievalWorker
+
+  datatype Retrieval = Retrieval(docId: int, score: int, queryId: int)
+  datatype Eviction = Eviction(queryId: int, docId: int)
+  datatype Result = Result(matchedOld: seq<int>, matchedNew: seq<int>, evictions: seq<Eviction>, retrievals: seq<Retrieval>)
+  datatype LoadedDocument = LoadedDocument(docId: int, score: int)
+  datatype RetrievedDocument = RetrievedDocument(docId: int, score: int, queries: seq<int>)
+
+  class Engine {
+    var ranges: RangeQueries
+    var retrievalWorker: RetrievalWorker
+    var keys: array<int>
+    var values: array<int>
+    var slots: array<int>
+    var documentCount: nat
+
+    constructor(documentCapacity: nat, queryCapacity: nat) {
+      this.ranges := new RangeQueries(queryCapacity);
+      this.retrievalWorker := new RetrievalWorker();
+      this.keys := new int[2 * documentCapacity + 1];
+      this.values := new int[2 * documentCapacity + 1];
+      this.slots := new int[2 * documentCapacity + 1];
+      this.documentCount := 0;
+    }
+
+    method {:verify false} Find(id: int) returns (found: bool, slot: nat) {
+      var index := id % this.slots.Length;
+      var tombstone := -1;
+      var probes := 0;
+      while probes < this.slots.Length {
+        if this.slots[index] == 0 {
+          found := false;
+          slot := if tombstone >= 0 then tombstone else index;
+          return;
+        }
+        if this.slots[index] == 1 && this.keys[index] == id {
+          found, slot := true, index;
+          return;
+        }
+        if this.slots[index] == 2 && tombstone < 0 { tombstone := index; }
+        index := (index + 1) % this.slots.Length;
+        probes := probes + 1;
+      }
+      found, slot := false, if tombstone >= 0 then tombstone else 0;
+    }
+
+    method {:verify false} GrowStore() {
+      var keys := new int[2 * this.keys.Length + 1];
+      var values := new int[keys.Length];
+      var slots := new int[keys.Length];
+      var index := 0;
+      while index < this.slots.Length {
+        if this.slots[index] == 1 {
+          var target := this.keys[index] % slots.Length;
+          while slots[target] != 0 { target := (target + 1) % slots.Length; }
+          keys[target] := this.keys[index];
+          values[target] := this.values[index];
+          slots[target] := 1;
+        }
+        index := index + 1;
+      }
+      this.keys, this.values, this.slots := keys, values, slots;
+    }
+
+    method {:verify false} Put(id: int, score: int) {
+      var found, slot := this.Find(id);
+      if !found && 2 * (this.documentCount + 1) > this.slots.Length {
+        this.GrowStore();
+        found, slot := this.Find(id);
+      }
+      if !found { this.documentCount := this.documentCount + 1; }
+      this.keys[slot] := id;
+      this.values[slot] := score;
+      this.slots[slot] := 1;
+    }
+
+    method {:verify false} Delete(id: int) {
+      var found, slot := this.Find(id);
+      if found {
+        this.slots[slot] := 2;
+        this.documentCount := this.documentCount - 1;
+      }
+    }
+
+    method {:verify false} Lookup(id: int) returns (found: bool, score: int) {
+      var present, slot := this.Find(id);
+      found := present;
+      score := if present then this.values[slot] else 0;
+    }
+
+    method {:verify false} Seed(id: int, score: int) {
+      this.Put(id, score);
+      this.ranges.SeedDocument(score, id);
+    }
+
+    method {:verify false} AddQuery(minScore: int, maxScore: int, limit: nat) returns (id: nat, retrievals: seq<Retrieval>) {
+      id := this.ranges.AddQuery(minScore, maxScore, limit);
+      var docs := this.ranges.GetDocs(id);
+      var output := new Retrieval[|docs|];
+      var index := 0;
+      while index < |docs| {
+        var found, score := this.Lookup(docs[index]);
+        assert found;
+        output[index] := Retrieval(docs[index], score, id);
+        index := index + 1;
+      }
+      retrievals := output[..];
+    }
+
+    method {:verify false} RemoveQuery(id: nat) {
+      this.ranges.RemoveQuery(id);
+    }
+
+    method {:verify false} AddQueryDeferred(minScore: int, maxScore: int, limit: nat) returns (id: nat) {
+      id := this.ranges.AddQuery(minScore, maxScore, limit);
+      var docs := this.ranges.GetDocs(id);
+      var index := 0;
+      while index < |docs| {
+        var ignored := this.retrievalWorker.Register(docs[index], id);
+        index := index + 1;
+      }
+    }
+
+    method {:verify false} ChangeDeferred(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result) {
+      var change := this.Change(id, hasOld, oldScore, hasNew, newScore);
+      var index := 0;
+      while index < |change.retrievals| {
+        var retrieval := change.retrievals[index];
+        var ignored := this.retrievalWorker.Register(retrieval.docId, retrieval.queryId);
+        index := index + 1;
+      }
+      var resolved := this.retrievalWorker.Resolve(id, 0);
+      result := Result(change.matchedOld, change.matchedNew, change.evictions, []);
+    }
+
+    method {:verify false} BeginRetrieval() returns (started: bool, batchNumber: nat, docs: seq<int>) {
+      started := this.retrievalWorker.Begin();
+      batchNumber := this.retrievalWorker.processingNumber;
+      var batch := this.retrievalWorker.processing;
+      var ids := new int[batch.count];
+      var index := 0;
+      while index < batch.count {
+        ids[index] := batch.entries[index].docId;
+        index := index + 1;
+      }
+      docs := ids[..];
+    }
+
+    method {:verify false} FinishRetrieval(loaded: seq<LoadedDocument>) returns (docs: seq<RetrievedDocument>) {
+      var batch := this.retrievalWorker.processing;
+      var output := new RetrievedDocument[batch.count];
+      var used := 0;
+      var index := 0;
+      while index < batch.count {
+        var entry := batch.entries[index];
+        var loadedIndex := 0;
+        while loadedIndex < |loaded| && loaded[loadedIndex].docId != entry.docId {
+          loadedIndex := loadedIndex + 1;
+        }
+        if loadedIndex < |loaded| {
+          output[used] := RetrievedDocument(entry.docId, loaded[loadedIndex].score, entry.queries[..entry.count]);
+          used := used + 1;
+        }
+        index := index + 1;
+      }
+      docs := output[..used];
+      this.retrievalWorker.Finish();
+    }
+
+    method {:verify false} Change(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result) {
+      if hasNew { this.Put(id, newScore); } else { this.Delete(id); }
+      if hasOld && hasNew && oldScore == newScore {
+        var covering := this.ranges.Covering(oldScore, id);
+        result := Result(covering, covering, [], []);
+        return;
+      }
+      var oldMatches: seq<int> := [];
+      var newMatches: seq<int> := [];
+      var blocked: seq<int> := [];
+      if hasOld { oldMatches := this.ranges.RemoveDocument(oldScore, id); }
+      if hasNew { newMatches, blocked := this.ranges.AddDocument(newScore, id); }
+
+      var retrievals := new Retrieval[|oldMatches|];
+      var retrievalCount := 0;
+      var index := 0;
+      while index < |oldMatches| {
+        var queryId := oldMatches[index];
+        if !(queryId in newMatches) {
+          var hasReplacement, replacement := this.ranges.FillGap(queryId);
+          if hasReplacement {
+            var found, score := this.Lookup(replacement);
+            if found {
+              retrievals[retrievalCount] := Retrieval(replacement, score, queryId);
+              retrievalCount := retrievalCount + 1;
+            }
+          }
+        }
+        index := index + 1;
+      }
+
+      var evictions := new Eviction[|blocked|];
+      var evictionCount := 0;
+      index := 0;
+      while index < |blocked| {
+        var queryId := blocked[index];
+        if !(queryId in oldMatches) {
+          var found, evicted := this.ranges.PickOverflowDoc(queryId);
+          if found {
+            evictions[evictionCount] := Eviction(queryId, evicted);
+            evictionCount := evictionCount + 1;
+          }
+        }
+        index := index + 1;
+      }
+      result := Result(oldMatches, newMatches, evictions[..evictionCount], retrievals[..retrievalCount]);
+    }
+  }
+}
