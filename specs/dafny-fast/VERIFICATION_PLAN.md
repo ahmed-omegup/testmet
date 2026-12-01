@@ -178,7 +178,9 @@ implementation is claimed. No percentage is inferred from verifier counts.
   `ViewBSTChildren`, `ViewJoinPreservesBST`, `ViewHeapImpliesPriorityBound`,
   and `ViewJoinPreservesHeap`. The remaining boundary is mutable `Merge`
   refinement: relate pointer rewiring and `Pull` to the pure `ViewJoin` result
-  without reintroducing recursive heap-frame quantifiers.
+  without reintroducing recursive heap-frame quantifiers. `Merge` now also
+  recomputes the parent ghost `owned` set after rewiring; its verification
+  contract remains deferred until the mutable-to-pure correspondence is ready.
 - Earlier full LMDB shared-trace comparison covered 360,098 steps with zero
   normalized match/query or retrieval-association mismatches; it does not prove
   delivery ordering or asynchronous behavior. The million-document candidate

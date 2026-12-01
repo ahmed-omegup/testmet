@@ -771,7 +771,7 @@ module FastDocsTreap {
     ghost predicate LocalOwnership(node: DocNode)
       reads node, node.owned + {node.ids}
     {
-      node.count <= node.ids.Length && node.left != node && node.right != node &&
+      node.count > 0 && node.count <= node.ids.Length && node.left != node && node.right != node &&
       node in node.localOwned && node.ids in node.localOwned &&
       node.localOwned <= node.owned &&
       (node.left == null || node.left in node.owned) &&
@@ -835,6 +835,60 @@ module FastDocsTreap {
       reads node
     {
       node == null || ViewHeap(node.view)
+    }
+
+    ghost predicate GlobalStructure(node: DocNode?)
+      reads node, if node == null then {} else node.owned + {node.ids}
+      decreases Size(node)
+    {
+      node == null ||
+      (LocalOwnership(node) && ViewBST(node.view) &&
+       GlobalStructure(node.left) && GlobalStructure(node.right))
+    }
+
+    ghost predicate GlobalSizes(node: DocNode?)
+      requires GlobalStructure(node)
+      reads node
+      decreases Size(node)
+    {
+      node == null ||
+      (ViewSize(node.view) == node.size &&
+       GlobalSizes(node.left) && GlobalSizes(node.right))
+    }
+
+    ghost predicate GlobalHeap(node: DocNode?)
+      requires GlobalStructure(node)
+      reads node
+      decreases Size(node)
+    {
+      node == null || (ViewHeap(node.view) && GlobalHeap(node.left) && GlobalHeap(node.right))
+    }
+
+    ghost predicate GlobalInvariant(node: DocNode?)
+      reads node, if node == null then {} else node.owned + {node.ids}
+    {
+      GlobalStructure(node) && GlobalSizes(node) && GlobalHeap(node)
+    }
+
+    ghost function GlobalFootprint(node: DocNode?): set<object>
+      requires GlobalInvariant(node)
+      reads node
+    {
+      if node == null then {} else node.owned
+    }
+
+    lemma GlobalChildren(node: DocNode?)
+      requires GlobalInvariant(node)
+      ensures node != null ==> GlobalInvariant(node.left) && GlobalInvariant(node.right)
+    {
+      if node != null {
+        reveal GlobalInvariant();
+        reveal GlobalStructure();
+        reveal GlobalSizes();
+        reveal GlobalHeap();
+        assert GlobalInvariant(node.left);
+        assert GlobalInvariant(node.right);
+      }
     }
 
     ghost predicate TreeInvariant(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
@@ -1365,11 +1419,15 @@ module FastDocsTreap {
       if left == null { result := right; }
       else if right == null { result := left; }
       else if left.priority > right.priority {
+        GlobalChildren(left);
         left.right := this.Merge(left.right, right);
+        left.owned := left.localOwned + Owned(left.left) + Owned(left.right);
         this.Pull(left);
         result := left;
       } else {
+        GlobalChildren(right);
         right.left := this.Merge(left, right.left);
+        right.owned := right.localOwned + Owned(right.left) + Owned(right.right);
         this.Pull(right);
         result := right;
       }
