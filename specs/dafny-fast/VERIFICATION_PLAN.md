@@ -174,8 +174,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
   and removals; that valid-input stress sequence passed. This does not refute
   insertion from a heap-valid input. The read-frame redesign is still in
   progress. A pure `ViewJoin` prototype now has verified size preservation and
-  bound-relaxation lemmas; its bounded score-order shape lemma remains open,
-  which is the current blocker for proving mutable `Merge`.
+  bound-relaxation lemmas. Global pure BST and heap join lemmas also verify:
+  `ViewBSTChildren`, `ViewJoinPreservesBST`, `ViewHeapImpliesPriorityBound`,
+  and `ViewJoinPreservesHeap`. The remaining boundary is mutable `Merge`
+  refinement: relate pointer rewiring and `Pull` to the pure `ViewJoin` result
+  without reintroducing recursive heap-frame quantifiers.
 - Earlier full LMDB shared-trace comparison covered 360,098 steps with zero
   normalized match/query or retrieval-association mismatches; it does not prove
   delivery ordering or asynchronous behavior. The million-document candidate
