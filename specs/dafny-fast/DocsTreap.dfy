@@ -506,7 +506,6 @@ module FastDocsTreap {
   lemma ViewJoinRewireRight(score: int, priority: int, ids: seq<int>,
       leftView: TreeView, oldRightView: TreeView, rightView: TreeView)
     requires leftView != EmptyView
-    requires rightView != EmptyView
     requires (match leftView case EmptyView => true case ViewNode(_, p, _, _, _, _) => p <= priority)
     ensures ViewNode(score, priority, ids,
       |ids| + ViewSize(ViewJoin(leftView, oldRightView)) + ViewSize(rightView),
@@ -1504,14 +1503,14 @@ module FastDocsTreap {
       if left == null {
         result := right;
         reveal ViewJoin();
-        assert result.view == ViewJoin(oldLeftView, oldRightView);
+        assert result == null || result.view == ViewJoin(oldLeftView, oldRightView);
         assert GlobalInvariant(result);
         assert GlobalFootprint(result) == initialFootprint;
       }
       else if right == null {
         result := left;
         reveal ViewJoin();
-        assert result.view == ViewJoin(oldLeftView, oldRightView);
+        assert result == null || result.view == ViewJoin(oldLeftView, oldRightView);
         assert GlobalInvariant(result);
         assert GlobalFootprint(result) == initialFootprint;
       }
@@ -1521,7 +1520,7 @@ module FastDocsTreap {
         assert left.left != left && left.right != left;
         assert left in GlobalFootprint(left);
         assert left !in GlobalFootprint(left.right);
-        assert left !in GlobalFootprint(right);
+        DisjointSetExcludes(GlobalFootprint(left), GlobalFootprint(right), left);
         ViewAllLessChildren(ViewOf(left), split);
         ViewAllGreaterChildren(ViewOf(right), split);
         assert ViewAllLess(ViewOf(left.right), split);
@@ -1530,18 +1529,33 @@ module FastDocsTreap {
         left.right := this.Merge(left.right, right, split);
         assert left.right != null;
         assert left.right == null || left.right.view == ViewJoin(oldMiddleView, oldRightView);
+        assert left.right.size == ViewSize(ViewOf(left.right));
         left.owned := left.localOwned + Owned(left.left) + Owned(left.right);
         assert left !in Owned(left.right);
         this.Pull(left);
+        ViewJoinPreservesSize(oldMiddleView, oldRightView);
+        ViewJoinPreservesBST(oldMiddleView, oldRightView, split);
+        ViewJoinPreservesHeap(oldMiddleView, oldRightView);
         assert left.view == ViewNode(left.score, left.priority, left.ids[..left.count], left.size, ViewOf(left.left), ViewOf(left.right));
-        if left.right != null && right != null {
+        if oldMiddleView != EmptyView {
+          assert oldLeftView != EmptyView;
+          assert oldRightView != EmptyView;
           match oldLeftView
           case ViewNode(parentScore, parentPriority, parentIds, _, parentLeft, parentRight) =>
             assert parentRight == oldMiddleView;
+            reveal ViewOf();
+            assert oldMiddleView != EmptyView;
             match oldRightView
             case ViewNode(_, rightPriority, _, _, _, _) => assert parentPriority > rightPriority;
             ViewJoinRewireLeft(parentScore, parentPriority, parentIds, parentLeft, oldMiddleView, oldRightView);
+            assert left.score == parentScore;
+            assert left.priority == parentPriority;
+            assert left.ids[..left.count] == parentIds;
+            assert ViewOf(left.left) == parentLeft;
+            assert left.size == |parentIds| + ViewSize(parentLeft) + ViewSize(ViewJoin(oldMiddleView, oldRightView));
+            assert left.view == ViewNode(parentScore, parentPriority, parentIds, left.size, parentLeft, ViewJoin(oldMiddleView, oldRightView));
         } else {
+          assert oldRightView != EmptyView;
           match oldLeftView
           case ViewNode(parentScore, parentPriority, parentIds, _, parentLeft, parentRight) =>
             assert oldMiddleView == EmptyView;
@@ -1549,7 +1563,16 @@ module FastDocsTreap {
             case ViewNode(_, rightPriority, _, _, _, _) => assert parentPriority > rightPriority;
             ViewJoinRewireLeftEmpty(parentScore, parentPriority, parentIds, parentLeft, oldRightView);
         }
+        ViewJoinPreservesSize(oldLeftView, oldRightView);
+        ViewJoinPreservesBST(oldLeftView, oldRightView, split);
+        ViewJoinPreservesHeap(oldLeftView, oldRightView);
+        reveal ViewJoin();
+        assert left.view == ViewNode(left.score, left.priority, left.ids[..left.count], left.size, ViewOf(left.left), ViewOf(left.right));
         assert left.view == ViewJoin(oldLeftView, oldRightView);
+        reveal GlobalInvariant();
+        reveal GlobalStructure();
+        reveal GlobalSizes();
+        reveal GlobalHeap();
         assert GlobalInvariant(left);
         assert GlobalFootprint(left) == initialFootprint;
         result := left;
@@ -1567,25 +1590,61 @@ module FastDocsTreap {
         assert right !in Owned(left) && right !in Owned(right.left);
         assert GlobalFootprint(left) * GlobalFootprint(right.left) == {};
         ghost var oldMiddleView := ViewOf(right.left);
+        ghost var oldRightChild := right.right;
         right.left := this.Merge(left, right.left, split);
         assert right.left != null;
         assert right.left == null || right.left.view == ViewJoin(oldLeftView, oldMiddleView);
+        assert right.left.size == ViewSize(ViewOf(right.left));
         right.owned := right.localOwned + Owned(right.left) + Owned(right.right);
         assert right !in Owned(right.left);
         this.Pull(right);
+        assert right.right == oldRightChild;
+        ViewJoinPreservesSize(oldLeftView, oldMiddleView);
+        ViewJoinPreservesBST(oldLeftView, oldMiddleView, split);
+        ViewJoinPreservesHeap(oldLeftView, oldMiddleView);
         assert right.view == ViewNode(right.score, right.priority, right.ids[..right.count], right.size, ViewOf(right.left), ViewOf(right.right));
-        if right.left != null && left != null {
+        ViewJoinPreservesSize(oldLeftView, oldMiddleView);
+        if oldMiddleView != EmptyView {
+          assert oldLeftView != EmptyView;
           match oldRightView
           case ViewNode(parentScore, parentPriority, parentIds, _, parentLeft, parentRight) =>
             assert parentLeft == oldMiddleView;
+            assert oldMiddleView != EmptyView;
+            assert parentPriority == right.priority;
+            match oldLeftView
+            case ViewNode(_, leftPriority, _, _, _, _) => assert leftPriority <= parentPriority;
             ViewJoinRewireRight(parentScore, parentPriority, parentIds, oldLeftView, oldMiddleView, parentRight);
+            assert right.score == parentScore;
+            assert right.priority == parentPriority;
+            assert right.ids[..right.count] == parentIds;
+            assert ViewOf(right.right) == parentRight;
+            assert right.size == |parentIds| + ViewSize(ViewJoin(oldLeftView, oldMiddleView)) + ViewSize(parentRight);
+            assert right.view == ViewNode(parentScore, parentPriority, parentIds, right.size, ViewJoin(oldLeftView, oldMiddleView), parentRight);
         } else {
+          assert oldLeftView != EmptyView;
           match oldRightView
           case ViewNode(parentScore, parentPriority, parentIds, _, parentLeft, parentRight) =>
             assert oldMiddleView == EmptyView;
+            assert parentPriority == right.priority;
+            match oldLeftView
+            case ViewNode(_, leftPriority, _, _, _, _) => assert leftPriority <= parentPriority;
             ViewJoinRewireRightEmpty(parentScore, parentPriority, parentIds, oldLeftView, parentRight);
+            assert right.score == parentScore;
+            assert right.priority == parentPriority;
+            assert right.ids[..right.count] == parentIds;
+            assert ViewOf(right.right) == parentRight;
+            assert right.size == |parentIds| + ViewSize(oldLeftView) + ViewSize(parentRight);
+            assert right.view == ViewNode(parentScore, parentPriority, parentIds, right.size, oldLeftView, parentRight);
         }
+        ViewJoinPreservesSize(oldLeftView, oldRightView);
+        ViewJoinPreservesBST(oldLeftView, oldRightView, split);
+        ViewJoinPreservesHeap(oldLeftView, oldRightView);
+        reveal ViewJoin();
         assert right.view == ViewJoin(oldLeftView, oldRightView);
+        reveal GlobalInvariant();
+        reveal GlobalStructure();
+        reveal GlobalSizes();
+        reveal GlobalHeap();
         assert GlobalInvariant(right);
         assert GlobalFootprint(right) == initialFootprint;
         result := right;
