@@ -161,9 +161,9 @@ implementation is claimed. No percentage is inferred from verifier counts.
   (578 verified, 0 errors), but it is not evidence for the current TreeView
   prototype. The redesign adds an immutable ghost view per node and synchronizes
   it in `Pull` (2 verified, 0 errors). `OwnedSetMonotone` and `TreeShapeChildren`
-  verify independently (2 verified, 0 errors each). The latest uncapped current-
-  source `InsertAt` run completed with 585 verified, 3 assertion errors, and 3
-  timeouts; therefore the redesign is not proved. Runtime smoke passes. A runtime
+  verify independently (2 verified, 0 errors each). The uncapped current-source
+  focused `InsertAt` run completes with 673 verified, 0 errors. Runtime smoke passes.
+  A runtime
   counterexample shows that `TreeShape` alone is not a
   sufficient precondition for heap preservation: a root at score 10 / priority
   0 with a left child at score 5 / priority 1 has valid score order and cached

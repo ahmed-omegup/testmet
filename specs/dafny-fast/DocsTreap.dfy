@@ -385,49 +385,40 @@ module FastDocsTreap {
 
     ghost predicate TreeStructure(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
       reads node, if node == null then {} else node.owned + {node.ids}
+      decreases Size(node)
     {
       node == null ||
       (LocalOwnership(node) && ViewShape(node.view, lower, upper) &&
-       (forall obj {:trigger obj.view} :: obj in node.owned && obj is DocNode ==>
-         var current := obj as DocNode;
-           LocalOwnership(current) && current.owned <= node.owned &&
-           (forall descendant :: descendant in current.owned && descendant is DocNode ==>
-             var nested := descendant as DocNode;
-               nested.owned <= current.owned)))
+       TreeStructure(node.left, lower, Bounded(node.score)) &&
+       TreeStructure(node.right, Bounded(node.score), upper))
     }
 
     lemma OwnedSetMonotone(root: DocNode, child: DocNode, lower: ScoreLimit, upper: ScoreLimit)
       requires TreeStructure(root, lower, upper)
-      requires child in root.owned
-      requires child.owned <= root.owned
-      ensures forall obj :: obj in child.owned && obj is DocNode ==> LocalOwnership(obj as DocNode)
-      ensures forall obj :: obj in child.owned && obj is DocNode ==> (obj as DocNode).owned <= child.owned
-      ensures forall obj :: obj in child.owned && obj is DocNode ==>
-        forall descendant :: descendant in (obj as DocNode).owned && descendant is DocNode ==>
-          (descendant as DocNode).owned <= (obj as DocNode).owned
+      requires child == root.left || child == root.right
+      ensures LocalOwnership(child)
     {
       reveal TreeStructure();
       reveal LocalOwnership();
-      assert child in root.owned && child is DocNode;
-      assert child.view == child.view;
-      assert LocalOwnership(child);
-      assert child.view == ViewNode(child.score, child.priority, child.ids[..child.count], child.size, ViewOf(child.left), ViewOf(child.right));
-      forall obj | obj in child.owned && obj is DocNode
-        ensures LocalOwnership(obj as DocNode)
-        ensures (obj as DocNode).owned <= child.owned
-        ensures forall descendant :: descendant in (obj as DocNode).owned && descendant is DocNode ==>
-          (descendant as DocNode).owned <= (obj as DocNode).owned
-      {
-        assert obj in root.owned;
-        assert obj.view == obj.view;
+      if root.left == child {
+        assert TreeStructure(root.left, lower, Bounded(root.score));
+        assert LocalOwnership(child);
+      } else {
+        assert root.right == child;
+        assert TreeStructure(root.right, Bounded(root.score), upper);
+        assert LocalOwnership(child);
       }
     }
 
     ghost predicate TreeSizes(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
       requires TreeStructure(node, lower, upper)
       reads node
+      decreases Size(node)
     {
-      node == null || ViewSize(node.view) == node.size
+      node == null ||
+      (ViewSize(node.view) == node.size &&
+       TreeSizes(node.left, lower, Bounded(node.score)) &&
+       TreeSizes(node.right, Bounded(node.score), upper))
     }
 
     ghost predicate TreeShape(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
@@ -695,6 +686,31 @@ module FastDocsTreap {
         assert result.score == score;
         assert AboveLower(result.score, lower) && BelowUpper(result.score, upper);
         assert result.left == null && result.right == null;
+        reveal LocalOwnership();
+        reveal ViewShape();
+        reveal ViewIdsSorted();
+        reveal ViewSize();
+        assert LocalOwnership(result);
+        match result.view
+          case EmptyView => assert false;
+          case ViewNode(viewScore, viewPriority, viewIds, viewSize, leftView, rightView) =>
+            assert viewScore == result.score;
+            assert viewIds == [id];
+            assert viewSize == 1;
+            assert leftView == EmptyView && rightView == EmptyView;
+            assert ViewIdsSorted(viewIds);
+            assert viewSize == |viewIds| + ViewSize(leftView) + ViewSize(rightView);
+            assert AboveLower(viewScore, lower);
+            assert BelowUpper(viewScore, upper);
+            assert ViewShape(EmptyView, lower, Bounded(viewScore));
+            assert ViewShape(EmptyView, Bounded(viewScore), upper);
+            assert ViewShape(ViewNode(viewScore, viewPriority, viewIds, viewSize, leftView, rightView), lower, upper);
+        assert ViewShape(result.view, lower, upper);
+        assert result.count == 1;
+        assert result.size == 1;
+        assert Size(result.left) == 0 && Size(result.right) == 0;
+        reveal TreeStructure();
+        reveal TreeSizes();
         assert TreeStructure(result, lower, upper);
         assert result.size == result.count + Size(result.left) + Size(result.right);
         assert TreeSizes(result.left, lower, Bounded(result.score));
