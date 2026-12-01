@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "dgSpecHash": "20dPHXONNOM=",
+  "dgSpecHash": "c6JgbkhTPlg=",
   "success": true,
-  "projectFilePath": "/work/specs/dafny-fast/TraceReplay.csproj",
+  "projectFilePath": "/work/specs/dafny-fast/DocsTreapSmoke.csproj",
   "expectedPackageFiles": [
     "/root/.nuget/packages/microsoft.netcore.platforms/1.1.0/microsoft.netcore.platforms.1.1.0.nupkg.sha512",
     "/root/.nuget/packages/microsoft.netcore.targets/1.1.0/microsoft.netcore.targets.1.1.0.nupkg.sha512",

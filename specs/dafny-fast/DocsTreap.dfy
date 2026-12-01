@@ -577,9 +577,11 @@ module FastDocsTreap {
 
     method {:isolate_assertions} InsertAt(node: DocNode?, score: int, id: int, priority: int, lower: ScoreLimit, upper: ScoreLimit) returns (result: DocNode)
       requires TreeShape(node, lower, upper)
+      requires TreeInvariant(node, lower, upper)
       requires AboveLower(score, lower) && BelowUpper(score, upper)
       modifies TreeFootprint(node, lower, upper)
       ensures TreeShape(result, lower, upper)
+      ensures TreeInvariant(result, lower, upper)
       ensures (forall obj :: obj in result.created ==> fresh(obj))
       ensures result.owned == old(TreeFootprint(node, lower, upper)) + result.created
       decreases Size(node)
@@ -737,7 +739,6 @@ module FastDocsTreap {
           assert oldNodeOwned == oldLocalOwned + oldLeftOwned + oldRightOwned;
           var insertedRight := this.InsertAt(oldRightNode, score, id, priority, Bounded(node.score), upper);
           ghost var childCreated := insertedRight.created;
-            assert oldRightFootprint == oldRightOwned;
             assert insertedRight.owned == oldRightFootprint + childCreated;
           assert node.localOwned == oldLocalOwned;
           assert oldLocalOwned * oldRightOwned == {};

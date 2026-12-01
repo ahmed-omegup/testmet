@@ -36,18 +36,63 @@ module FastDocsTreapSmoke {
     assert bucket.count == 4 && bucket.SortedIds();
   }
 
+  method {:verify false} CheckTree(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit, depth: nat) {
+    expect depth < 64;
+    if node != null {
+      expect node.count > 0 && node.count <= node.ids.Length;
+      match lower {
+        case Unbounded => {}
+        case Bounded(bound) => expect bound < node.score;
+      }
+      match upper {
+        case Unbounded => {}
+        case Bounded(bound) => expect node.score < bound;
+      }
+      var index := 1;
+      while index < node.count {
+        expect node.ids[index - 1] < node.ids[index];
+        index := index + 1;
+      }
+      expect node.size == node.count +
+        (if node.left == null then 0 else node.left.size) +
+        (if node.right == null then 0 else node.right.size);
+      if node.left != null {
+        expect node.left.priority <= node.priority;
+      }
+      if node.right != null {
+        expect node.right.priority <= node.priority;
+      }
+      CheckTree(node.left, lower, Bounded(node.score), depth + 1);
+      CheckTree(node.right, Bounded(node.score), upper, depth + 1);
+    }
+  }
+
+  method {:verify false} CheckHeapPreconditionGap() {
+    var tree := new DocsTreap();
+    var root := new DocNode(10, 1, 0);
+    var left := new DocNode(5, 2, 1);
+    root.left := left;
+    root.owned := root.localOwned + left.owned;
+    tree.Pull(root);
+    var result := tree.InsertAt(root, 11, 3, 0, Unbounded, Unbounded);
+    expect result.left != null && result.left.priority > result.priority;
+  }
+
   method {:verify false} Main() {
     var bucket := new DocNode(10, 3, 0);
     VerifyBucketLifecycle(bucket);
     var tree := new DocsTreap();
+    CheckHeapPreconditionGap();
     tree.Add(20, 7);
     tree.Add(10, 4);
     tree.Add(10, 2);
+    CheckTree(tree.root, Unbounded, Unbounded, 0);
     tree.Add(30, 8);
     tree.Add(10, 4);
     tree.Add(10, 1);
     tree.Add(10, 3);
     tree.Add(10, 5);
+    CheckTree(tree.root, Unbounded, Unbounded, 0);
     var ids := tree.CollectRange(10, 20, 3);
     expect ids == [1, 2, 3];
     var count := tree.CountAtMost(10);
@@ -55,6 +100,7 @@ module FastDocsTreapSmoke {
     tree.Remove(10, 1);
     tree.Remove(10, 3);
     tree.Remove(10, 5);
+    CheckTree(tree.root, Unbounded, Unbounded, 0);
     var rank := tree.Rank(10, true, 4);
     expect rank == 1;
     var found, score, id := tree.GetAtRank(1);
@@ -62,12 +108,39 @@ module FastDocsTreapSmoke {
     tree.Remove(10, 2);
     tree.Remove(30, 8);
     tree.Remove(10, 99);
+    CheckTree(tree.root, Unbounded, Unbounded, 0);
     rank := tree.Rank(20, false, 0);
     expect rank == 1;
     found, score, id := tree.GetAtRank(1);
     expect found && score == 20 && id == 7;
     found, score, id := tree.GetAtRank(2);
     expect !found;
+
+    var stress := new DocsTreap();
+    var index := 0;
+    while index < 32 {
+      stress.Add(index, index);
+      CheckTree(stress.root, Unbounded, Unbounded, 0);
+      index := index + 1;
+    }
+    index := 31;
+    while index >= 0 {
+      stress.Add(index, index + 100);
+      CheckTree(stress.root, Unbounded, Unbounded, 0);
+      index := index - 1;
+    }
+    index := 0;
+    while index < 32 {
+      stress.Remove(index, index);
+      CheckTree(stress.root, Unbounded, Unbounded, 0);
+      index := index + 2;
+    }
+    index := 31;
+    while index >= 0 {
+      stress.Remove(index, index + 100);
+      CheckTree(stress.root, Unbounded, Unbounded, 0);
+      index := index - 1;
+    }
     print "docs treap smoke passed\n";
   }
 }

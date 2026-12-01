@@ -954,9 +954,9 @@
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "/work/specs/dafny-fast/TraceReplay.csproj",
-      "projectName": "TraceReplay",
-      "projectPath": "/work/specs/dafny-fast/TraceReplay.csproj",
+      "projectUniqueName": "/work/specs/dafny-fast/DocsTreapSmoke.csproj",
+      "projectName": "DocsTreapSmoke",
+      "projectPath": "/work/specs/dafny-fast/DocsTreapSmoke.csproj",
       "packagesPath": "/root/.nuget/packages/",
       "outputPath": "/work/specs/dafny-fast/obj/",
       "projectStyle": "PackageReference",
