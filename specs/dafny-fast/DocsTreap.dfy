@@ -33,8 +33,8 @@ module FastDocsTreap {
     var left: DocNode?
     var right: DocNode?
     ghost var owned: set<object>
+    ghost var localOwned: set<object>
     ghost var created: set<object>
-    ghost var retired: set<object>
 
     ghost predicate SortedIds()
       reads this, this.ids
@@ -49,9 +49,10 @@ module FastDocsTreap {
       ensures this.ids.Length == 4
       ensures this.ids[0] == id
       ensures this.SortedIds()
+      ensures this.left == null && this.right == null
       ensures this.owned == {this, this.ids}
+      ensures this.localOwned == this.owned
       ensures this.created == {}
-      ensures this.retired == {}
       ensures fresh(this.ids)
     {
       this.score := score;
@@ -64,8 +65,8 @@ module FastDocsTreap {
       this.left := null;
       this.right := null;
       this.owned := {this, this.ids};
+      this.localOwned := this.owned;
       this.created := {};
-      this.retired := {};
     }
 
     method {:isolate_assertions} LowerBound(id: int) returns (position: nat)
@@ -90,7 +91,8 @@ module FastDocsTreap {
     method {:isolate_assertions} InsertId(id: int)
       requires this.SortedIds()
       requires this.ids in this.owned
-      modifies this, this.ids
+      requires this.ids in this.localOwned
+      modifies this`ids, this`count, this`owned, this`localOwned, this`created, this.ids
       ensures this.SortedIds()
       ensures id in this.ids[..this.count]
       ensures this.count == old(this.count) || this.count == old(this.count) + 1
@@ -101,21 +103,22 @@ module FastDocsTreap {
       ensures old(this.count) == old(this.ids.Length) && id !in old(this.ids[..this.count]) ==> this.ids.Length > old(this.ids.Length)
       ensures (id in old(this.ids[..this.count]) || old(this.count) < old(this.ids.Length)) ==> this.ids == old(this.ids)
       ensures old(this.count) == old(this.ids.Length) && id !in old(this.ids[..this.count]) ==> fresh(this.ids)
-      ensures this.owned == old(this.owned) - this.retired + this.created
-      ensures this.retired <= old(this.owned)
-      ensures this.retired == {} || this.retired == {old(this.ids)}
+      ensures this.localOwned == old(this.localOwned) + this.created
+      ensures this.owned == old(this.owned) + this.created
+      ensures this.ids in this.localOwned
       ensures (forall obj :: obj in this.created ==> fresh(obj))
     {
       ghost var before := this.ids[..this.count];
       ghost var oldArray := this.ids;
       ghost var oldOwned := this.owned;
+      ghost var oldLocalOwned := this.localOwned;
       this.created := {};
-      this.retired := {};
       var position := this.LowerBound(id);
       if position < this.count && this.ids[position] == id {
         assert this.SortedIds();
         assert this.ids == old(this.ids);
         assert this.owned == old(this.owned);
+        assert this.localOwned == old(this.localOwned);
         assert this.created == {};
         return;
       }
@@ -124,16 +127,18 @@ module FastDocsTreap {
       var target := this.ids;
       var grows := this.count == this.ids.Length;
       if grows {
-        var expanded := new int[2 * this.ids.Length];
-        var index := 0;
-        while index < this.count
-          invariant 0 <= index <= this.count <= this.ids.Length
-          invariant this.ids[..this.count] == before
-          invariant expanded.Length > this.count
-          invariant expanded[..index] == before[..index]
+        var activeCount := this.count;
+        var oldIds := this.ids;
+        var expanded := new int[2 * oldIds.Length];
+        var copyIndex := 0;
+        while copyIndex < activeCount
+          modifies expanded
+          invariant 0 <= copyIndex <= activeCount <= oldIds.Length
+          invariant oldIds[..activeCount] == before
+          invariant expanded[..copyIndex] == before[..copyIndex]
         {
-          expanded[index] := this.ids[index];
-          index := index + 1;
+          expanded[copyIndex] := oldIds[copyIndex];
+          copyIndex := copyIndex + 1;
         }
         this.ids := expanded;
         target := expanded;
@@ -160,20 +165,20 @@ module FastDocsTreap {
       if grows {
         assert oldArray in oldOwned;
         assert fresh(target);
-        this.owned := oldOwned - {oldArray} + {target};
+        this.localOwned := oldLocalOwned + {target};
+        this.owned := oldOwned + {target};
         this.created := {target};
-        this.retired := {oldArray};
         assert target !in oldOwned;
       } else {
         assert target == oldArray;
         this.owned := oldOwned;
+        this.localOwned := oldLocalOwned;
         this.created := {};
-        this.retired := {};
       }
       assert this.ids == target;
       assert oldArray == old(this.ids);
       assert oldOwned == old(this.owned);
-      assert this.owned == oldOwned - this.retired + this.created;
+      assert this.owned == oldOwned + this.created;
       assert forall obj :: obj in this.created ==> fresh(obj);
       this.count := this.count + 1;
       assert this.SortedIds() by {
@@ -320,9 +325,14 @@ module FastDocsTreap {
     {
       node == null ||
       (node.count > 0 &&
+        node.left != node && node.right != node &&
        node.SortedIds() &&
-        node in node.owned && node.ids in node.owned &&
+        node in node.localOwned && node.ids in node.localOwned &&
+        node.localOwned <= node.owned &&
         Owned(node.left) <= node.owned && Owned(node.right) <= node.owned &&
+        node.owned == node.localOwned + Owned(node.left) + Owned(node.right) &&
+        node.localOwned * Owned(node.left) == {} &&
+        node.localOwned * Owned(node.right) == {} &&
       node !in Owned(node.left) && node.ids !in Owned(node.left) &&
       node !in Owned(node.right) && node.ids !in Owned(node.right) &&
         Owned(node.left) * Owned(node.right) == {} &&
@@ -381,7 +391,7 @@ module FastDocsTreap {
       requires node.left != node && node.right != node
       modifies node
       ensures node.score == old(node.score) && node.priority == old(node.priority)
-      ensures node.ids == old(node.ids) && node.owned == old(node.owned) && node.created == old(node.created)
+      ensures node.ids == old(node.ids) && node.owned == old(node.owned) && node.localOwned == old(node.localOwned) && node.created == old(node.created)
       ensures node.count == old(node.count)
       ensures node.left == old(node.left) && node.right == old(node.right)
       ensures node.size == node.count + Size(node.left) + Size(node.right)
@@ -406,6 +416,7 @@ module FastDocsTreap {
       ensures node.size == node.count + Size(node.left) + Size(node.right)
       ensures root.size == root.count + Size(root.left) + Size(root.right)
       ensures TreeShape(root, lower, upper)
+      ensures root.owned == old(node.owned)
     {
       var pivot: DocNode := node.left;
       assert pivot != null;
@@ -422,7 +433,11 @@ module FastDocsTreap {
       assert TreeSizes(node.right, Bounded(nodeScore), upper);
       assert Owned(pivot.right) <= Owned(pivot);
       assert Owned(pivot) * Owned(node.right) == {};
-      assert Owned(pivot.right) * Owned(node.right) == {};
+      assert pivot in pivot.localOwned;
+      assert pivot.ids in pivot.localOwned;
+      assert pivot.localOwned * Owned(pivot.right) == {};
+      DisjointSetExcludes(pivot.localOwned, Owned(pivot.right), pivot);
+      DisjointSetExcludes(pivot.localOwned, Owned(pivot.right), pivot.ids);
       var middle := pivot.right;
       var oldRight := node.right;
       var oldLeft := pivot.left;
@@ -430,8 +445,13 @@ module FastDocsTreap {
       assert TreeSizes(oldRight, Bounded(nodeScore), upper);
       assert TreeSizes(oldLeft, lower, Bounded(pivotScore));
       assert pivot in Owned(pivot);
+      assert node.localOwned * Owned(pivot) == {};
+      assert Owned(pivot) * node.localOwned == {};
+      DisjointSetExcludes(Owned(pivot), node.localOwned, pivot);
+      DisjointSetExcludes(Owned(pivot), node.localOwned, pivot.ids);
       assert Owned(pivot) * Owned(oldRight) == {};
       DisjointSetExcludes(Owned(pivot), Owned(oldRight), pivot);
+      DisjointSetExcludes(Owned(pivot), Owned(oldRight), pivot.ids);
       assert node !in Owned(oldRight) && pivot !in Owned(oldRight);
       node.left := middle;
       pivot.right := node;
@@ -440,7 +460,11 @@ module FastDocsTreap {
       assert TreeStructure(oldRight, Bounded(nodeScore), upper);
       assert TreeStructure(oldLeft, lower, Bounded(pivotScore));
       this.Pull(node);
-      node.owned := {node, node.ids} + Owned(node.left) + Owned(node.right);
+      node.owned := node.localOwned + Owned(node.left) + Owned(node.right);
+      assert pivot !in node.localOwned && pivot.ids !in node.localOwned;
+      assert pivot !in Owned(middle) && pivot.ids !in Owned(middle);
+      assert pivot !in Owned(oldRight) && pivot.ids !in Owned(oldRight);
+      assert pivot !in node.owned;
       assert TreeSizes(node, Bounded(pivotScore), upper);
       assert node in node.owned && node.ids in node.owned;
       assert Owned(node.left) <= node.owned && Owned(node.right) <= node.owned;
@@ -453,7 +477,7 @@ module FastDocsTreap {
       assert TreeStructure(node.right, Bounded(nodeScore), upper);
       assert TreeStructure(node, Bounded(pivotScore), upper);
       this.Pull(pivot);
-      pivot.owned := {pivot, pivot.ids} + Owned(pivot.left) + Owned(pivot.right);
+      pivot.owned := pivot.localOwned + Owned(pivot.left) + Owned(pivot.right);
       assert pivot in pivot.owned && pivot.ids in pivot.owned;
       assert Owned(pivot.left) <= pivot.owned && Owned(pivot.right) <= pivot.owned;
       assert pivot !in Owned(pivot.left) && pivot.ids !in Owned(pivot.left);
@@ -485,8 +509,11 @@ module FastDocsTreap {
       ensures node.size == node.count + Size(node.left) + Size(node.right)
       ensures root.size == root.count + Size(root.left) + Size(root.right)
       ensures TreeShape(root, lower, upper)
+      ensures root.owned == old(node.owned)
     {
       var pivot: DocNode := node.right;
+      ghost var nodeScore := node.score;
+      ghost var pivotScore := pivot.score;
       assert TreeStructure(pivot, Bounded(node.score), upper);
       assert TreeStructure(pivot.left, Bounded(node.score), Bounded(pivot.score));
       assert TreeStructure(pivot.right, Bounded(pivot.score), upper);
@@ -494,6 +521,9 @@ module FastDocsTreap {
       var middle := pivot.left;
       var oldLeft := node.left;
       var oldRight := pivot.right;
+      assert pivot in pivot.localOwned && pivot.ids in pivot.localOwned;
+      assert node.localOwned * Owned(pivot) == {};
+      assert pivot.localOwned * Owned(middle) == {};
       assert pivot in Owned(pivot);
       assert Owned(pivot) * Owned(oldLeft) == {};
       DisjointSetExcludes(Owned(pivot), Owned(oldLeft), pivot);
@@ -505,47 +535,126 @@ module FastDocsTreap {
       assert TreeStructure(oldLeft, lower, Bounded(node.score));
       assert TreeStructure(oldRight, Bounded(pivot.score), upper);
       this.Pull(node);
-      node.owned := {node, node.ids} + Owned(node.left) + Owned(node.right);
+      node.owned := node.localOwned + Owned(node.left) + Owned(node.right);
+      assert node.owned == node.localOwned + Owned(oldLeft) + Owned(middle);
+      assert pivot.localOwned * node.localOwned == {};
+      assert pivot.localOwned * Owned(oldLeft) == {};
+      assert pivot.localOwned * Owned(middle) == {};
+      assert pivot.localOwned * node.owned == {};
+      DisjointSetExcludes(pivot.localOwned, node.owned, pivot);
+      DisjointSetExcludes(pivot.localOwned, node.owned, pivot.ids);
+      assert node in node.owned && node.ids in node.owned;
+      assert Owned(node.left) <= node.owned && Owned(node.right) <= node.owned;
+      assert node !in Owned(node.left) && node.ids !in Owned(node.left);
+      assert node !in Owned(node.right) && node.ids !in Owned(node.right);
+      assert node.localOwned * Owned(node.left) == {};
+      assert node.localOwned * Owned(node.right) == {};
+      assert Owned(node.left) * Owned(node.right) == {};
+      assert node.score == nodeScore && pivot.score == pivotScore;
+      assert AboveLower(nodeScore, lower) && BelowUpper(nodeScore, Bounded(pivotScore));
+      assert TreeStructure(node.left, lower, Bounded(nodeScore));
+      assert TreeStructure(node.right, Bounded(nodeScore), Bounded(pivotScore));
       assert TreeStructure(node, lower, Bounded(pivot.score));
       this.Pull(pivot);
-      pivot.owned := {pivot, pivot.ids} + Owned(pivot.left) + Owned(pivot.right);
+      pivot.owned := pivot.localOwned + Owned(pivot.left) + Owned(pivot.right);
+      assert pivot in pivot.owned && pivot.ids in pivot.owned;
+      assert Owned(pivot.left) <= pivot.owned && Owned(pivot.right) <= pivot.owned;
+      assert pivot !in Owned(pivot.left) && pivot.ids !in Owned(pivot.left);
+      assert pivot !in Owned(pivot.right) && pivot.ids !in Owned(pivot.right);
+      assert pivot.localOwned * Owned(pivot.left) == {};
+      assert pivot.localOwned * Owned(pivot.right) == {};
+      assert Owned(pivot.left) * Owned(pivot.right) == {};
+      assert pivot.score == pivotScore;
+      assert AboveLower(pivotScore, lower) && BelowUpper(pivotScore, upper);
+      assert TreeStructure(pivot.left, lower, Bounded(pivotScore));
+      assert TreeStructure(pivot.right, Bounded(pivotScore), upper);
       root := pivot;
-      assert TreeSizes(root, lower, upper);
       assert TreeStructure(root, lower, upper);
+      assert TreeSizes(root, lower, upper);
     }
 
     method {:isolate_assertions} InsertAt(node: DocNode?, score: int, id: int, priority: int, lower: ScoreLimit, upper: ScoreLimit) returns (result: DocNode)
-      requires TreeShape(node, lower, upper)
+      requires TreeInvariant(node, lower, upper)
       requires AboveLower(score, lower) && BelowUpper(score, upper)
       modifies TreeFootprint(node, lower, upper)
-      ensures TreeShape(result, lower, upper)
+      ensures TreeInvariant(result, lower, upper)
       ensures result in old(TreeFootprint(node, lower, upper)) || fresh(result)
       ensures (forall obj :: obj in result.created ==> fresh(obj))
-      ensures result.owned == old(TreeFootprint(node, lower, upper)) - result.retired + result.created
-      ensures result.retired <= old(TreeFootprint(node, lower, upper))
+      ensures result.owned == old(TreeFootprint(node, lower, upper)) + result.created
       decreases Size(node)
     {
+      ghost var initialFootprint := TreeFootprint(node, lower, upper);
       if node == null {
         result := new DocNode(score, id, priority);
         result.created := {result, result.ids};
-        result.retired := {};
+        assert result.score == score;
+        assert AboveLower(result.score, lower) && BelowUpper(result.score, upper);
+        assert result.left != result && result.right != result;
+        assert TreeStructure(result, lower, upper);
+        assert TreeSizes(result, lower, upper);
+        assert TreeShape(result, lower, upper);
+        assert result.owned == result.created;
       } else {
         result := node;
         if score == node.score {
+          ghost var oldLocalOwned := node.localOwned;
+          ghost var oldNodeOwned := node.owned;
+          ghost var oldLeftOwned := Owned(node.left);
+          ghost var oldRightOwned := Owned(node.right);
+          var oldLeftNode := node.left;
+          var oldRightNode := node.right;
+          assert TreeShape(oldLeftNode, lower, Bounded(node.score));
+          assert TreeShape(oldRightNode, Bounded(node.score), upper);
           node.InsertId(id);
           result.created := node.created;
-          result.retired := node.retired;
+          assert node.localOwned == oldLocalOwned + result.created;
+          assert node.ids in node.localOwned;
+          assert node.owned == oldNodeOwned + result.created;
+          assert oldNodeOwned == oldLocalOwned + oldLeftOwned + oldRightOwned;
+          assert result.created * oldLeftOwned == {};
+          assert result.created * oldRightOwned == {};
+          assert node.left == oldLeftNode && node.right == oldRightNode;
+          assert node.owned == node.localOwned + oldLeftOwned + oldRightOwned;
+          assert node.left != node && node.right != node;
+          assert node.localOwned * Owned(oldLeftNode) == {};
+          assert node.localOwned * Owned(oldRightNode) == {};
+          assert oldLeftOwned * oldRightOwned == {};
+          assert node.owned == node.localOwned + Owned(node.left) + Owned(node.right);
+          assert node.localOwned * Owned(node.left) == {};
+          assert node.localOwned * Owned(node.right) == {};
+          assert Owned(node.left) * Owned(node.right) == {};
+          assert node.score == old(node.score);
+          assert node in node.localOwned && node.ids in node.localOwned;
+          assert node.localOwned <= node.owned;
+          assert AboveLower(node.score, lower) && BelowUpper(node.score, upper);
+          assert TreeStructure(oldLeftNode, lower, Bounded(node.score));
+          assert TreeStructure(oldRightNode, Bounded(node.score), upper);
+          assert TreeStructure(node, lower, upper);
+          assert node.left != node;
+          assert node.right != node;
+          this.Pull(node);
+          assert TreeShape(result, lower, upper);
+          assert result.owned == oldNodeOwned + result.created;
         } else if score < node.score {
           assert node !in TreeFootprint(node.left, lower, Bounded(node.score));
           assert node.ids !in TreeFootprint(node.left, lower, Bounded(node.score));
+          assert TreeShape(node.right, Bounded(node.score), upper);
+          var oldRightNode := node.right;
+          ghost var oldNodeOwned := node.owned;
+          ghost var oldLeftFootprint := TreeFootprint(node.left, lower, Bounded(node.score));
+          ghost var oldLocalOwned := node.localOwned;
           ghost var oldLeftOwned := Owned(node.left);
           ghost var oldRightOwned := Owned(node.right);
           assert oldLeftOwned * oldRightOwned == {};
           assert node !in oldLeftOwned && node.ids !in oldLeftOwned;
+          assert oldNodeOwned == oldLocalOwned + oldLeftOwned + oldRightOwned;
           var insertedLeft := this.InsertAt(node.left, score, id, priority, lower, Bounded(node.score));
           ghost var childCreated := insertedLeft.created;
-          ghost var childRetired := insertedLeft.retired;
+          assert oldLeftFootprint == oldLeftOwned;
           assert insertedLeft.owned == oldLeftOwned + childCreated;
+          assert node.localOwned == oldLocalOwned;
+          assert oldLocalOwned * oldLeftOwned == {};
+          assert childCreated * oldLocalOwned == {};
           assert forall obj :: obj in oldRightOwned ==> !fresh(obj);
           assert childCreated * oldRightOwned == {};
           assert insertedLeft.owned * oldRightOwned == {};
@@ -553,13 +662,23 @@ module FastDocsTreap {
           assert node.score == old(node.score) && node.priority == old(node.priority);
           assert node.ids == old(node.ids) && node.right == old(node.right);
           assert node.owned == old(node.owned);
+          assert node.owned == oldNodeOwned;
           assert TreeShape(insertedLeft, lower, Bounded(node.score));
+          assert node.right == oldRightNode;
+          assert TreeShape(oldRightNode, Bounded(node.score), upper);
           node.left := insertedLeft;
-          node.owned := {node, node.ids} + Owned(node.left) + Owned(node.right);
+          node.owned := node.localOwned + Owned(node.left) + Owned(node.right);
+          assert Owned(node.left) == insertedLeft.owned;
+          assert Owned(node.right) == oldRightOwned;
+          assert node.owned == oldLocalOwned + oldLeftOwned + (oldRightOwned + childCreated);
+          assert node.owned == oldNodeOwned + childCreated;
+          assert node.owned == oldNodeOwned + childCreated;
           assert node in node.owned && node.ids in node.owned;
           assert Owned(node.left) <= node.owned && Owned(node.right) <= node.owned;
           assert node !in Owned(node.left) && node.ids !in Owned(node.left);
           assert node !in Owned(node.right) && node.ids !in Owned(node.right);
+          assert node.localOwned * Owned(node.left) == {};
+          assert node.localOwned * Owned(node.right) == {};
           assert Owned(node.left) * Owned(node.right) == {};
           assert node.SortedIds() && node.count > 0;
           assert AboveLower(node.score, lower) && BelowUpper(node.score, upper);
@@ -572,20 +691,34 @@ module FastDocsTreap {
           assert node.left.left != node.left;
           assert node.left.right != node.left;
           assert node.right != node.left;
-          if node.left.priority > node.priority { result := this.RotateRight(node, lower, upper); }
+          if node.left.priority > node.priority {
+            result := this.RotateRight(node, lower, upper);
+          } else {
+            this.Pull(node);
+          }
           result.created := childCreated;
-          result.retired := childRetired;
+          assert TreeShape(result, lower, upper);
+          assert result.owned == initialFootprint + result.created;
         } else {
           assert node !in TreeFootprint(node.right, Bounded(node.score), upper);
           assert node.ids !in TreeFootprint(node.right, Bounded(node.score), upper);
+          assert TreeShape(node.left, lower, Bounded(node.score));
+          var oldLeftNode := node.left;
+          ghost var oldNodeOwned := node.owned;
+          ghost var oldRightFootprint := TreeFootprint(node.right, Bounded(node.score), upper);
+          ghost var oldLocalOwned := node.localOwned;
           ghost var oldLeftOwned := Owned(node.left);
           ghost var oldRightOwned := Owned(node.right);
           assert oldLeftOwned * oldRightOwned == {};
           assert node !in oldRightOwned && node.ids !in oldRightOwned;
+          assert oldNodeOwned == oldLocalOwned + oldLeftOwned + oldRightOwned;
           var insertedRight := this.InsertAt(node.right, score, id, priority, Bounded(node.score), upper);
           ghost var childCreated := insertedRight.created;
-          ghost var childRetired := insertedRight.retired;
+          assert oldRightFootprint == oldRightOwned;
           assert insertedRight.owned == oldRightOwned + childCreated;
+          assert node.localOwned == oldLocalOwned;
+          assert oldLocalOwned * oldRightOwned == {};
+          assert childCreated * oldLocalOwned == {};
           assert forall obj :: obj in oldLeftOwned ==> !fresh(obj);
           assert childCreated * oldLeftOwned == {};
           assert insertedRight.owned * oldLeftOwned == {};
@@ -593,13 +726,23 @@ module FastDocsTreap {
           assert node.score == old(node.score) && node.priority == old(node.priority);
           assert node.ids == old(node.ids) && node.left == old(node.left);
           assert node.owned == old(node.owned);
+          assert node.owned == oldNodeOwned;
           assert TreeShape(insertedRight, Bounded(node.score), upper);
+          assert node.left == oldLeftNode;
+          assert TreeShape(oldLeftNode, lower, Bounded(node.score));
           node.right := insertedRight;
-          node.owned := {node, node.ids} + Owned(node.left) + Owned(node.right);
+          node.owned := node.localOwned + Owned(node.left) + Owned(node.right);
+          assert Owned(node.left) == oldLeftOwned;
+          assert Owned(node.right) == insertedRight.owned;
+          assert node.owned == oldLocalOwned + oldLeftOwned + (oldRightOwned + childCreated);
+          assert node.owned == oldNodeOwned + childCreated;
+          assert node.owned == oldNodeOwned + childCreated;
           assert node in node.owned && node.ids in node.owned;
           assert Owned(node.left) <= node.owned && Owned(node.right) <= node.owned;
           assert node !in Owned(node.left) && node.ids !in Owned(node.left);
           assert node !in Owned(node.right) && node.ids !in Owned(node.right);
+          assert node.localOwned * Owned(node.left) == {};
+          assert node.localOwned * Owned(node.right) == {};
           assert Owned(node.left) * Owned(node.right) == {};
           assert node.SortedIds() && node.count > 0;
           assert AboveLower(node.score, lower) && BelowUpper(node.score, upper);
@@ -612,12 +755,15 @@ module FastDocsTreap {
           assert node.right.right != node.right;
           assert node.right.left != node.right;
           assert node.left != node.right;
-          if node.right.priority > node.priority { result := this.RotateLeft(node, lower, upper); }
+          if node.right.priority > node.priority {
+            result := this.RotateLeft(node, lower, upper);
+          } else {
+            this.Pull(node);
+          }
           result.created := childCreated;
-          result.retired := childRetired;
+          assert TreeShape(result, lower, upper);
+          assert result.owned == initialFootprint + result.created;
         }
-        assert node.left != node && node.right != node;
-        this.Pull(result);
       }
     }
 
