@@ -161,10 +161,10 @@ implementation is claimed. No percentage is inferred from verifier counts.
   verified, 0 errors); it is not evidence for the current TreeView prototype.
   The current redesign adds an immutable ghost view per node, syncs it in
   `Pull` (2 verified, 0 errors), and moves recursive score/size/heap checks to
-  pure view predicates. Runtime smoke still passes. The projection lemma from
-  a parent invariant to child `TreeShape` remains unproved (1 verified, 2
-  errors), so recursive `InsertAt` and whole-file verification are not yet
-  proved. A runtime counterexample shows that `TreeShape` alone is not a
+  pure view predicates. `OwnedSetMonotone` and `TreeShapeChildren` now verify
+  independently (2 verified, 0 errors each); recursive `InsertAt` integration
+  still has not returned a verifier summary. Runtime smoke passes. A runtime
+  counterexample shows that `TreeShape` alone is not a
   sufficient precondition for heap preservation: a root at score 10 / priority
   0 with a left child at score 5 / priority 1 has valid score order and cached
   size, but inserting score 11 / priority 0 leaves the higher-priority child
