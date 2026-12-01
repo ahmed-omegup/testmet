@@ -38,34 +38,45 @@ implementation is claimed. No percentage is inferred from verifier counts.
   exact sequence removal; `Resolve` composes them and preserves non-null
   active entries. `Batch.Register` and `Cancel` preserve the shared validity
   invariant and all unrelated document-query associations, with a ghost map
-  proved equivalent to array membership in the previous complete verification.
-  After the latest frame changes, all cancellation postconditions and the
-  main body assertions passed in separate filtered checks, including the
-  previously timed-out same-document preservation and its new bridge. A check
-  including the method declaration reached its deadline; the complete batch
-  proof has not yet finished under the cap.
+  proved equivalent to array membership. Focused capped checks also verify
+  worker `Register` and `Cancel`, including unrelated-association preservation,
+  stale-batch no-op behavior, and pending/processing ownership. The complete
+  included-file verification still needs to pass within the resource cap.
   Gate: all methods preserve the invariant and refine a finite-map/set model;
   verified callers establish all preconditions.
 
 3. **Retrieval state machine - In progress.** Focused checks pass for worker
-  `Register`, `Cancel`, `Begin` and `Finish`, conditional on their stated
+  `Register`, `Cancel`, `Resolve`, `Begin` and `Finish`, conditional on their stated
   preconditions and called-method contracts. Cancellation checks the batch
   number, leaves processing and unrelated pending associations unchanged, and
-  preserves the ownership invariant. `LoadFailed`, `RetryFailed` and `Stop`
-  have checked transition contracts; a verified smoke helper establishes
-  exhaustion after four failures when processing is nonempty and the initial
-  failure count is zero. Next recheck all dependencies together and prove
-  resolution with stale hints and the remaining lifecycle. Model interleavings, absence
+  preserves the ownership invariant. A zero/stale resolution hint is specified
+  to prefer the processing batch when both batches contain the document; a
+  current pending hint prefers pending. Both priority lemmas and runtime smoke
+  cases pass. Resolution selects one target from initial membership using
+  batch-specific helpers, which verify independently. Result and structural
+  postconditions pass in isolation, but the complete composed worker `Resolve`
+  method still times out under the strict resource cap.
+  `LoadFailed`, `RetryFailed` and `Stop` have checked transition contracts; a
+  verified smoke helper establishes exhaustion after four failures when
+  processing is nonempty and the initial failure count is zero. Next recheck
+  all dependencies together and prove the remaining lifecycle. Model
+  interleavings, absence
   versus failure, and liveness only under explicit environmental assumptions.
   Gate: implementation refines the agreed transition model, including
   concurrent or asynchronous host interactions.
 
-4. **Document index - Not started.** Prove bucket ordering and uniqueness,
-   treap ordering/priority/acyclic ownership, cached subtree counts and
-   preservation across insert, remove and rotations. Prove rank, selection,
-   range and boundary behavior against a sorted abstract collection. Gate:
-   all exported index operations refine their contracts, including ties,
-   duplicates, empty trees and absent removals.
+4. **Document index - In progress.** `DocNode.SortedIds` captures active-ID
+  bounds and strict ordering. The constructor, `LowerBound` partition contract,
+  and `InsertId` sortedness, duplicate/capacity-growth behavior, and
+  preservation of existing IDs verify in focused checks. `RemoveId` proves
+  sortedness, absence of the removed ID, and preservation of all other IDs.
+  The doc-treap smoke builds with included verification and passes at runtime.
+  `Pull` proves cached-size recomputation when the node has no direct self
+  child. Both rotations prove local pointer rewiring and cached sizes under
+  explicit aliasing preconditions. Global treap ordering/priority/acyclic
+  ownership, rank, selection, and range behavior remain unproved. Gate: all exported
+  index operations refine their contracts,
+  including ties, duplicates, empty trees and absent removals.
 
 5. **Query index - Not started.** Prove query-node buckets and ownership,
    ordering, cached maxima/caps, lazy range updates, split/merge and scratch
@@ -115,7 +126,7 @@ implementation is claimed. No percentage is inferred from verifier counts.
   The checked methods include `BatchEntry.Add` and `Remove`, `Batch.Find`,
   `Register`, `Cancel`, `RemoveAt`, `Resolve`, `LoadFailed`, `RetryFailed`,
   `Stop` and constructors. After the latest changes, worker-level `Register`,
-  `Cancel`, `Begin` and `Finish` separately verified under a 1 CPU / 1 GiB
+  `Cancel`, `Resolve`, `Begin` and `Finish` separately verified under a 1 CPU / 1 GiB
   container limit with one solver core and a 10-second solver limit. These
   filtered checks rely on called-method contracts; they are not a complete
   verification of the included implementations.
@@ -126,13 +137,25 @@ implementation is claimed. No percentage is inferred from verifier counts.
   removal and missing-ID cases, batch growth and lookup, and existing worker
   scenarios. The four-failure helper is proved separately; the other examples
   do not prove worker correctness.
-- The latest runtime smoke test passed when built with `--no-verify`. A full
-  resource-limited proof build stopped at its 45-second overall timeout. The
-  batch cancellation postconditions, same-document bridge, and two body slices
-  passed separately with one CPU and 1 GiB RAM. A further check including the
-  method declaration hit its deadline; filtered checks may rely on other
-  assertions and method contracts. Complete included-file verification after
-  the latest changes remains open.
+- The latest runtime smoke test passed when built with `--no-verify`, including
+  both processing-first stale-hint and pending-hint priority cases when both
+  batches contain the same doc ID. Their focused priority lemmas verify. A full
+  resource-limited proof build stopped before producing an executable, even
+  with a 110-second overall cap. Isolated worker `Resolve` result, validity and
+  priority contracts verify, but the complete worker `Resolve` method has not
+  produced a verifier summary. Included-file verification remains open.
+- `DocsTreap.dfy` now proves the active bucket is nonempty-capacity, bounded and
+  strictly ordered; the constructor, `LowerBound`, `InsertId`, `RemoveId`,
+  `Pull`, and both rotations passed focused checks under one CPU / 1 GiB with
+  one solver core and a 10-second solver cap. Insertion preserves every prior
+  ID; removal preserves every nonremoved ID. `Pull` preserves count and child
+  links and recomputes size, under its no-self-child precondition. Rotations
+  preserve local links and recompute both affected sizes under explicit
+  aliasing preconditions. Whole-file verification completed (380 verified,
+  0 errors); `DocsTreapSmoke.dfy` built with included verification (16 verified,
+  0 errors) and passed at runtime. These checks cover enabled obligations only;
+  they do not prove global treap invariants or operations still marked
+  `{:verify false}`.
 - Earlier full LMDB shared-trace comparison covered 360,098 steps with zero
   normalized match/query or retrieval-association mismatches; it does not prove
   delivery ordering or asynchronous behavior. The million-document candidate

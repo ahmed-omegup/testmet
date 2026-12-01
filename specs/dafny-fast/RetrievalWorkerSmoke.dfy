@@ -15,6 +15,51 @@ module FastRetrievalWorkerSmoke {
     worker.LoadFailed();
   }
 
+  method ResolveStaleHintPrefersProcessing(worker: RetrievalWorker, docId: int, processingQueryId: int, pendingQueryId: int) returns (removed: bool)
+    requires worker.Valid()
+    requires worker.processing.Contains(docId, processingQueryId)
+    requires worker.pending.Contains(docId, pendingQueryId)
+    modifies worker, worker.pending, worker.processing, worker.pending.entries, worker.processing.entries
+    modifies worker.pending.entries[..worker.pending.count], worker.processing.entries[..worker.processing.count]
+    modifies set position: int | 0 <= position < worker.pending.count && worker.pending.entries[position] != null :: worker.pending.entries[position].queries
+    modifies set position: int | 0 <= position < worker.processing.count && worker.processing.entries[position] != null :: worker.processing.entries[position].queries
+    ensures worker.Valid()
+    ensures worker.pending.Snapshot() == old(worker.pending.Snapshot())
+    ensures docId !in worker.processing.Snapshot()
+    ensures docId in worker.pending.Snapshot()
+  {
+    var pendingBefore := worker.pending.Snapshot();
+    removed := worker.Resolve(docId, 0);
+    assert removed;
+    assert worker.pending.Snapshot() == pendingBefore;
+    assert worker.pending.Snapshot() == old(worker.pending.Snapshot());
+    assert docId !in worker.processing.Snapshot();
+    assert docId in worker.pending.Snapshot();
+  }
+
+  method ResolvePendingHintPrefersPending(worker: RetrievalWorker, docId: int, processingQueryId: int, pendingQueryId: int) returns (removed: bool)
+    requires worker.Valid()
+    requires worker.processing.Contains(docId, processingQueryId)
+    requires worker.pending.Contains(docId, pendingQueryId)
+    modifies worker, worker.pending, worker.processing, worker.pending.entries, worker.processing.entries
+    modifies worker.pending.entries[..worker.pending.count], worker.processing.entries[..worker.processing.count]
+    modifies set position: int | 0 <= position < worker.pending.count && worker.pending.entries[position] != null :: worker.pending.entries[position].queries
+    modifies set position: int | 0 <= position < worker.processing.count && worker.processing.entries[position] != null :: worker.processing.entries[position].queries
+    ensures worker.Valid()
+    ensures worker.processing.Snapshot() == old(worker.processing.Snapshot())
+    ensures docId !in worker.pending.Snapshot()
+    ensures docId in worker.processing.Snapshot()
+  {
+    var processingBefore := worker.processing.Snapshot();
+    var pendingBatch := worker.pendingNumber;
+    removed := worker.Resolve(docId, pendingBatch);
+    assert removed;
+    assert worker.processing.Snapshot() == processingBefore;
+    assert worker.processing.Snapshot() == old(worker.processing.Snapshot());
+    assert docId !in worker.pending.Snapshot();
+    assert docId in worker.processing.Snapshot();
+  }
+
   method {:verify false} Main() {
     var entry := new BatchEntry(7, 1);
     entry.Add(1);
@@ -56,10 +101,19 @@ module FastRetrievalWorkerSmoke {
     var next := worker.Register(5, 3);
     var removed := worker.Cancel(5, 3, first);
     expect !removed;
-    removed := worker.Resolve(5, first);
+    removed := ResolveStaleHintPrefersProcessing(worker, 5, 1, 3);
     expect removed && worker.processing.count == 0 && worker.pending.count == 1;
     removed := worker.Cancel(5, 3, next);
     expect removed && worker.pending.count == 0;
+    var pendingHintWorker := new RetrievalWorker();
+    var processingBatch := pendingHintWorker.Register(9, 20);
+    started := pendingHintWorker.Begin();
+    expect started;
+    var pendingBatch := pendingHintWorker.Register(9, 21);
+    var pendingResolved := ResolvePendingHintPrefersPending(pendingHintWorker, 9, 20, 21);
+    var processingHasDoc, processingPosition := pendingHintWorker.processing.Find(9);
+    var pendingHasDoc, pendingPosition := pendingHintWorker.pending.Find(9);
+    expect pendingResolved && processingHasDoc && !pendingHasDoc;
     var registeredBatch := worker.Register(8, 4);
     assert registeredBatch == worker.pendingNumber;
     assert worker.pending.Contains(8, 4);

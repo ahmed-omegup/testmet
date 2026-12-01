@@ -3,6 +3,12 @@ module FastRetrievalWorker {
     forall left, right :: 0 <= left < right < |ids| ==> ids[left] != ids[right]
   }
 
+  lemma SubsetsRemainDisjoint<T>(left: set<T>, right: set<T>, oldLeft: set<T>, oldRight: set<T>)
+    requires left <= oldLeft && right <= oldRight && oldLeft !! oldRight
+    ensures left !! right
+  {
+  }
+
   lemma QuerySetAfterAdd(ids: seq<int>, queryId: int)
     ensures (set query: int | query in (if queryId in ids then ids else ids + [queryId]) :: query) ==
       (set query: int | query in ids :: query) + {queryId}
@@ -178,6 +184,17 @@ module FastRetrievalWorker {
     }
   }
 
+  twostate lemma {:isolate_assertions} UnchangedEntryQueries(entry: BatchEntry)
+    requires unchanged(entry, old(entry.queries))
+    requires 0 <= entry.count <= entry.queries.Length
+    requires 0 <= old(entry.count) <= old(entry.queries.Length)
+    ensures entry.docId == old(entry.docId)
+    ensures entry.count == old(entry.count)
+    ensures entry.queries == old(entry.queries)
+    ensures entry.queries[..entry.count] == old(entry.queries[..entry.count])
+  {
+  }
+
   class Batch {
     var entries: array<BatchEntry?>
     var count: nat
@@ -259,6 +276,16 @@ module FastRetrievalWorker {
     {
     }
 
+    twostate lemma {:isolate_assertions} SnapshotUnchanged()
+      requires old(this.Valid()) && this.Valid()
+      requires this.entries == old(this.entries)
+      requires unchanged(this, old(this.entries))
+      requires forall position :: 0 <= position < this.count ==>
+        unchanged(old(this.entries[position]), old(this.entries[position].queries))
+      ensures this.Snapshot() == old(this.Snapshot())
+    {
+    }
+
     ghost predicate Contains(docId: int, queryId: int)
       requires this.Valid()
       reads this, this.entries, this.entries[..]
@@ -289,6 +316,7 @@ module FastRetrievalWorker {
           var current: int :| 0 <= current < this.count && this.entries[current] == old(this.entries[previous]) &&
             unchanged(old(this.entries[previous]), old(this.entries[previous].queries));
           assert this.entries[current].docId == old(this.entries[previous].docId);
+          UnchangedEntryQueries(this.entries[current]);
           assert this.entries[current].queries[..this.entries[current].count] ==
             old(this.entries[previous].queries[..this.entries[previous].count]);
           assert otherQuery in this.entries[current].queries[..this.entries[current].count];
@@ -299,6 +327,7 @@ module FastRetrievalWorker {
             otherQuery in this.entries[current].queries[..this.entries[current].count];
           var previous: int :| 0 <= previous < old(this.count) && this.entries[current] == old(this.entries[previous]) &&
             unchanged(old(this.entries[previous]), old(this.entries[previous].queries));
+          UnchangedEntryQueries(this.entries[current]);
           assert old(this.ArrayContains(otherDoc, otherQuery));
         }
       }
@@ -329,6 +358,14 @@ module FastRetrievalWorker {
         invariant forall position :: 0 <= position < index ==> this.entries[position] != null && this.entries[position].docId != docId
       { index := index + 1; }
       found := index < this.count;
+    }
+
+    method HasDoc(docId: int) returns (present: bool)
+      requires this.Valid()
+      ensures present <==> docId in this.Snapshot()
+    {
+      var found, index := this.Find(docId);
+      present := found;
     }
 
     method {:isolate_assertions} Register(docId: int, queryId: int)
@@ -500,6 +537,7 @@ module FastRetrievalWorker {
       ensures old(this.Valid()) && !removed ==> this.Snapshot() == old(this.Snapshot())
       ensures removed <==> exists position :: 0 <= position < old(this.count) && old(this.entries[position]) != null && old(this.entries[position].docId) == docId
       ensures !removed ==> this.entries[..this.count] == old(this.entries[..this.count])
+      ensures removed ==> docId !in this.Snapshot()
       ensures removed ==> (exists position :: 0 <= position < old(this.count) &&
         old(this.entries[position]) != null && old(this.entries[position].docId) == docId &&
         this.entries[..this.count] == old(this.entries[..this.count])[..position] + old(this.entries[..this.count])[position + 1..])
@@ -721,40 +759,71 @@ module FastRetrievalWorker {
       }
     }
 
+    method ResolveProcessing(docId: int) returns (removed: bool)
+      requires this.Valid()
+      modifies this, this.processing, this.processing.entries, this.processing.entries[..this.processing.count]
+      modifies set position: int | 0 <= position < this.processing.count && this.processing.entries[position] != null :: this.processing.entries[position].queries
+      ensures this.Valid()
+      ensures this.processing == old(this.processing)
+      ensures this.pending == old(this.pending)
+      ensures this.pending.Snapshot() == old(this.pending.Snapshot())
+      ensures removed <==> docId in old(this.processing.Snapshot())
+      ensures removed ==> docId !in this.processing.Snapshot()
+      ensures this.processingNumber == (if this.processing.count == 0 then 0 else old(this.processingNumber))
+      ensures this.pendingNumber == old(this.pendingNumber)
+      ensures this.stopped == old(this.stopped) && this.exhausted == old(this.exhausted) && this.failures == old(this.failures)
+      ensures this.processing.EntryObjects() <= old(this.processing.EntryObjects())
+      ensures this.processing.QueryArrays() <= old(this.processing.QueryArrays())
+    {
+      removed := this.processing.Resolve(docId);
+      if this.processing.count == 0 { this.processingNumber := 0; }
+      this.pending.SnapshotUnchanged();
+    }
+
+    method ResolvePending(docId: int) returns (removed: bool)
+      requires this.Valid()
+      modifies this.pending, this.pending.entries, this.pending.entries[..this.pending.count]
+      modifies set position: int | 0 <= position < this.pending.count && this.pending.entries[position] != null :: this.pending.entries[position].queries
+      ensures this.Valid()
+      ensures this.pending == old(this.pending)
+      ensures this.processing == old(this.processing)
+      ensures this.processing.Snapshot() == old(this.processing.Snapshot())
+      ensures removed <==> docId in old(this.pending.Snapshot())
+      ensures removed ==> docId !in this.pending.Snapshot()
+      ensures this.pending.EntryObjects() <= old(this.pending.EntryObjects())
+      ensures this.pending.QueryArrays() <= old(this.pending.QueryArrays())
+    {
+      removed := this.pending.Resolve(docId);
+      this.processing.SnapshotUnchanged();
+    }
+
     method {:isolate_assertions} Resolve(docId: int, batchHint: nat) returns (removed: bool)
       requires this.Valid()
       modifies this, this.pending, this.processing, this.pending.entries, this.processing.entries
+      modifies this.pending.entries[..this.pending.count], this.processing.entries[..this.processing.count]
+      modifies set position: int | 0 <= position < this.pending.count && this.pending.entries[position] != null :: this.pending.entries[position].queries
+      modifies set position: int | 0 <= position < this.processing.count && this.processing.entries[position] != null :: this.processing.entries[position].queries
       ensures this.Valid()
       ensures this.pending == old(this.pending) && this.processing == old(this.processing)
       ensures this.pendingNumber == old(this.pendingNumber)
       ensures this.stopped == old(this.stopped) && this.exhausted == old(this.exhausted) && this.failures == old(this.failures)
       ensures removed <==> (docId in old(this.pending.Snapshot()) || docId in old(this.processing.Snapshot()))
+      ensures batchHint == 0 && docId in old(this.processing.Snapshot()) ==>
+        removed && !(docId in this.processing.Snapshot()) && this.pending.Snapshot() == old(this.pending.Snapshot())
+      ensures batchHint == old(this.pendingNumber) && docId in old(this.pending.Snapshot()) ==>
+        removed && !(docId in this.pending.Snapshot()) && this.processing.Snapshot() == old(this.processing.Snapshot())
     {
-      ghost var beforePending := this.pending.Snapshot();
-      ghost var beforeProcessing := this.processing.Snapshot();
-      removed := false;
-      if batchHint != 0 && batchHint == this.processingNumber {
-        removed := this.processing.Resolve(docId);
-      } else if batchHint != 0 && batchHint == this.pendingNumber {
-        removed := this.pending.Resolve(docId);
+      var processingHasDoc := this.processing.HasDoc(docId);
+      var pendingHasDoc := this.pending.HasDoc(docId);
+      if processingHasDoc && !(batchHint == this.pendingNumber && pendingHasDoc) {
+        removed := this.ResolveProcessing(docId);
+      } else if pendingHasDoc {
+        removed := this.ResolvePending(docId);
+      } else if processingHasDoc {
+        removed := this.ResolveProcessing(docId);
+      } else {
+        removed := false;
       }
-      if !removed {
-        assert this.pending.Snapshot() == beforePending;
-        assert this.processing.Snapshot() == beforeProcessing;
-      }
-      label BeforeProcessingFallback:
-      if !removed && this.processingNumber != 0 { removed := this.processing.Resolve(docId); }
-      if !removed {
-        assert this.pending.Snapshot() == old@BeforeProcessingFallback(this.pending.Snapshot());
-        assert this.pending.Snapshot() == beforePending;
-        assert this.processing.Snapshot() == beforeProcessing;
-      }
-      if !removed { removed := this.pending.Resolve(docId); }
-      if this.processing.count == 0 { this.processingNumber := 0; }
-      assert this.pending.Valid() && this.processing.Valid();
-      assert this.pending.EntryObjects() !! this.processing.EntryObjects();
-      assert this.pending.QueryArrays() !! this.processing.QueryArrays();
-      assert removed <==> (docId in beforePending || docId in beforeProcessing);
     }
 
     method Begin() returns (started: bool)
