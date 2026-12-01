@@ -16,8 +16,60 @@ module FastDocsTreap {
     case ViewNode(_, _, ids, _, left, right) => |ids| + ViewSize(left) + ViewSize(right)
   }
 
+  ghost function ViewNodeCount(view: TreeView): nat
+    decreases view
+  {
+    match view
+    case EmptyView => 0
+    case ViewNode(_, _, _, _, left, right) => 1 + ViewNodeCount(left) + ViewNodeCount(right)
+  }
+
   ghost predicate ViewIdsSorted(ids: seq<int>) {
     forall left, right :: 0 <= left < right < |ids| ==> ids[left] < ids[right]
+  }
+
+  ghost predicate LowerRelaxed(original: ScoreLimit, relaxed: ScoreLimit) {
+    match original
+    case Unbounded => relaxed.Unbounded?
+    case Bounded(bound) => relaxed.Unbounded? || (relaxed.Bounded? && relaxed.score <= bound)
+  }
+
+  ghost predicate UpperRelaxed(original: ScoreLimit, relaxed: ScoreLimit) {
+    match original
+    case Unbounded => relaxed.Unbounded?
+    case Bounded(bound) => relaxed.Unbounded? || (relaxed.Bounded? && bound <= relaxed.score)
+  }
+
+  lemma SplitLowerRelaxed(lower: ScoreLimit, split: int)
+    requires AboveLower(split, lower)
+    ensures LowerRelaxed(Bounded(split), lower)
+  {
+    match lower
+    case Unbounded =>
+    case Bounded(bound) => assert bound <= split;
+  }
+
+  lemma SplitUpperRelaxed(split: int, upper: ScoreLimit)
+    requires BelowUpper(split, upper)
+    ensures UpperRelaxed(Bounded(split), upper)
+  {
+    match upper
+    case Unbounded =>
+    case Bounded(bound) => assert split <= bound;
+  }
+
+  lemma ScoreLowerRelaxed(smaller: int, larger: int)
+    requires smaller < larger
+    ensures LowerRelaxed(Bounded(larger), Bounded(smaller))
+  {
+    assert smaller <= larger;
+  }
+
+  lemma ScoreUpperRelaxed(smaller: int, larger: int)
+    requires smaller < larger
+    ensures UpperRelaxed(Bounded(smaller), Bounded(larger))
+  {
+    assert smaller <= larger;
   }
 
   ghost predicate ViewShape(view: TreeView, lower: ScoreLimit, upper: ScoreLimit)
@@ -33,6 +85,35 @@ module FastDocsTreap {
       ViewShape(right, Bounded(score), upper)
   }
 
+  lemma ViewShapeChildren(view: TreeView, lower: ScoreLimit, upper: ScoreLimit)
+    requires ViewShape(view, lower, upper)
+    ensures match view
+      case EmptyView => true
+      case ViewNode(score, _, _, _, left, right) =>
+        ViewShape(left, lower, Bounded(score)) && ViewShape(right, Bounded(score), upper)
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(score, priority, ids, size, left, right) =>
+      reveal ViewShape();
+      assert ViewShape(left, lower, Bounded(score));
+      assert ViewShape(right, Bounded(score), upper);
+      ViewShapeChildren(left, lower, Bounded(score));
+      ViewShapeChildren(right, Bounded(score), upper);
+  }
+
+  lemma ViewShapeNodeChildren(score: int, priority: int, ids: seq<int>, size: nat,
+      left: TreeView, right: TreeView, lower: ScoreLimit, upper: ScoreLimit)
+    requires ViewShape(ViewNode(score, priority, ids, size, left, right), lower, upper)
+    ensures ViewShape(left, lower, Bounded(score))
+    ensures ViewShape(right, Bounded(score), upper)
+  {
+    reveal ViewShape();
+    assert ViewShape(left, lower, Bounded(score));
+    assert ViewShape(right, Bounded(score), upper);
+  }
+
   ghost predicate ViewHeap(view: TreeView)
     decreases view
   {
@@ -42,6 +123,72 @@ module FastDocsTreap {
       (match left case EmptyView => true case ViewNode(_, childPriority, _, _, _, _) => childPriority <= priority) &&
       (match right case EmptyView => true case ViewNode(_, childPriority, _, _, _, _) => childPriority <= priority) &&
       ViewHeap(left) && ViewHeap(right)
+  }
+
+  ghost function ViewJoin(leftView: TreeView, rightView: TreeView): TreeView
+    decreases ViewNodeCount(leftView) + ViewNodeCount(rightView)
+  {
+    match leftView
+    case EmptyView => rightView
+    case ViewNode(leftScore, leftPriority, leftIds, _, leftLeft, leftRight) =>
+      match rightView
+      case EmptyView => leftView
+      case ViewNode(rightScore, rightPriority, rightIds, _, rightLeft, rightRight) =>
+        if leftPriority > rightPriority then
+          var joinedRight := ViewJoin(leftRight, rightView);
+          ViewNode(leftScore, leftPriority, leftIds,
+            |leftIds| + ViewSize(leftLeft) + ViewSize(joinedRight),
+            leftLeft, joinedRight)
+        else
+          var joinedLeft := ViewJoin(leftView, rightLeft);
+          ViewNode(rightScore, rightPriority, rightIds,
+            |rightIds| + ViewSize(joinedLeft) + ViewSize(rightRight),
+            joinedLeft, rightRight)
+  }
+
+  lemma ViewShapeRelaxLower(view: TreeView, lower: ScoreLimit, upper: ScoreLimit, relaxed: ScoreLimit)
+    requires ViewShape(view, lower, upper)
+    requires LowerRelaxed(lower, relaxed)
+    ensures ViewShape(view, relaxed, upper)
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(score, priority, ids, size, left, right) =>
+      assert AboveLower(score, relaxed);
+      ViewShapeRelaxLower(left, lower, Bounded(score), relaxed);
+      ViewShapeRelaxLower(right, Bounded(score), upper, relaxed);
+  }
+
+  lemma ViewShapeRelaxUpper(view: TreeView, lower: ScoreLimit, upper: ScoreLimit, relaxed: ScoreLimit)
+    requires ViewShape(view, lower, upper)
+    requires UpperRelaxed(upper, relaxed)
+    ensures ViewShape(view, lower, relaxed)
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(score, priority, ids, size, left, right) =>
+      assert BelowUpper(score, relaxed);
+      ViewShapeRelaxUpper(left, lower, Bounded(score), relaxed);
+      ViewShapeRelaxUpper(right, Bounded(score), upper, relaxed);
+  }
+
+  lemma ViewJoinPreservesSize(leftView: TreeView, rightView: TreeView)
+    ensures ViewSize(ViewJoin(leftView, rightView)) == ViewSize(leftView) + ViewSize(rightView)
+    decreases ViewNodeCount(leftView) + ViewNodeCount(rightView)
+  {
+    match leftView
+    case EmptyView =>
+    case ViewNode(_, leftPriority, _, _, _, leftRight) =>
+      match rightView
+      case EmptyView =>
+      case ViewNode(_, rightPriority, _, _, rightLeft, _) =>
+        if leftPriority > rightPriority {
+          ViewJoinPreservesSize(leftRight, rightView);
+        } else {
+          ViewJoinPreservesSize(leftView, rightLeft);
+        }
   }
 
   ghost predicate AboveLower(score: int, lower: ScoreLimit) {

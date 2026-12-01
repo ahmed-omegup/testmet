@@ -173,7 +173,9 @@ implementation is claimed. No percentage is inferred from verifier counts.
   cached sizes, and heap order after an ascending/descending insertion sequence
   and removals; that valid-input stress sequence passed. This does not refute
   insertion from a heap-valid input. The read-frame redesign is still in
-  progress.
+  progress. A pure `ViewJoin` prototype now has verified size preservation and
+  bound-relaxation lemmas; its bounded score-order shape lemma remains open,
+  which is the current blocker for proving mutable `Merge`.
 - Earlier full LMDB shared-trace comparison covered 360,098 steps with zero
   normalized match/query or retrieval-association mismatches; it does not prove
   delivery ordering or asynchronous behavior. The million-document candidate
