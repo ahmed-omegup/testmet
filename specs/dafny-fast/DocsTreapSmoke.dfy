@@ -74,7 +74,7 @@ module FastDocsTreapSmoke {
     root.left := left;
     root.owned := root.localOwned + left.owned;
     tree.Pull(root);
-    var result := tree.InsertAt(root, 11, 3, 0, Unbounded, Unbounded, {});
+    var result := tree.InsertAt(root, 11, 3, 0, Unbounded, Unbounded);
     expect result.left != null && result.left.priority > result.priority;
   }
 
