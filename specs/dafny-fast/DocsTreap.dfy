@@ -1,5 +1,48 @@
 module FastDocsTreap {
   datatype ScoreLimit = Unbounded | Bounded(score: int)
+  datatype TreeView = EmptyView | ViewNode(viewScore: int, viewPriority: int, viewIds: seq<int>, viewSize: nat, leftView: TreeView, rightView: TreeView)
+
+  ghost function ViewOf(node: DocNode?): TreeView
+    reads node
+  {
+    if node == null then EmptyView else node.view
+  }
+
+  ghost function ViewSize(view: TreeView): nat
+    decreases view
+  {
+    match view
+    case EmptyView => 0
+    case ViewNode(_, _, ids, _, left, right) => |ids| + ViewSize(left) + ViewSize(right)
+  }
+
+  ghost predicate ViewIdsSorted(ids: seq<int>) {
+    forall left, right :: 0 <= left < right < |ids| ==> ids[left] < ids[right]
+  }
+
+  ghost predicate ViewShape(view: TreeView, lower: ScoreLimit, upper: ScoreLimit)
+    decreases view
+  {
+    match view
+    case EmptyView => true
+    case ViewNode(score, _, ids, size, left, right) =>
+      |ids| > 0 && ViewIdsSorted(ids) &&
+      size == |ids| + ViewSize(left) + ViewSize(right) &&
+      AboveLower(score, lower) && BelowUpper(score, upper) &&
+      ViewShape(left, lower, Bounded(score)) &&
+      ViewShape(right, Bounded(score), upper)
+  }
+
+  ghost predicate ViewHeap(view: TreeView)
+    decreases view
+  {
+    match view
+    case EmptyView => true
+    case ViewNode(_, priority, _, _, left, right) =>
+      (match left case EmptyView => true case ViewNode(_, childPriority, _, _, _, _) => childPriority <= priority) &&
+      (match right case EmptyView => true case ViewNode(_, childPriority, _, _, _, _) => childPriority <= priority) &&
+      ViewHeap(left) && ViewHeap(right)
+  }
 
   ghost predicate AboveLower(score: int, lower: ScoreLimit) {
     match lower
@@ -35,6 +78,7 @@ module FastDocsTreap {
     ghost var owned: set<object>
     ghost var localOwned: set<object>
     ghost var created: set<object>
+    ghost var view: TreeView
 
     ghost predicate SortedIds()
       reads this, this.ids
@@ -53,6 +97,7 @@ module FastDocsTreap {
       ensures this.owned == {this, this.ids}
       ensures this.localOwned == this.owned
       ensures this.created == {}
+      ensures this.view == ViewNode(score, priority, [id], 1, EmptyView, EmptyView)
       ensures fresh(this.ids)
     {
       this.score := score;
@@ -67,6 +112,7 @@ module FastDocsTreap {
       this.owned := {this, this.ids};
       this.localOwned := this.owned;
       this.created := {};
+      this.view := ViewNode(score, priority, [id], 1, EmptyView, EmptyView);
     }
 
     method {:isolate_assertions} LowerBound(id: int) returns (position: nat)
@@ -320,15 +366,14 @@ module FastDocsTreap {
     }
 
     ghost predicate TreeStructure(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
-      reads node, if node == null then {} else node.owned + {node.ids}
-      decreases Size(node)
+      reads node, if node == null then {} else {node, node.ids} + (if node.left == null then {} else {node.left}) + (if node.right == null then {} else {node.right})
     {
       node == null ||
-      (node.count > 0 && node.left != node && node.right != node &&
-       node.SortedIds() &&
-       node.size == node.count + Size(node.left) + Size(node.right) &&
+      (node.count <= node.ids.Length && node.left != node && node.right != node &&
        node in node.localOwned && node.ids in node.localOwned &&
        node.localOwned <= node.owned &&
+      (node.left == null || node.left in node.owned) &&
+      (node.right == null || node.right in node.owned) &&
        Owned(node.left) <= node.owned && Owned(node.right) <= node.owned &&
        node.owned == node.localOwned + Owned(node.left) + Owned(node.right) &&
        node.localOwned * Owned(node.left) == {} &&
@@ -336,37 +381,49 @@ module FastDocsTreap {
        node !in Owned(node.left) && node.ids !in Owned(node.left) &&
        node !in Owned(node.right) && node.ids !in Owned(node.right) &&
        Owned(node.left) * Owned(node.right) == {} &&
-       AboveLower(node.score, lower) && BelowUpper(node.score, upper) &&
-       TreeStructure(node.left, lower, Bounded(node.score)) &&
-       TreeStructure(node.right, Bounded(node.score), upper))
+      (forall obj {:trigger obj.view} :: obj in node.owned && obj is DocNode ==>
+         var current := obj as DocNode;
+           current.count <= current.ids.Length && current.left != current && current.right != current &&
+           current in current.localOwned && current.ids in current.localOwned &&
+           current.localOwned <= current.owned && current.owned <= node.owned &&
+           current.ids in node.owned &&
+           (current.left == null || current.left in current.owned) &&
+           (current.right == null || current.right in current.owned) &&
+           (current.left == null || current.left in node.owned) &&
+           (current.right == null || current.right in node.owned) &&
+           Owned(current.left) <= current.owned && Owned(current.right) <= current.owned &&
+           current.owned == current.localOwned + Owned(current.left) + Owned(current.right) &&
+           current.localOwned * Owned(current.left) == {} &&
+           current.localOwned * Owned(current.right) == {} &&
+           current !in Owned(current.left) && current.ids !in Owned(current.left) &&
+           current !in Owned(current.right) && current.ids !in Owned(current.right) &&
+           Owned(current.left) * Owned(current.right) == {} &&
+           (forall descendant :: descendant in current.owned && descendant is DocNode ==>
+             var nested := descendant as DocNode;
+               nested.owned <= current.owned) &&
+           current.view == ViewNode(current.score, current.priority, current.ids[..current.count], current.size, ViewOf(current.left), ViewOf(current.right))) &&
+       node.view == ViewNode(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right)) &&
+       ViewShape(node.view, lower, upper))
     }
 
     ghost predicate TreeSizes(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
       requires TreeStructure(node, lower, upper)
-      reads node, if node == null then {} else node.owned + {node.ids}
-      decreases Size(node)
+      reads node
     {
-      node == null ||
-      (node.size == node.count + Size(node.left) + Size(node.right) &&
-       TreeSizes(node.left, lower, Bounded(node.score)) &&
-       TreeSizes(node.right, Bounded(node.score), upper))
+      node == null || ViewSize(node.view) == node.size
     }
 
     ghost predicate TreeShape(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
-      reads node, if node == null then {} else node.owned + {node.ids}
+      reads node, if node == null then {} else {node, node.ids} + (if node.left == null then {} else {node.left}) + (if node.right == null then {} else {node.right})
     {
       TreeStructure(node, lower, upper) && TreeSizes(node, lower, upper)
     }
 
     ghost predicate TreeHeap(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
       requires TreeShape(node, lower, upper)
-      reads *
+      reads node
     {
-      node == null ||
-      (forall obj :: obj in node.owned && obj is DocNode ==>
-        var current := obj as DocNode;
-          (current.left == null || current.left.priority <= current.priority) &&
-          (current.right == null || current.right.priority <= current.priority))
+      node == null || ViewHeap(node.view)
     }
 
     ghost predicate TreeInvariant(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
@@ -375,9 +432,65 @@ module FastDocsTreap {
       TreeShape(node, lower, upper) && TreeHeap(node, lower, upper)
     }
 
+    lemma TreeShapeChildren(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
+      requires TreeShape(node, lower, upper)
+      ensures node != null ==>
+        TreeShape(node.left, lower, Bounded(node.score)) &&
+        TreeShape(node.right, Bounded(node.score), upper)
+    {
+      if node != null {
+        reveal TreeShape();
+        reveal TreeStructure();
+        reveal ViewShape();
+        assert ViewShape(node.view, lower, upper);
+        assert node.left == null || node.left in node.owned;
+        assert node.right == null || node.right in node.owned;
+        match node.view
+        case ViewNode(_, _, _, _, leftView, rightView) =>
+          if node.left != null {
+            assert leftView == node.left.view;
+            assert ViewShape(leftView, lower, Bounded(node.score));
+            assert node.left.view == ViewNode(node.left.score, node.left.priority,
+              node.left.ids[..node.left.count], node.left.size,
+              ViewOf(node.left.left), ViewOf(node.left.right));
+          }
+          if node.right != null {
+            assert rightView == node.right.view;
+            assert ViewShape(rightView, Bounded(node.score), upper);
+            assert node.right.view == ViewNode(node.right.score, node.right.priority,
+              node.right.ids[..node.right.count], node.right.size,
+              ViewOf(node.right.left), ViewOf(node.right.right));
+          }
+        if node.left != null {
+          assert node.left.count <= node.left.ids.Length;
+          assert node.left.left != node.left && node.left.right != node.left;
+          assert node.left in node.left.localOwned;
+          assert node.left.ids in node.left.localOwned;
+          assert node.left.localOwned <= node.left.owned;
+          assert node.left.owned <= node.owned;
+          assert node.left.owned == node.left.localOwned + Owned(node.left.left) + Owned(node.left.right);
+          assert node.left.localOwned * Owned(node.left.left) == {};
+          assert node.left.localOwned * Owned(node.left.right) == {};
+          assert node.left !in Owned(node.left.left) && node.left.ids !in Owned(node.left.left);
+          assert node.left !in Owned(node.left.right) && node.left.ids !in Owned(node.left.right);
+          assert Owned(node.left.left) * Owned(node.left.right) == {};
+          assert node.left in node.owned;
+          assert TreeStructure(node.left, lower, Bounded(node.score));
+          assert TreeSizes(node.left, lower, Bounded(node.score));
+        }
+        if node.right != null {
+          assert node.right in node.right.localOwned;
+          assert node.right.localOwned <= node.right.owned;
+          assert node.right in node.owned;
+          assert TreeStructure(node.right, Bounded(node.score), upper);
+          assert TreeSizes(node.right, Bounded(node.score), upper);
+        }
+      }
+    }
+
     ghost function TreeFootprint(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit): set<object>
       requires TreeShape(node, lower, upper)
-      reads node, if node == null then {} else node.owned + {node.ids}
+      reads node
     {
       if node == null then
         {}
@@ -387,14 +500,17 @@ module FastDocsTreap {
 
     method Pull(node: DocNode)
       requires node.left != node && node.right != node
+      requires node.count <= node.ids.Length
       modifies node
       ensures node.score == old(node.score) && node.priority == old(node.priority)
       ensures node.ids == old(node.ids) && node.owned == old(node.owned) && node.localOwned == old(node.localOwned) && node.created == old(node.created)
       ensures node.count == old(node.count)
       ensures node.left == old(node.left) && node.right == old(node.right)
       ensures node.size == node.count + Size(node.left) + Size(node.right)
+      ensures node.view == ViewNode(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right))
     {
       node.size := node.count + Size(node.left) + Size(node.right);
+      node.view := ViewNode(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
     }
 
     method RotateRight(node: DocNode, lower: ScoreLimit, upper: ScoreLimit) returns (root: DocNode)
