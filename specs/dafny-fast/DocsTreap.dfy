@@ -679,10 +679,12 @@ module FastDocsTreap {
       assert TreeSizes(root, lower, upper);
     }
 
-    method {:isolate_assertions} InsertAt(node: DocNode?, score: int, id: int, priority: int, lower: ScoreLimit, upper: ScoreLimit) returns (result: DocNode)
+    method {:isolate_assertions} InsertAt(node: DocNode?, score: int, id: int, priority: int, lower: ScoreLimit, upper: ScoreLimit, ghost protected: set<object>) returns (result: DocNode)
       requires TreeShape(node, lower, upper)
       requires AboveLower(score, lower) && BelowUpper(score, upper)
-      modifies TreeFootprint(node, lower, upper)
+      requires protected * TreeFootprint(node, lower, upper) == {}
+      modifies TreeFootprint(node, lower, upper) - protected
+      ensures unchanged(protected)
       ensures TreeShape(result, lower, upper)
       ensures (forall obj :: obj in result.created ==> fresh(obj))
       ensures result.owned == old(TreeFootprint(node, lower, upper)) + result.created
@@ -768,7 +770,7 @@ module FastDocsTreap {
           }
           assert oldNodeOwned == oldLocalOwned + oldLeftOwned + oldRightOwned;
           TreeShapeChildren(node, lower, upper);
-          var insertedLeft := this.InsertAt(oldLeftNode, score, id, priority, lower, Bounded(node.score));
+          var insertedLeft := this.InsertAt(oldLeftNode, score, id, priority, lower, Bounded(node.score), protected + oldRightOwned);
           ghost var childCreated := insertedLeft.created;
             assert insertedLeft.owned == oldLeftOwned + childCreated;
           assert node.localOwned == oldLocalOwned;
@@ -834,7 +836,7 @@ module FastDocsTreap {
           assert node !in oldRightOwned && node.ids !in oldRightOwned;
           assert oldNodeOwned == oldLocalOwned + oldLeftOwned + oldRightOwned;
           TreeShapeChildren(node, lower, upper);
-          var insertedRight := this.InsertAt(oldRightNode, score, id, priority, Bounded(node.score), upper);
+          var insertedRight := this.InsertAt(oldRightNode, score, id, priority, Bounded(node.score), upper, protected + oldLeftOwned);
           ghost var childCreated := insertedRight.created;
             assert insertedRight.owned == oldRightFootprint + childCreated;
           assert node.localOwned == oldLocalOwned;
@@ -890,7 +892,7 @@ module FastDocsTreap {
 
     method {:verify false} Add(score: int, id: int) {
       var priority := ((score + 1) * 1103515245 + (id + 1) * 12345) % 2147483647;
-      this.root := this.InsertAt(this.root, score, id, priority, Unbounded, Unbounded);
+      this.root := this.InsertAt(this.root, score, id, priority, Unbounded, Unbounded, {});
     }
 
     method {:verify false} Merge(left: DocNode?, right: DocNode?) returns (result: DocNode?) {

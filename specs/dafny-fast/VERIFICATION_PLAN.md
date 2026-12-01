@@ -163,7 +163,9 @@ implementation is claimed. No percentage is inferred from verifier counts.
   `Pull` (2 verified, 0 errors), and moves recursive score/size/heap checks to
   pure view predicates. `OwnedSetMonotone` and `TreeShapeChildren` now verify
   independently (2 verified, 0 errors each); recursive `InsertAt` integration
-  still has not returned a verifier summary. Runtime smoke passes. A runtime
+  now carries a ghost protected-footprint parameter and promises `unchanged`
+  for that set across recursive descent, but focused verification has not
+  returned a verifier summary. Runtime smoke passes. A runtime
   counterexample shows that `TreeShape` alone is not a
   sufficient precondition for heap preservation: a root at score 10 / priority
   0 with a left child at score 5 / priority 1 has valid score order and cached
