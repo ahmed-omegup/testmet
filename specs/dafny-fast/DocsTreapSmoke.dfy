@@ -6,6 +6,7 @@ module FastDocsTreapSmoke {
   method VerifyBucketLifecycle(bucket: DocNode)
     requires bucket.SortedIds()
     requires bucket.count == 1 && bucket.ids.Length == 4 && bucket.ids[0] == 3
+    requires bucket.owned == {bucket, bucket.ids}
     modifies bucket, bucket.ids
   {
     assert bucket.count == 1 && bucket.ids.Length == 4;
