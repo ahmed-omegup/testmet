@@ -1032,6 +1032,21 @@ module FastDocsTreap {
       node.view := ViewNode(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
     }
 
+    method PullSynced(node: DocNode)
+      requires node.left != node && node.right != node
+      requires node.count <= node.ids.Length
+      requires ViewSize(ViewOf(node.left)) == Size(node.left)
+      requires ViewSize(ViewOf(node.right)) == Size(node.right)
+      modifies node
+      ensures node.count <= node.ids.Length
+      ensures node.size == ViewSize(node.view)
+      ensures node.view == ViewNode(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right))
+    {
+      this.Pull(node);
+      reveal ViewSize();
+      assert node.size == ViewSize(node.view);
+    }
+
     method RotateRight(node: DocNode, lower: ScoreLimit, upper: ScoreLimit) returns (root: DocNode)
       requires TreeStructure(node, lower, upper)
       requires node.left != null
@@ -1540,7 +1555,7 @@ module FastDocsTreap {
         assert Size(left.right) == ViewSize(ViewJoin(oldMiddleView, oldRightView));
         left.owned := left.localOwned + Owned(left.left) + Owned(left.right);
         assert left !in Owned(left.right);
-        this.Pull(left);
+        this.PullSynced(left);
         assert left.left == oldLeftChild;
         assert Size(left.left) == Size(oldLeftChild);
         assert left.size == left.count + Size(left.left) + Size(left.right);
@@ -1580,12 +1595,17 @@ module FastDocsTreap {
           match oldLeftView
           case ViewNode(parentScore, parentPriority, parentIds, _, parentLeft, parentRight) =>
             ViewJoinRewireLeft(parentScore, parentPriority, parentIds, parentLeft, oldMiddleView, oldRightView);
+            assert left.count == |parentIds|;
+            assert left.ids[..left.count] == parentIds;
+            assert oldLeftChildView == parentLeft;
         } else {
           match oldLeftView
           case ViewNode(parentScore, parentPriority, parentIds, _, parentLeft, parentRight) =>
             ViewJoinRewireLeftEmpty(parentScore, parentPriority, parentIds, parentLeft, oldRightView);
+            assert left.count == |parentIds|;
+            assert left.ids[..left.count] == parentIds;
+            assert oldLeftChildView == parentLeft;
         }
-        assert left.size == ViewSize(ViewJoin(oldLeftView, oldRightView));
         assert left.view == ViewNode(left.score, left.priority, left.ids[..left.count], left.size, ViewOf(left.left), ViewOf(left.right));
         assert left.view == ViewJoin(oldLeftView, oldRightView);
         reveal GlobalInvariant();
@@ -1620,9 +1640,7 @@ module FastDocsTreap {
         assert right.left.size == ViewSize(ViewJoin(oldLeftView, oldMiddleView));
         right.owned := right.localOwned + Owned(right.left) + Owned(right.right);
         assert right !in Owned(right.left);
-        this.Pull(right);
-        assert right.right == oldRightChild;
-        assert ViewOf(right.right) == ViewOf(oldRightChild);
+        this.PullSynced(right);
         ViewJoinPreservesSize(oldLeftView, oldMiddleView);
         ViewJoinPreservesBST(oldLeftView, oldMiddleView, split);
         ViewJoinPreservesHeap(oldLeftView, oldMiddleView);
