@@ -18,7 +18,7 @@ module FastDocsTreap {
     constructor(score: int, id: int, priority: int)
       ensures this.score == score && this.priority == priority
       ensures this.count == 1 && this.size == 1
-      ensures this.ids.Length > 0
+      ensures this.ids.Length == 4
       ensures this.ids[0] == id
       ensures this.SortedIds()
       ensures fresh(this.ids)
@@ -60,6 +60,12 @@ module FastDocsTreap {
       ensures id in this.ids[..this.count]
       ensures this.count == old(this.count) || this.count == old(this.count) + 1
       ensures forall existing :: existing in old(this.ids[..this.count]) ==> existing in this.ids[..this.count]
+      ensures id in old(this.ids[..this.count]) ==> this.count == old(this.count)
+      ensures id !in old(this.ids[..this.count]) ==> this.count == old(this.count) + 1
+      ensures this.ids.Length >= old(this.ids.Length)
+      ensures old(this.count) == old(this.ids.Length) && id !in old(this.ids[..this.count]) ==> this.ids.Length > old(this.ids.Length)
+      ensures (id in old(this.ids[..this.count]) || old(this.count) < old(this.ids.Length)) ==> this.ids == old(this.ids)
+      ensures old(this.count) == old(this.ids.Length) && id !in old(this.ids[..this.count]) ==> fresh(this.ids)
     {
       ghost var before := this.ids[..this.count];
       var position := this.LowerBound(id);
@@ -153,6 +159,9 @@ module FastDocsTreap {
       ensures this.count == old(this.count) || this.count + 1 == old(this.count)
       ensures id !in this.ids[..this.count]
       ensures forall existing :: existing in old(this.ids[..this.count]) && existing != id ==> existing in this.ids[..this.count]
+      ensures id in old(this.ids[..this.count]) ==> this.count + 1 == old(this.count)
+      ensures id !in old(this.ids[..this.count]) ==> this.count == old(this.count)
+      ensures this.ids == old(this.ids)
     {
       ghost var before := this.ids[..this.count];
       var position := this.LowerBound(id);

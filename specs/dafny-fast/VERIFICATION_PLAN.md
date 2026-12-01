@@ -1,6 +1,6 @@
 # Fast Dafny Verification Plan
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01
 
 ## Goal and scope
 
@@ -151,8 +151,9 @@ implementation is claimed. No percentage is inferred from verifier counts.
   ID; removal preserves every nonremoved ID. `Pull` preserves count and child
   links and recomputes size, under its no-self-child precondition. Rotations
   preserve local links and recompute both affected sizes under explicit
-  aliasing preconditions. Whole-file verification completed (380 verified,
-  0 errors); `DocsTreapSmoke.dfy` built with included verification (16 verified,
+  aliasing preconditions. A verified bucket lifecycle caller covers duplicate
+  insertion, growth beyond the initial capacity, present removal and absent
+  removal. `DocsTreapSmoke.dfy` built with included verification (18 verified,
   0 errors) and passed at runtime. These checks cover enabled obligations only;
   they do not prove global treap invariants or operations still marked
   `{:verify false}`.

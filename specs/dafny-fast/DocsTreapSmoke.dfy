@@ -3,7 +3,41 @@ include "DocsTreap.dfy"
 module FastDocsTreapSmoke {
   import opened FastDocsTreap
 
+  method VerifyBucketLifecycle(bucket: DocNode)
+    requires bucket.SortedIds()
+    requires bucket.count == 1 && bucket.ids.Length == 4 && bucket.ids[0] == 3
+    modifies bucket, bucket.ids
+  {
+    assert bucket.count == 1 && bucket.ids.Length == 4;
+    assert 3 in bucket.ids[..bucket.count];
+    bucket.InsertId(1);
+    assert bucket.count == 2;
+    assert 3 in bucket.ids[..bucket.count];
+    bucket.InsertId(2);
+    assert bucket.count == 3;
+    assert 3 in bucket.ids[..bucket.count];
+    bucket.InsertId(3);
+    assert bucket.count == 3;
+    bucket.InsertId(4);
+    assert bucket.count == 4;
+    bucket.InsertId(5);
+    assert bucket.count == 5 && bucket.ids.Length > 4;
+    assert bucket.SortedIds();
+    assert 1 in bucket.ids[..bucket.count] && 2 in bucket.ids[..bucket.count];
+    assert 3 in bucket.ids[..bucket.count] && 4 in bucket.ids[..bucket.count];
+    assert 5 in bucket.ids[..bucket.count];
+
+    bucket.RemoveId(3);
+    assert bucket.count == 4 && 3 !in bucket.ids[..bucket.count];
+    assert 1 in bucket.ids[..bucket.count] && 2 in bucket.ids[..bucket.count];
+    assert 4 in bucket.ids[..bucket.count] && 5 in bucket.ids[..bucket.count];
+    bucket.RemoveId(99);
+    assert bucket.count == 4 && bucket.SortedIds();
+  }
+
   method {:verify false} Main() {
+    var bucket := new DocNode(10, 3, 0);
+    VerifyBucketLifecycle(bucket);
     var tree := new DocsTreap();
     tree.Add(20, 7);
     tree.Add(10, 4);
