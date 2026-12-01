@@ -801,6 +801,8 @@ module FastDocsTreap {
         assert result.left == null && result.right == null;
         assert TreeSizes(result, lower, upper);
         assert TreeShape(result, lower, upper);
+        assert TreeShape(result.left, lower, Bounded(result.score));
+        assert TreeShape(result.right, Bounded(result.score), upper);
         assert result.owned == result.created;
       } else {
         result := node;
@@ -816,16 +818,6 @@ module FastDocsTreap {
           node.InsertId(id);
           result.created := node.created;
           assert node.localOwned == oldLocalOwned + result.created;
-          assert node.ids in node.localOwned;
-          assert node.owned == oldNodeOwned + result.created;
-          assert oldNodeOwned == oldLocalOwned + oldLeftOwned + oldRightOwned;
-          assert result.created * oldLeftOwned == {};
-          assert result.created * oldRightOwned == {};
-          assert node.left == oldLeftNode && node.right == oldRightNode;
-          assert node.owned == node.localOwned + oldLeftOwned + oldRightOwned;
-          assert node.left != node && node.right != node;
-          assert node.localOwned * Owned(oldLeftNode) == {};
-          assert node.localOwned * Owned(oldRightNode) == {};
           assert oldLeftOwned * oldRightOwned == {};
           assert node.owned == node.localOwned + Owned(node.left) + Owned(node.right);
           assert node.localOwned * Owned(node.left) == {};

@@ -157,6 +157,16 @@ implementation is claimed. No percentage is inferred from verifier counts.
   0 errors) and passed at runtime. These checks cover enabled obligations only;
   they do not prove global treap invariants or operations still marked
   `{:verify false}`.
+- 2026-12-01: Focused `InsertAt` structural verification passes (578 verified,
+  0 errors). A runtime counterexample shows that `TreeShape` alone is not a
+  sufficient precondition for heap preservation: a root at score 10 / priority
+  0 with a left child at score 5 / priority 1 has valid score order and cached
+  size, but inserting score 11 / priority 0 leaves the higher-priority child
+  below the root. The smoke harness also checks score bounds, sorted buckets,
+  cached sizes, and heap order after an ascending/descending insertion sequence
+  and removals; that valid-input stress sequence passed. This does not refute
+  insertion from a heap-valid input. Whole-file verification remains open, with
+  read-frame obligations in `TreeStructure` and `TreeSizes`.
 - Earlier full LMDB shared-trace comparison covered 360,098 steps with zero
   normalized match/query or retrieval-association mismatches; it does not prove
   delivery ordering or asynchronous behavior. The million-document candidate
