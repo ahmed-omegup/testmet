@@ -162,7 +162,8 @@ implementation is claimed. No percentage is inferred from verifier counts.
   prototype. The redesign adds an immutable ghost view per node and synchronizes
   it in `Pull` (2 verified, 0 errors). `OwnedSetMonotone` and `TreeShapeChildren`
   verify independently (2 verified, 0 errors each). The uncapped current-source
-  focused `InsertAt` run completes with 673 verified, 0 errors. Runtime smoke passes.
+  focused `InsertAt` run completes with 908 verified, 0 errors, including the
+  `TreeShape` and `TreeHeap` postconditions. Runtime smoke passes.
   A runtime
   counterexample shows that `TreeShape` alone is not a
   sufficient precondition for heap preservation: a root at score 10 / priority
