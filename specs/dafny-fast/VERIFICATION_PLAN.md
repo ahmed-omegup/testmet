@@ -94,9 +94,17 @@ implementation is claimed. No percentage is inferred from verifier counts.
    growth. Prove coverage and pruning cannot miss or invent matching queries.
    Gate: operations refine an unoptimized query model for every valid state.
 
-6. **Range queries and top-k - Not started.** Connect both indexes to the
-   query registry. Prove ID allocation/removal, visible selection, limits,
-   gap filling and eviction, with score/ID ties, zero limits and boundaries.
+6. **Range queries and top-k - In progress.** `SeedDocument` preserves document
+   index validity and exact pair insertion under its framing preconditions.
+   `GetDocs` proves missing IDs return no documents and present IDs return the
+   bounded, filtered in-order document sequence. `InitialSelection`, now used
+   by `AddQuery`, proves its initial match count equals the length of that
+   sequence and its starting rank is the number of entries below the minimum.
+   These results require a valid document index; `AddQuery` and its query-index
+   updates remain unverified and do not yet establish those preconditions.
+   Connect both indexes to the query registry. Prove ID allocation/removal,
+   visible selection, limits, gap filling and eviction, with score/ID ties,
+   zero limits and boundaries.
    Gate: results equal the specified selected set after every valid transition.
 
 7. **Document table and engine - In progress.** `Find` verifies normalized
@@ -161,6 +169,16 @@ implementation is claimed. No percentage is inferred from verifier counts.
 
 ## Evidence and current progress
 
+- `RangeQueries.dfy` verifies all enabled declarations (10 verified, 0
+  errors), excluding methods marked `{:verify false}` and included dependency
+  implementations. `RangeIdsCount` bridges rank and count calculations to
+  filtered sequence length, including reversed bounds. Verified smoke callers
+  compose construction and repeated seeding (42 obligations), and show
+  `InitialSelection`'s count agrees with `GetDocs` for any present query (32
+  obligations). Runtime range-query smoke passes with `--no-verify`. Query
+  registration, index maintenance, and the engine's establishment of
+  preconditions remain unproved. The extracted runtime method has not yet
+  received a paired performance comparison.
 - `RetrievalWorker.dfy` previously verified with **0 errors** using a larger
   solver budget. The resource-limited commands below can time out before all
   obligations are checked; a timeout is not a successful verification.

@@ -5,6 +5,26 @@ module FastRangeQueries {
   import opened FastDocsTreap
   import opened FastQueriesTreap
 
+  lemma RangeIdsCount(entries: seq<(int, int)>, minScore: int, maxScore: int)
+    ensures |RangeIds(entries, minScore, maxScore)| ==
+      (if EntriesAtMost(entries, maxScore) > EntriesBeforeRank(entries, minScore, false, 0)
+       then EntriesAtMost(entries, maxScore) - EntriesBeforeRank(entries, minScore, false, 0)
+       else 0)
+    ensures minScore <= maxScore ==>
+      EntriesBeforeRank(entries, minScore, false, 0) <= EntriesAtMost(entries, maxScore)
+    ensures minScore > maxScore ==>
+      EntriesAtMost(entries, maxScore) <= EntriesBeforeRank(entries, minScore, false, 0)
+    decreases |entries|
+  {
+    if |entries| > 0 {
+      RangeIdsCount(entries[1..], minScore, maxScore);
+      reveal RangeIds();
+      reveal EntriesAtMost();
+      reveal EntriesBeforeRank();
+      reveal EntryBeforeRank();
+    }
+  }
+
   class QueryInfo {
     var minScore: int
     var maxScore: int
@@ -12,7 +32,10 @@ module FastRangeQueries {
     var matches: nat
     var baseScore: int
 
-    constructor(minScore: int, maxScore: int, limit: nat, matches: nat, baseScore: int) {
+    constructor(minScore: int, maxScore: int, limit: nat, matches: nat, baseScore: int)
+      ensures this.minScore == minScore && this.maxScore == maxScore && this.limit == limit
+      ensures this.matches == matches && this.baseScore == baseScore
+    {
       this.minScore, this.maxScore, this.limit := minScore, maxScore, limit;
       this.matches, this.baseScore := matches, baseScore;
     }
@@ -24,15 +47,45 @@ module FastRangeQueries {
     var queries: array<QueryInfo?>
     var nextId: nat
 
-    constructor(queryCapacity: nat) {
+    constructor(queryCapacity: nat)
+      ensures this.docs.Valid()
+      ensures this.nextId == 1 && this.queries.Length == queryCapacity + 1
+      ensures this.docs.root == null && this.docs.Footprint() == {}
+      ensures fresh(this.docs)
+    {
       this.docs := new DocsTreap();
       this.queryIndex := new QueriesTreap(queryCapacity);
       this.queries := new QueryInfo?[queryCapacity + 1];
       this.nextId := 1;
     }
 
-    method {:verify false} SeedDocument(score: int, id: int) {
+    method SeedDocument(score: int, id: int)
+      requires this.docs.Valid()
+      requires this !in this.docs.Footprint()
+      modifies this.docs, this.docs.Footprint()
+      ensures this.docs.Valid()
+      ensures ViewPairs(ViewOf(this.docs.root)) ==
+        old(ViewPairs(ViewOf(this.docs.root))) + {(score, id)}
+      ensures fresh(this.docs.Footprint() - old(this.docs.Footprint()))
+      ensures this !in this.docs.Footprint()
+    {
       this.docs.Add(score, id);
+    }
+
+    method InitialSelection(minScore: int, maxScore: int, limit: nat)
+        returns (start: nat, matches: nat)
+      requires this.docs.Valid()
+      ensures start == EntriesBeforeRank(ViewEntries(ViewOf(this.docs.root)), minScore, false, 0)
+      ensures matches == |TakeIds(RangeIds(ViewEntries(ViewOf(this.docs.root)), minScore, maxScore), limit)|
+      ensures matches <= limit
+      ensures minScore > maxScore ==> matches == 0
+    {
+      start := this.docs.Rank(minScore, false, 0);
+      var upper := this.docs.CountAtMost(maxScore);
+      var count := if upper > start then upper - start else 0;
+      matches := if count < limit then count else limit;
+      RangeIdsCount(ViewEntries(ViewOf(this.docs.root)), minScore, maxScore);
+      TakeIdsLength(RangeIds(ViewEntries(ViewOf(this.docs.root)), minScore, maxScore), limit);
     }
 
     method {:verify false} AddQuery(minScore: int, maxScore: int, limit: nat) returns (id: nat) {
@@ -47,10 +100,7 @@ module FastRangeQueries {
       }
       id := this.nextId;
       this.nextId := this.nextId + 1;
-      var start := this.docs.Rank(minScore, false, 0);
-      var upper := this.docs.CountAtMost(maxScore);
-      var count := if upper > start then upper - start else 0;
-      var matches := if count < limit then count else limit;
+      var start, matches := this.InitialSelection(minScore, maxScore, limit);
       var effective := start + limit;
       this.queryIndex.Add(minScore, id, effective, maxScore);
       var accumulated := this.queryIndex.AccumulatedAddAtKey(minScore);
@@ -103,7 +153,15 @@ module FastRangeQueries {
       blocked := blockedIds[..blockedCount];
     }
 
-    method {:verify false} GetDocs(id: nat) returns (docs: seq<int>) {
+    method GetDocs(id: nat) returns (docs: seq<int>)
+      requires this.docs.Valid()
+      ensures id >= this.queries.Length || this.queries[id] == null ==> docs == []
+      ensures id < this.queries.Length && this.queries[id] != null ==>
+        docs == TakeIds(RangeIds(ViewEntries(ViewOf(this.docs.root)),
+          this.queries[id].minScore, this.queries[id].maxScore), this.queries[id].limit)
+      ensures id < this.queries.Length && this.queries[id] != null ==>
+        |docs| <= this.queries[id].limit
+    {
       if id >= this.queries.Length || this.queries[id] == null { docs := []; return; }
       var query := this.queries[id];
       docs := this.docs.CollectRange(query.minScore, query.maxScore, query.limit);
