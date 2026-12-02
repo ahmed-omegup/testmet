@@ -11,6 +11,29 @@ module FastEngine {
   datatype LoadedDocument = LoadedDocument(docId: int, score: int)
   datatype RetrievedDocument = RetrievedDocument(docId: int, score: int, queries: seq<int>)
 
+  ghost function SlotRange(length: nat): set<nat>
+  {
+    set slot: nat | slot < length
+  }
+
+  lemma SlotRangeSize(length: nat)
+    ensures |SlotRange(length)| == length
+  {
+    if length > 0 {
+      SlotRangeSize(length - 1);
+      assert SlotRange(length) == SlotRange(length - 1) + {length - 1};
+    }
+  }
+
+  lemma FreeSlot(occupied: set<nat>, length: nat)
+    requires occupied <= SlotRange(length)
+    requires |occupied| < length
+    ensures exists slot: nat :: slot < length && slot !in occupied
+  {
+    SlotRangeSize(length);
+    assert occupied != SlotRange(length);
+  }
+
   class Engine {
     var ranges: RangeQueries
     var retrievalWorker: RetrievalWorker
@@ -23,13 +46,17 @@ module FastEngine {
       ensures this.slots.Length > 0
       ensures this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
       ensures this.keys != this.values && this.keys != this.slots && this.values != this.slots
+      ensures fresh(this.keys) && fresh(this.values) && fresh(this.slots)
       ensures this.documentCount == 0
+      ensures this.TableValid()
+      ensures this.ActiveSlots() == {}
+      ensures forall slot: nat :: slot < this.slots.Length ==> this.slots[slot] == 0
     {
       this.ranges := new RangeQueries(queryCapacity);
       this.retrievalWorker := new RetrievalWorker();
       this.keys := new int[2 * documentCapacity + 1];
       this.values := new int[2 * documentCapacity + 1];
-      this.slots := new int[2 * documentCapacity + 1];
+      this.slots := new int[2 * documentCapacity + 1](i => 0);
       this.documentCount := 0;
     }
 
@@ -70,6 +97,39 @@ module FastEngine {
         this.slots[slot] == 0 || this.slots[slot] == 1 || this.slots[slot] == 2
     }
 
+    ghost function ActiveSlots(): set<nat>
+      reads this, this.slots
+    {
+      set position: nat | position < this.slots.Length && this.slots[position] == 1
+    }
+
+    ghost predicate Contains(id: int)
+      requires this.keys.Length == this.slots.Length
+      reads this, this.keys, this.slots
+    {
+      exists position: nat :: position < this.slots.Length &&
+        this.slots[position] == 1 && this.keys[position] == id
+    }
+
+    ghost predicate HasValue(id: int, score: int)
+      requires this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
+      reads this, this.keys, this.values, this.slots
+    {
+      exists position: nat :: position < this.slots.Length &&
+        this.slots[position] == 1 && this.keys[position] == id && this.values[position] == score
+    }
+
+    ghost predicate TableValid()
+      reads this, this.keys, this.values, this.slots
+    {
+      this.slots.Length > 0 &&
+      this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length &&
+      this.keys != this.values && this.keys != this.slots && this.values != this.slots &&
+      this.ValidSlotStates() && this.UniqueKeys() &&
+      (forall id: int :: this.ProbeReachable(id)) &&
+      this.documentCount == |this.ActiveSlots()|
+    }
+
     method {:isolate_assertions} Find(id: int) returns (found: bool, slot: nat, reusable: bool)
       requires this.slots.Length > 0 && this.keys.Length == this.slots.Length
       ensures 0 <= slot < this.slots.Length
@@ -78,10 +138,15 @@ module FastEngine {
       ensures reusable ==> this.ProbePathClear(id, slot)
       ensures !reusable && this.ValidSlotStates() ==>
         forall position: nat :: position < this.slots.Length ==> this.slots[position] == 1
+      ensures this.TableValid() && this.documentCount < this.slots.Length ==> reusable
       ensures !found && this.ProbeReachable(id) ==>
         forall position: nat :: position < this.slots.Length ==>
           this.slots[position] != 1 || this.keys[position] != id
     {
+      if this.TableValid() && this.documentCount < this.slots.Length {
+        assert this.ActiveSlots() <= SlotRange(this.slots.Length);
+        FreeSlot(this.ActiveSlots(), this.slots.Length);
+      }
       var remainder := id % this.slots.Length;
       var start := if remainder < 0 then remainder + this.slots.Length else remainder;
       var tombstone := -1;
@@ -174,6 +239,7 @@ module FastEngine {
       ensures this.keys == old(this.keys) && this.values == old(this.values) && this.slots == old(this.slots)
       ensures this.keys[slot] == id && this.values[slot] == score && this.slots[slot] == 1
       ensures this.documentCount == old(this.documentCount) + 1
+      ensures this.ActiveSlots() == old(this.ActiveSlots()) + {slot}
       ensures forall other: nat :: other < this.slots.Length && other != slot ==>
         this.keys[other] == old(this.keys[other]) && this.values[other] == old(this.values[other]) && this.slots[other] == old(this.slots[other])
       ensures forall key: int :: old(this.ProbeReachable(key)) ==> this.ProbeReachable(key)
@@ -181,6 +247,11 @@ module FastEngine {
         (forall other: nat :: other < this.slots.Length && old(this.slots[other]) == 1 ==> old(this.keys[other]) != id) ==>
         this.UniqueKeys()
       ensures old(this.ValidSlotStates()) ==> this.ValidSlotStates()
+      ensures old(this.TableValid()) &&
+        (forall other: nat :: other < this.slots.Length && old(this.slots[other]) == 1 ==> old(this.keys[other]) != id) ==>
+        this.TableValid()
+      ensures this.HasValue(id, score)
+      ensures forall key: int, value: int :: key != id ==> this.HasValue(key, value) == old(this.HasValue(key, value))
     {
       if this.slots[slot] != 1 { this.documentCount := this.documentCount + 1; }
       this.keys[slot] := id;
@@ -201,6 +272,10 @@ module FastEngine {
         (forall key: int :: old(this.ProbeReachable(key)) ==> this.ProbeReachable(key)) &&
         (old(this.UniqueKeys()) ==> this.UniqueKeys()) &&
         (old(this.ValidSlotStates()) ==> this.ValidSlotStates())
+      ensures old(this.TableValid()) ==> this.TableValid()
+      ensures old(this.TableValid()) ==> this.HasValue(id, score)
+      ensures old(this.TableValid()) ==>
+        forall key: int, value: int :: key != id ==> this.HasValue(key, value) == old(this.HasValue(key, value))
     {
       this.values[slot] := score;
     }
@@ -230,6 +305,8 @@ module FastEngine {
       ensures this.keys == old(this.keys) && this.values == old(this.values)
       ensures forall slot: nat :: slot < this.slots.Length && slot != removedSlot ==> this.slots[slot] == old(this.slots[slot])
       ensures !removed ==> this.documentCount == old(this.documentCount)
+      ensures this.ActiveSlots() == (if removed then old(this.ActiveSlots()) - {removedSlot} else old(this.ActiveSlots()))
+      ensures old(this.TableValid()) && removed ==> old(this.documentCount) > 0 && this.documentCount + 1 == old(this.documentCount)
       ensures removed ==> (this.documentCount == old(this.documentCount) || this.documentCount + 1 == old(this.documentCount))
       ensures removed && old(this.documentCount) > 0 ==> this.documentCount + 1 == old(this.documentCount)
       ensures removed ==> old(this.slots[removedSlot]) == 1 && old(this.keys[removedSlot]) == id && this.slots[removedSlot] == 2
@@ -242,10 +319,18 @@ module FastEngine {
       ensures old(this.ValidSlotStates()) ==> this.ValidSlotStates()
       ensures removed && old(this.keys != this.slots && this.UniqueKeys()) ==>
         forall slot: nat :: slot < this.slots.Length ==> this.slots[slot] != 1 || this.keys[slot] != id
+      ensures old(this.TableValid()) ==> this.TableValid()
+      ensures old(this.TableValid()) && removed ==> !this.Contains(id)
+      ensures old(this.TableValid()) ==>
+        forall key: int, value: int :: key != id ==> this.HasValue(key, value) == old(this.HasValue(key, value))
     {
       var found, slot, reusable := this.Find(id);
       removed, removedSlot := found, slot;
       if found {
+        if this.TableValid() {
+          assert slot in this.ActiveSlots();
+          assert |this.ActiveSlots()| > 0;
+        }
         this.slots[slot] := 2;
         if this.documentCount > 0 { this.documentCount := this.documentCount - 1; }
       }
@@ -257,6 +342,10 @@ module FastEngine {
       ensures !found ==> score == 0
       ensures this.ProbeReachable(id) && !found ==>
         forall slot: nat :: slot < this.slots.Length ==> this.slots[slot] != 1 || this.keys[slot] != id
+      ensures this.TableValid() ==> (found <==> this.Contains(id))
+      ensures this.TableValid() && found ==> this.HasValue(id, score)
+      ensures this.TableValid() && found ==>
+        forall value: int :: this.HasValue(id, value) ==> value == score
     {
       var present, slot, reusable := this.Find(id);
       found := present;

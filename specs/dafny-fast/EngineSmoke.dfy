@@ -3,6 +3,26 @@ include "Engine.dfy"
 module FastEngineSmoke {
   import opened FastEngine
 
+  method TableLifecycle()
+  {
+    var engine := new Engine(2, 0);
+    assert engine.TableValid() && engine.ActiveSlots() == {};
+    var found, slot, reusable := engine.Find(-1);
+    assert !found && reusable;
+    engine.StoreAt(-1, 10, slot);
+    assert engine.TableValid() && engine.HasValue(-1, 10);
+    found, slot, reusable := engine.Find(-1);
+    assert found;
+    engine.UpdateValueAt(-1, 20, slot);
+    assert engine.TableValid() && engine.HasValue(-1, 20);
+    var removed, removedSlot := engine.Delete(-1);
+    assert removed && engine.TableValid() && !engine.Contains(-1);
+    found, slot, reusable := engine.Find(-1);
+    assert !found && reusable;
+    engine.StoreAt(-1, 30, slot);
+    assert engine.TableValid() && engine.HasValue(-1, 30);
+  }
+
   method {:verify false} Main() {
     var engine := new Engine(1, 8);
     engine.Seed(1, 10);
