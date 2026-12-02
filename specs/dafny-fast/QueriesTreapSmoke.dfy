@@ -69,6 +69,47 @@ module FastQueriesTreapSmoke {
     assert grandchild.CacheValid() && grandchild.add == 0;
   }
 
+  method {:isolate_assertions} VerifyTreePruning(tree: QueriesTreap, root: QueryNode, ghost shape: QueryShape)
+    requires ShapeValid(shape) && ShapeRoot(shape) == root
+    requires root.subtreeMax == 18 && root.subtreeCap == 15
+    modifies root, root.left, root.right
+  {
+    ShapePrunes(shape, 16, -100, 0);
+    assert !ShapeHasMatch(shape, 16, -100, 0);
+    ShapePrunes(shape, 10, 18, 0);
+    assert !ShapeHasMatch(shape, 10, 18, 0);
+    ShapePushPreconditions(shape);
+    tree.Push(root);
+  }
+
+  method {:isolate_assertions} VerifyConcreteTreePruning()
+  {
+    var tree := new QueriesTreap(0);
+    var root := new QueryNode(10, 1, 4, 8);
+    var left := new QueryNode(5, 2, 9, 15);
+    var right := new QueryNode(20, 3, 12, 30);
+    assert root != left && root != right && left != right;
+    root.left, root.right := left, right;
+    tree.Pull(root);
+    assert left.BucketValid() && left.CacheValid() && right.BucketValid() && right.CacheValid();
+    assert root.BucketValid() && root.CacheValid();
+    ghost var shape := QueryBranch(root, QueryBranch(left, QueryEmpty, QueryEmpty),
+      QueryBranch(right, QueryEmpty, QueryEmpty));
+    assert ShapeNodes(QueryEmpty) == {};
+    assert ShapeNodes(shape.left) == {left};
+    assert ShapeNodes(shape.right) == {right} by { reveal ShapeNodes(); }
+    assert ShapeValid(shape.left) && ShapeValid(shape.right);
+    assert ShapeOrdered(shape.left) && ShapeOrdered(shape.right);
+    assert ShapeValid(shape) && ShapeOrdered(shape);
+    assert ShapeHasMatch(shape, 8, 8, 0);
+    ShapeSkipRight(shape, 8, 8, 0);
+    assert ShapeHasMatch(shape.left, 8, 8, 0);
+    ShapePrunes(shape, 31, 0, 0);
+    assert !ShapeHasMatch(shape, 31, 0, 0);
+    ShapePrunes(shape, 8, 12, 0);
+    assert !ShapeHasMatch(shape, 8, 12, 0);
+  }
+
   method {:verify false} Main() {
     var bucket := new QueryNode(10, 1, -3, 5);
     bucket.Insert(2, 8, 1);

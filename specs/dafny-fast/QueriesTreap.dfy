@@ -3,6 +3,149 @@ module FastQueriesTreap {
     if a >= b then a else b
   }
 
+  datatype QueryShape = QueryEmpty | QueryBranch(node: QueryNode, left: QueryShape, right: QueryShape)
+
+  ghost function ShapeNodes(shape: QueryShape): set<QueryNode>
+    decreases shape
+  {
+    match shape
+    case QueryEmpty => {}
+    case QueryBranch(node, left, right) => {node} + ShapeNodes(left) + ShapeNodes(right)
+  }
+
+  ghost function ShapeRoot(shape: QueryShape): QueryNode?
+  {
+    match shape
+    case QueryEmpty => null
+    case QueryBranch(node, _, _) => node
+  }
+
+  ghost predicate ShapeValid(shape: QueryShape)
+    reads *
+    decreases shape
+  {
+    match shape
+    case QueryEmpty => true
+    case QueryBranch(node, left, right) =>
+      node.left == ShapeRoot(left) && node.right == ShapeRoot(right) &&
+      node !in ShapeNodes(left) && node !in ShapeNodes(right) &&
+      ShapeNodes(left) * ShapeNodes(right) == {} &&
+      node.BucketValid() && node.CacheValid() &&
+      ShapeValid(left) && ShapeValid(right)
+  }
+
+  ghost predicate ShapeHasMatch(shape: QueryShape, value: int, cutoff: int, accumulated: int)
+    requires ShapeValid(shape)
+    reads *
+    decreases shape
+  {
+    match shape
+    case QueryEmpty => false
+    case QueryBranch(node, left, right) =>
+      (exists i: nat :: i < node.count && node.key <= value &&
+        node.items[i].maxCap >= value &&
+        node.items[i].baseScore + node.localAdd + node.add + accumulated > cutoff) ||
+      ShapeHasMatch(left, value, cutoff, accumulated + node.add) ||
+      ShapeHasMatch(right, value, cutoff, accumulated + node.add)
+  }
+
+  ghost predicate ShapeOrdered(shape: QueryShape)
+    reads *
+    decreases shape
+  {
+    match shape
+    case QueryEmpty => true
+    case QueryBranch(node, left, right) =>
+      (forall child: QueryNode :: child in ShapeNodes(left) ==> child.key < node.key) &&
+      (forall child: QueryNode :: child in ShapeNodes(right) ==> node.key < child.key) &&
+      ShapeOrdered(left) && ShapeOrdered(right)
+  }
+
+  lemma ShapeAboveHasNoMatch(shape: QueryShape, value: int, cutoff: int, accumulated: int)
+    requires ShapeValid(shape)
+    requires forall node: QueryNode :: node in ShapeNodes(shape) ==> value < node.key
+    ensures !ShapeHasMatch(shape, value, cutoff, accumulated)
+    decreases shape
+  {
+    match shape
+    case QueryEmpty =>
+    case QueryBranch(node, left, right) =>
+      ShapeAboveHasNoMatch(left, value, cutoff, accumulated + node.add);
+      ShapeAboveHasNoMatch(right, value, cutoff, accumulated + node.add);
+  }
+
+  lemma ShapeSkipRight(shape: QueryShape, value: int, cutoff: int, accumulated: int)
+    requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeRoot(shape) != null
+    requires value < ShapeRoot(shape).key
+    ensures !ShapeHasMatch(shape, value, cutoff, accumulated) ==
+      !ShapeHasMatch(shape.left, value, cutoff, accumulated + ShapeRoot(shape).add)
+  {
+    match shape
+    case QueryEmpty =>
+    case QueryBranch(node, left, right) =>
+      ShapeAboveHasNoMatch(right, value, cutoff, accumulated + node.add);
+  }
+
+  lemma ShapeRootInNodes(shape: QueryShape)
+    ensures ShapeRoot(shape) == null || ShapeRoot(shape) in ShapeNodes(shape)
+  {
+    match shape
+    case QueryEmpty =>
+    case QueryBranch(_, _, _) =>
+  }
+
+  lemma ShapePushPreconditions(shape: QueryShape)
+    requires ShapeValid(shape) && ShapeRoot(shape) != null
+    ensures ShapeRoot(shape).left != ShapeRoot(shape) && ShapeRoot(shape).right != ShapeRoot(shape)
+    ensures ShapeRoot(shape).left == null || ShapeRoot(shape).right == null ||
+      ShapeRoot(shape).left != ShapeRoot(shape).right
+    ensures ShapeRoot(shape).left == null ||
+      ((ShapeRoot(shape).left.left == null ||
+        ShapeRoot(shape).left.left !in {ShapeRoot(shape), ShapeRoot(shape).left, ShapeRoot(shape).right}) &&
+       (ShapeRoot(shape).left.right == null ||
+        ShapeRoot(shape).left.right !in {ShapeRoot(shape), ShapeRoot(shape).left, ShapeRoot(shape).right}))
+    ensures ShapeRoot(shape).right == null ||
+      ((ShapeRoot(shape).right.left == null ||
+        ShapeRoot(shape).right.left !in {ShapeRoot(shape), ShapeRoot(shape).left, ShapeRoot(shape).right}) &&
+       (ShapeRoot(shape).right.right == null ||
+        ShapeRoot(shape).right.right !in {ShapeRoot(shape), ShapeRoot(shape).left, ShapeRoot(shape).right}))
+  {
+    match shape
+    case QueryEmpty =>
+    case QueryBranch(node, left, right) =>
+      ShapeRootInNodes(left);
+      ShapeRootInNodes(right);
+      match left
+      case QueryEmpty =>
+      case QueryBranch(_, ll, lr) =>
+        ShapeRootInNodes(ll);
+        ShapeRootInNodes(lr);
+      match right
+      case QueryEmpty =>
+      case QueryBranch(_, rl, rr) =>
+        ShapeRootInNodes(rl);
+        ShapeRootInNodes(rr);
+  }
+
+  lemma ShapePrunes(shape: QueryShape, value: int, cutoff: int, accumulated: int)
+    requires ShapeValid(shape) && ShapeRoot(shape) != null
+    requires ShapeRoot(shape).subtreeCap < value ||
+      ShapeRoot(shape).subtreeMax + accumulated <= cutoff
+    ensures !ShapeHasMatch(shape, value, cutoff, accumulated)
+    decreases shape
+  {
+    match shape
+    case QueryEmpty =>
+    case QueryBranch(node, left, right) =>
+      node.CachePrunes(value, cutoff, accumulated);
+      if node.left != null {
+        ShapePrunes(left, value, cutoff, accumulated + node.add);
+      }
+      if node.right != null {
+        ShapePrunes(right, value, cutoff, accumulated + node.add);
+      }
+  }
+
   class QueryEntry {
     var id: int
     var baseScore: int
@@ -102,6 +245,7 @@ module FastQueriesTreap {
       ensures fresh(this.items) && fresh(this.items[0])
       ensures this.left == null && this.right == null && this.add == 0 && this.localAdd == 0
       ensures this.localMax == baseScore && this.localCap == maxCap
+      ensures this.key == key
     {
       this.key := key;
       this.priority := ((key + 1) * 1103515245 + 12345) % 2147483647;

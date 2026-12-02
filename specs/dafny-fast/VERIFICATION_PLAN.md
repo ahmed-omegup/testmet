@@ -98,11 +98,14 @@ implementation is claimed. No percentage is inferred from verifier counts.
    `Pull` proves exact local recomputation of subtree caches; `Push` proves
    preservation of the parent and immediate children's valid caches and
    effective bucket scores under explicit non-aliasing conditions.
-   `CachePrunes` proves cached-bound pruning excludes local entries and passes
-   the same pruning condition to each child. Prove tree-wide ownership and
-   ordering, recursive cache validity, lazy range updates, split/merge and
-   scratch growth. Prove coverage and pruning cannot miss or invent matching
-   queries throughout the tree.
+   `QueryShape` describes an acyclic, disjoint node tree with recursive bucket
+   and cache validity; `ShapePrunes` proves either cached bound excludes every
+   match throughout such a tree. `ShapeSkipRight` also proves the key-based
+   right-subtree skip under the separate ordered-tree predicate. Shape ownership
+   implies the alias preconditions for `Push`. Prove these shape and ordering
+   properties are established and preserved by the actual tree operations,
+   along with lazy range updates, split/merge and scratch growth. Prove the
+   collector returns exactly all matching queries.
    Gate: operations refine an unoptimized query model for every valid state.
 
 6. **Range queries and top-k - In progress.** `SeedDocument` preserves document
@@ -190,12 +193,23 @@ implementation is claimed. No percentage is inferred from verifier counts.
   to local entries and immediate child bounds. `Push` requires the parent,
   children and grandchildren involved in its frame to be suitably distinct;
   a future tree ownership invariant must establish these preconditions.
-  Recursive tree validity, full-subtree score preservation and full search
-  correctness remain unproved. A composed verified caller exercises positive
+  Full-subtree score preservation and full search correctness remain unproved.
+  A composed verified caller exercises positive
   and negative updates, both prune conditions, and a grandchild. The combined
   smoke and included-file verification passed (485 obligations, 0 errors);
   runtime smoke passed with `--no-verify`. This step changes only ghost
   definitions and contracts, not executable statements.
+- `ShapePrunes` proves recursive cached-bound pruning for a `ShapeValid`
+  witness, and `ShapeSkipRight` proves the key-based pruning branch for a
+  `ShapeValid` and `ShapeOrdered` witness. The match predicate includes query
+  key, cap, and accumulated score; it describes existence, not result IDs or
+  ordering. `ShapePushPreconditions` derives `Push`'s structural non-aliasing
+  assumptions from the witness. A concrete three-node construction verifies
+  a nonempty match and both pruning bounds. These ghost witnesses are not yet
+  maintained by `Add`, `Remove`, `Push`, or other tree operations, and
+  `CollectInto` remains unverified. Combined verification of the query-treap
+  smoke and included file passed (840 obligations, 0 errors); runtime smoke
+  passed with `--no-verify`. Production changes are ghost-only.
 - `QueriesTreap.dfy` verifies its enabled declarations (212 obligations, 0
   errors), including bucket construction, `Insert`, and `Delete`. Insert
   requires a nonempty valid bucket; Delete permits the empty bucket. Focused
