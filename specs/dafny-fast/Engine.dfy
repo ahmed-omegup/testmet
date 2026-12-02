@@ -69,7 +69,8 @@ module FastEngine {
       var index := 0;
       while index < this.slots.Length {
         if this.slots[index] == 1 {
-          var target := this.keys[index] % slots.Length;
+          var remainder := this.keys[index] % slots.Length;
+          var target := if remainder < 0 then remainder + slots.Length else remainder;
           while slots[target] != 0 { target := (target + 1) % slots.Length; }
           keys[target] := this.keys[index];
           values[target] := this.values[index];
@@ -100,7 +101,11 @@ module FastEngine {
       }
     }
 
-    method {:verify false} Lookup(id: int) returns (found: bool, score: int) {
+    method {:isolate_assertions} Lookup(id: int) returns (found: bool, score: int)
+      requires this.slots.Length > 0 && this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
+      ensures found ==> exists slot: nat :: slot < this.slots.Length && this.slots[slot] == 1 && this.keys[slot] == id && this.values[slot] == score
+      ensures !found ==> score == 0
+    {
       var present, slot := this.Find(id);
       found := present;
       score := if present then this.values[slot] else 0;
@@ -198,6 +203,7 @@ module FastEngine {
     }
 
     method Change(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result)
+      requires this.slots.Length > 0 && this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
       ensures result.docId == id
       ensures result.hasOld == hasOld && result.oldScore == oldScore
       ensures result.hasNew == hasNew && result.newScore == newScore
@@ -206,6 +212,7 @@ module FastEngine {
     }
 
     method {:isolate_assertions} ChangeCore(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int, inMemory: bool) returns (result: Result)
+      requires !inMemory || (this.slots.Length > 0 && this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length)
       ensures result.docId == id
       ensures result.hasOld == hasOld && result.oldScore == oldScore
       ensures result.hasNew == hasNew && result.newScore == newScore

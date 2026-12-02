@@ -57,8 +57,14 @@ module FastEngineSmoke {
     expect completed == [RetrievedDocument(2, 20, [externalId])];
     var negativeIds := new Engine(1, 1);
     negativeIds.Seed(-1, -10);
+    negativeIds.Seed(-2, -20);
+    negativeIds.Seed(3, 30);
     var foundNegative, negativeScore := negativeIds.Lookup(-1);
     expect foundNegative && negativeScore == -10;
+    foundNegative, negativeScore := negativeIds.Lookup(-2);
+    expect foundNegative && negativeScore == -20;
+    foundNegative, negativeScore := negativeIds.Lookup(3);
+    expect foundNegative && negativeScore == 30;
     print "engine smoke passed\n";
   }
 }
