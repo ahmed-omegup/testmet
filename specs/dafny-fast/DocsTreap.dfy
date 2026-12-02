@@ -986,6 +986,18 @@ module FastDocsTreap {
       }
     }
 
+    lemma GlobalChildrenDisjoint(node: DocNode?)
+      requires GlobalInvariant(node)
+      ensures node != null ==> GlobalFootprint(node.left) * GlobalFootprint(node.right) == {}
+    {
+      if node != null {
+        reveal GlobalInvariant();
+        reveal GlobalStructure();
+        reveal LocalOwnership();
+        assert GlobalFootprint(node.left) * GlobalFootprint(node.right) == {};
+      }
+    }
+
     ghost predicate TreeInvariant(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
       reads *
     {
@@ -1554,6 +1566,7 @@ module FastDocsTreap {
       }
       else if left.priority > right.priority {
         GlobalChildren(left);
+        GlobalChildrenDisjoint(left);
         assert left.count <= left.ids.Length;
         
         assert left in GlobalFootprint(left);
@@ -1566,6 +1579,7 @@ module FastDocsTreap {
         
         assert GlobalFootprint(left.right) * GlobalFootprint(right) == {};
         ghost var oldMiddleView := ViewOf(left.right);
+        GlobalSizeView(left.left);
         left.right := this.Merge(left.right, right, split);
         assert left.right != null;
         
@@ -1577,6 +1591,7 @@ module FastDocsTreap {
         
         
         assert left.view == ViewNode(left.score, left.priority, left.ids[..left.count], left.size, ViewOf(left.left), ViewOf(left.right));
+         
         if oldMiddleView != EmptyView {
           assert oldLeftView != EmptyView;
           assert oldRightView != EmptyView;
@@ -1616,11 +1631,12 @@ module FastDocsTreap {
             
         }
         assert left.view == ViewNode(left.score, left.priority, left.ids[..left.count], left.size, ViewOf(left.left), ViewOf(left.right));
-        
+         
         
         result := left;
       } else {
         GlobalChildren(right);
+        GlobalChildrenDisjoint(right);
         assert right.count <= right.ids.Length;
         
         assert right in GlobalFootprint(right);
@@ -1634,6 +1650,8 @@ module FastDocsTreap {
         assert right !in Owned(left) && right !in Owned(right.left);
         assert GlobalFootprint(left) * GlobalFootprint(right.left) == {};
         ghost var oldMiddleView := ViewOf(right.left);
+        
+        GlobalSizeView(right.right);
         right.left := this.Merge(left, right.left, split);
         assert right.left != null;
         
@@ -1647,6 +1665,8 @@ module FastDocsTreap {
         
         
         assert right.view == ViewNode(right.score, right.priority, right.ids[..right.count], right.size, ViewOf(right.left), ViewOf(right.right));
+        
+        
         
         if oldMiddleView != EmptyView {
           assert oldLeftView != EmptyView;
