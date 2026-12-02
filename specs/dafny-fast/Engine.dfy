@@ -22,6 +22,7 @@ module FastEngine {
     constructor(documentCapacity: nat, queryCapacity: nat)
       ensures this.slots.Length > 0
       ensures this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
+      ensures this.keys != this.values && this.keys != this.slots && this.values != this.slots
       ensures this.documentCount == 0
     {
       this.ranges := new RangeQueries(queryCapacity);
@@ -85,16 +86,52 @@ module FastEngine {
       this.keys, this.values, this.slots := keys, values, slots;
     }
 
+    method {:isolate_assertions} StoreAt(id: int, score: int, slot: nat)
+      requires this.slots.Length > 0 && this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
+      requires this.keys != this.values && this.keys != this.slots && this.values != this.slots
+      requires slot < this.slots.Length
+      modifies this`documentCount, this.keys, this.values, this.slots
+      ensures slot < old(this.slots.Length)
+      ensures this.keys == old(this.keys) && this.values == old(this.values) && this.slots == old(this.slots)
+      ensures this.keys[slot] == id && this.values[slot] == score && this.slots[slot] == 1
+      ensures this.documentCount == old(this.documentCount) + (if old(this.slots[slot]) == 1 then 0 else 1)
+      ensures forall other: nat :: other < this.slots.Length && other != slot ==>
+        this.keys[other] == old(this.keys[other]) && this.values[other] == old(this.values[other]) && this.slots[other] == old(this.slots[other])
+    {
+      if this.slots[slot] != 1 { this.documentCount := this.documentCount + 1; }
+      this.keys[slot] := id;
+      this.values[slot] := score;
+      this.slots[slot] := 1;
+    }
+
+    method {:isolate_assertions} UpdateValueAt(id: int, score: int, slot: nat)
+      requires this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
+      requires slot < this.slots.Length && this.keys[slot] == id && this.slots[slot] == 1
+      modifies this.values
+      ensures this.values == old(this.values)
+      ensures this.keys == old(this.keys) && this.slots == old(this.slots)
+      ensures this.values[slot] == score
+      ensures forall other: nat :: other < this.values.Length && other != slot ==>
+        this.values[other] == old(this.values[other])
+    {
+      this.values[slot] := score;
+    }
+
     method {:verify false} Put(id: int, score: int) {
       var found, slot := this.Find(id);
+      if found {
+        this.UpdateValueAt(id, score, slot);
+        return;
+      }
       if !found && 2 * (this.documentCount + 1) > this.slots.Length {
         this.GrowStore();
         found, slot := this.Find(id);
       }
-      if !found { this.documentCount := this.documentCount + 1; }
-      this.keys[slot] := id;
-      this.values[slot] := score;
-      this.slots[slot] := 1;
+      if found {
+        this.UpdateValueAt(id, score, slot);
+      } else {
+        this.StoreAt(id, score, slot);
+      }
     }
 
     method {:isolate_assertions} Delete(id: int) returns (removed: bool, removedSlot: nat)

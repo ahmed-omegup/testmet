@@ -65,8 +65,16 @@ module FastEngineSmoke {
     expect foundNegative && negativeScore == -20;
     foundNegative, negativeScore := negativeIds.Lookup(3);
     expect foundNegative && negativeScore == 30;
+    negativeIds.Put(-1, -11);
+    expect negativeIds.documentCount == 3;
+    foundNegative, negativeScore := negativeIds.Lookup(-1);
+    expect foundNegative && negativeScore == -11;
+    negativeIds.Put(-3, -30);
+    expect negativeIds.documentCount == 4;
+    foundNegative, negativeScore := negativeIds.Lookup(-3);
+    expect foundNegative && negativeScore == -30;
     var removed, removedSlot := negativeIds.Delete(-2);
-    expect removed && removedSlot < negativeIds.slots.Length && negativeIds.documentCount == 2;
+    expect removed && removedSlot < negativeIds.slots.Length && negativeIds.documentCount == 3;
     foundNegative, negativeScore := negativeIds.Lookup(-2);
     expect !foundNegative;
     var countBeforeMissingDelete := negativeIds.documentCount;
