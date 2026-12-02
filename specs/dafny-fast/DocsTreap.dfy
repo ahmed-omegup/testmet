@@ -80,6 +80,60 @@ module FastDocsTreap {
       ViewAllGreaterChildren(right, bound);
   }
 
+  ghost predicate ViewBounds(view: TreeView, lower: ScoreLimit, upper: ScoreLimit)
+    decreases view
+  {
+    match view
+    case EmptyView => true
+    case ViewNode(score, _, _, _, left, right) =>
+      AboveLower(score, lower) && BelowUpper(score, upper) &&
+      ViewBounds(left, lower, Bounded(score)) &&
+      ViewBounds(right, Bounded(score), upper)
+  }
+
+  lemma ViewBoundsChildren(view: TreeView, lower: ScoreLimit, upper: ScoreLimit)
+    requires ViewBounds(view, lower, upper)
+    ensures match view
+      case EmptyView => true
+      case ViewNode(score, _, _, _, left, right) =>
+        ViewBounds(left, lower, Bounded(score)) && ViewBounds(right, Bounded(score), upper)
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(score, priority, ids, size, left, right) =>
+      reveal ViewBounds();
+      assert ViewBounds(left, lower, Bounded(score));
+      assert ViewBounds(right, Bounded(score), upper);
+  }
+
+  lemma ViewBoundsRelaxLower(view: TreeView, oldLower: ScoreLimit, newLower: ScoreLimit, upper: ScoreLimit)
+    requires ViewBounds(view, oldLower, upper)
+    requires LowerRelaxed(oldLower, newLower)
+    ensures ViewBounds(view, newLower, upper)
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(score, priority, ids, size, left, right) =>
+      reveal ViewBounds();
+      ViewBoundsRelaxLower(left, oldLower, newLower, Bounded(score));
+      ViewBoundsRelaxLower(right, Bounded(score), Bounded(score), upper);
+  }
+
+  lemma ViewBoundsRelaxUpper(view: TreeView, lower: ScoreLimit, oldUpper: ScoreLimit, newUpper: ScoreLimit)
+    requires ViewBounds(view, lower, oldUpper)
+    requires UpperRelaxed(oldUpper, newUpper)
+    ensures ViewBounds(view, lower, newUpper)
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(score, priority, ids, size, left, right) =>
+      reveal ViewBounds();
+      ViewBoundsRelaxUpper(left, lower, Bounded(score), Bounded(score));
+      ViewBoundsRelaxUpper(right, Bounded(score), oldUpper, newUpper);
+  }
+
   ghost predicate ViewBST(view: TreeView)
     decreases view
   {
