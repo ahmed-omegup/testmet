@@ -180,7 +180,19 @@ implementation is claimed. No percentage is inferred from verifier counts.
   refinement: relate pointer rewiring and `Pull` to the pure `ViewJoin` result
   without reintroducing recursive heap-frame quantifiers. `Merge` now also
   recomputes the parent ghost `owned` set after rewiring; its verification
-  contract remains deferred until the mutable-to-pure correspondence is ready.
+  contract was deferred until the mutable-to-pure correspondence was ready.
+- 2026-12-02: `Merge` now verifies correspondence to `ViewJoin`, global
+  ownership and exact footprint union, cached size, BST and heap invariants,
+  sortedness for sorted inputs, and preservation of common outer bounds.
+  `RemoveAt` verifies global ownership and sortedness, footprint containment,
+  BST and heap invariants, cached size, root-priority bound, and preservation
+  of existing outer score bounds. A verified caller composes two removals.
+  These are invariant-preservation contracts, not yet a proof that exactly the
+  requested score/ID pair is removed or all other pairs are preserved.
+- An isolated removal benchmark (200,000 inserts and four full
+  delete/reinsert rounds, one CPU, three paired runs) measured median elapsed
+  times of 2.433 s before and 2.454 s after the proof changes. This small
+  sample does not establish a performance regression threshold.
 - Earlier full LMDB shared-trace comparison covered 360,098 steps with zero
   normalized match/query or retrieval-association mismatches; it does not prove
   delivery ordering or asynchronous behavior. The million-document candidate

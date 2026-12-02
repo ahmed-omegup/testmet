@@ -47,6 +47,19 @@ module FastDocsTreapSmoke {
     assert bucket.count == 4 && bucket.SortedIds();
   }
 
+  method VerifyRemovalComposition(tree: DocsTreap, node: DocNode?, score: int, id: int)
+      returns (result: DocNode?)
+    requires tree.GlobalInvariant(node) && tree.GlobalSorted(node)
+    modifies tree.GlobalFootprint(node)
+    ensures tree.GlobalInvariant(result) && tree.GlobalSorted(result)
+    decreases tree, node, score, id
+  {
+    var first := tree.RemoveAt(node, score, id);
+    assert tree.GlobalInvariant(first) && tree.GlobalSorted(first);
+    result := tree.RemoveAt(first, score, id);
+    assert tree.GlobalInvariant(result) && tree.GlobalSorted(result);
+  }
+
   method {:verify false} CheckTree(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit, depth: nat)
     decreases node, lower, upper, depth
   {
@@ -8609,13 +8622,25 @@ namespace FastDocsTreapSmoke {
       (bucket).RemoveId(new BigInteger(3));
       (bucket).RemoveId(new BigInteger(99));
     }
+    public static FastDocsTreap.DocNode VerifyRemovalComposition(FastDocsTreap.DocsTreap tree, FastDocsTreap.DocNode node, BigInteger score, BigInteger id)
+    {
+      FastDocsTreap.DocNode result = ((FastDocsTreap.DocNode)null);
+      FastDocsTreap.DocNode _0_first;
+      FastDocsTreap.DocNode _out0;
+      _out0 = (tree).RemoveAt(node, score, id);
+      _0_first = _out0;
+      FastDocsTreap.DocNode _out1;
+      _out1 = (tree).RemoveAt(_0_first, score, id);
+      result = _out1;
+      return result;
+    }
     public static void CheckTree(FastDocsTreap.DocNode node, FastDocsTreap._IScoreLimit lower, FastDocsTreap._IScoreLimit upper, BigInteger depth)
     {
       if (!((depth) < (new BigInteger(64)))) {
-        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(40,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
+        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(51,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
       if ((node) != (object) ((FastDocsTreap.DocNode)null)) {
         if (!(((node.count).Sign == 1) && ((node.count) <= (new BigInteger((node.ids).Length))))) {
-          throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(42,6): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
+          throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(53,6): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
         FastDocsTreap._IScoreLimit _source0 = lower;
         {
           if (_source0.is_Unbounded) {
@@ -8625,7 +8650,7 @@ namespace FastDocsTreapSmoke {
         {
           BigInteger _0_bound = _source0.dtor_score;
           if (!((_0_bound) < (node.score))) {
-            throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(45,31): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
+            throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(56,31): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
         }
       after_match0: ;
         FastDocsTreap._IScoreLimit _source1 = upper;
@@ -8637,25 +8662,25 @@ namespace FastDocsTreapSmoke {
         {
           BigInteger _1_bound = _source1.dtor_score;
           if (!((node.score) < (_1_bound))) {
-            throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(49,31): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
+            throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(60,31): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
         }
       after_match1: ;
         BigInteger _2_index;
         _2_index = BigInteger.One;
         while ((_2_index) < (node.count)) {
           if (!(((node.ids)[(int)((_2_index) - (BigInteger.One))]) < ((node.ids)[(int)(_2_index)]))) {
-            throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(53,8): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
+            throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(64,8): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
           _2_index = (_2_index) + (BigInteger.One);
         }
         if (!((node.size) == (((node.count) + ((((node.left) == (object) ((FastDocsTreap.DocNode)null)) ? (BigInteger.Zero) : (node.left.size)))) + ((((node.right) == (object) ((FastDocsTreap.DocNode)null)) ? (BigInteger.Zero) : (node.right.size)))))) {
-          throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(56,6): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
+          throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(67,6): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
         if ((node.left) != (object) ((FastDocsTreap.DocNode)null)) {
           if (!((node.left.priority) <= (node.priority))) {
-            throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(60,8): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
+            throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(71,8): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
         }
         if ((node.right) != (object) ((FastDocsTreap.DocNode)null)) {
           if (!((node.right.priority) <= (node.priority))) {
-            throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(63,8): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
+            throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(74,8): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
         }
         FastDocsTreapSmoke.__default.CheckTree(node.left, lower, FastDocsTreap.ScoreLimit.create_Bounded(node.score), (depth) + (BigInteger.One));
         FastDocsTreapSmoke.__default.CheckTree(node.right, FastDocsTreap.ScoreLimit.create_Bounded(node.score), upper, (depth) + (BigInteger.One));
@@ -8682,7 +8707,7 @@ namespace FastDocsTreapSmoke {
       _out0 = (_0_tree).InsertAt(_1_root, new BigInteger(11), new BigInteger(3), BigInteger.Zero, FastDocsTreap.ScoreLimit.create_Unbounded(), FastDocsTreap.ScoreLimit.create_Unbounded());
       _3_result = _out0;
       if (!(((_3_result.left) != (object) ((FastDocsTreap.DocNode)null)) && ((_3_result.left.priority) > (_3_result.priority)))) {
-        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(78,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
+        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(89,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
     }
     public static void _Main(Dafny.ISequence<Dafny.ISequence<Dafny.Rune>> __noArgsParameter)
     {
@@ -8711,13 +8736,13 @@ namespace FastDocsTreapSmoke {
       _out0 = (_1_tree).CollectRange(new BigInteger(10), new BigInteger(20), new BigInteger(3));
       _2_ids = _out0;
       if (!((_2_ids).Equals(Dafny.Sequence<BigInteger>.FromElements(BigInteger.One, new BigInteger(2), new BigInteger(3))))) {
-        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(97,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
+        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(108,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
       BigInteger _3_count;
       BigInteger _out1;
       _out1 = (_1_tree).CountAtMost(new BigInteger(10));
       _3_count = _out1;
       if (!((_3_count) == (new BigInteger(5)))) {
-        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(99,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
+        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(110,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
       (_1_tree).Remove(new BigInteger(10), BigInteger.One);
       (_1_tree).Remove(new BigInteger(10), new BigInteger(3));
       (_1_tree).Remove(new BigInteger(10), new BigInteger(5));
@@ -8727,7 +8752,7 @@ namespace FastDocsTreapSmoke {
       _out2 = (_1_tree).Rank(new BigInteger(10), true, new BigInteger(4));
       _4_rank = _out2;
       if (!((_4_rank) == (BigInteger.One))) {
-        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(105,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
+        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(116,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
       bool _5_found;
       BigInteger _6_score;
       BigInteger _7_id;
@@ -8739,7 +8764,7 @@ namespace FastDocsTreapSmoke {
       _6_score = _out4;
       _7_id = _out5;
       if (!(((_5_found) && ((_6_score) == (new BigInteger(10)))) && ((_7_id) == (new BigInteger(4))))) {
-        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(107,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
+        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(118,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
       (_1_tree).Remove(new BigInteger(10), new BigInteger(2));
       (_1_tree).Remove(new BigInteger(30), new BigInteger(8));
       (_1_tree).Remove(new BigInteger(10), new BigInteger(99));
@@ -8748,7 +8773,7 @@ namespace FastDocsTreapSmoke {
       _out6 = (_1_tree).Rank(new BigInteger(20), false, BigInteger.Zero);
       _4_rank = _out6;
       if (!((_4_rank) == (BigInteger.One))) {
-        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(113,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
+        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(124,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
       bool _out7;
       BigInteger _out8;
       BigInteger _out9;
@@ -8757,7 +8782,7 @@ namespace FastDocsTreapSmoke {
       _6_score = _out8;
       _7_id = _out9;
       if (!(((_5_found) && ((_6_score) == (new BigInteger(20)))) && ((_7_id) == (new BigInteger(7))))) {
-        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(115,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
+        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(126,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
       bool _out10;
       BigInteger _out11;
       BigInteger _out12;
@@ -8766,7 +8791,7 @@ namespace FastDocsTreapSmoke {
       _6_score = _out11;
       _7_id = _out12;
       if (!(!(_5_found))) {
-        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(117,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
+        throw new Dafny.HaltException("specs/dafny-fast/DocsTreapSmoke.dfy(128,4): " + Dafny.Sequence<Dafny.Rune>.UnicodeFromString("expectation violation").ToVerbatimString(false));}
       FastDocsTreap.DocsTreap _8_stress;
       FastDocsTreap.DocsTreap _nw2 = new FastDocsTreap.DocsTreap();
       _nw2.__ctor();
