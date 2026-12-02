@@ -79,6 +79,199 @@ module FastDocsTreap {
       ViewEntries(left) + BucketEntries(score, ids) + ViewEntries(right)
   }
 
+  ghost function RangeIds(entries: seq<(int, int)>, minScore: int, maxScore: int): seq<int>
+    decreases |entries|
+  {
+    if |entries| == 0 then []
+    else if minScore <= entries[0].0 <= maxScore then
+      [entries[0].1] + RangeIds(entries[1..], minScore, maxScore)
+    else
+      RangeIds(entries[1..], minScore, maxScore)
+  }
+
+  ghost function ViewRangeIds(view: TreeView, minScore: int, maxScore: int): seq<int>
+    decreases view
+  {
+    match view
+    case EmptyView => []
+    case ViewNode(score, _, ids, _, left, right) =>
+      (if minScore < score then ViewRangeIds(left, minScore, maxScore) else []) +
+      (if minScore <= score <= maxScore then ids else []) +
+      (if score < maxScore then ViewRangeIds(right, minScore, maxScore) else [])
+  }
+
+  ghost function TakeIds(ids: seq<int>, limit: nat): seq<int>
+    decreases |ids|
+  {
+    if limit == 0 || |ids| == 0 then []
+    else [ids[0]] + TakeIds(ids[1..], limit - 1)
+  }
+
+  ghost function ViewRangePrefix(view: TreeView, minScore: int, maxScore: int, limit: nat): seq<int>
+    decreases view
+  {
+    match view
+    case EmptyView => []
+    case ViewNode(score, _, ids, _, left, right) =>
+      var leftIds :=
+        if minScore < score then ViewRangePrefix(left, minScore, maxScore, limit) else [];
+      if |leftIds| >= limit then leftIds
+      else
+        var bucketIds :=
+          if minScore <= score <= maxScore then TakeIds(ids, limit - |leftIds|) else [];
+        var used := |leftIds| + |bucketIds|;
+        if used >= limit then leftIds + bucketIds
+        else if score < maxScore then
+          leftIds + bucketIds + ViewRangePrefix(right, minScore, maxScore, limit - used)
+        else leftIds + bucketIds
+  }
+
+  lemma ViewRangePrefixBound(view: TreeView, minScore: int, maxScore: int, limit: nat)
+    ensures |ViewRangePrefix(view, minScore, maxScore, limit)| <= limit
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(score, _, ids, _, left, right) =>
+      if minScore < score {
+        ViewRangePrefixBound(left, minScore, maxScore, limit);
+      }
+      var leftIds :=
+        if minScore < score then ViewRangePrefix(left, minScore, maxScore, limit) else [];
+      if |leftIds| < limit {
+        var bucketIds :=
+          if minScore <= score <= maxScore then TakeIds(ids, limit - |leftIds|) else [];
+        if minScore <= score <= maxScore {
+          TakeIdsLength(ids, limit - |leftIds|);
+        }
+        var used := |leftIds| + |bucketIds|;
+        if used < limit && score < maxScore {
+          ViewRangePrefixBound(right, minScore, maxScore, limit - used);
+        }
+      }
+  }
+
+  lemma TakeIdsLength(ids: seq<int>, limit: nat)
+    ensures |TakeIds(ids, limit)| == (if limit < |ids| then limit else |ids|)
+    decreases |ids|
+  {
+    if limit > 0 && |ids| > 0 {
+      TakeIdsLength(ids[1..], limit - 1);
+    }
+  }
+
+  lemma TakeIdsPrefix(ids: seq<int>, limit: nat)
+    ensures TakeIds(ids, limit) ==
+      ids[..(if limit < |ids| then limit else |ids|)]
+    decreases |ids|
+  {
+    if limit > 0 && |ids| > 0 {
+      TakeIdsPrefix(ids[1..], limit - 1);
+    }
+  }
+
+  lemma TakeIdsAppend(left: seq<int>, right: seq<int>, limit: nat)
+    ensures TakeIds(left + right, limit) ==
+      (if limit < |left| then TakeIds(left, limit)
+       else left + TakeIds(right, limit - |left|))
+  {
+    TakeIdsPrefix(left + right, limit);
+    TakeIdsPrefix(left, limit);
+    if limit < |left| {
+      assert (if limit < |left + right| then limit else |left + right|) == limit;
+      assert (if limit < |left| then limit else |left|) == limit;
+      assert (left + right)[..limit] == left[..limit];
+    } else {
+      TakeIdsPrefix(right, limit - |left|);
+      assert |left| <= limit;
+      assert (if limit < |left + right| then limit else |left + right|) ==
+        |left| + (if limit - |left| < |right| then limit - |left| else |right|);
+      assert (left + right)[..(|left| + (if limit - |left| < |right|
+        then limit - |left| else |right|))] ==
+        left + right[..(if limit - |left| < |right| then limit - |left| else |right|)];
+    }
+  }
+
+  lemma RangeIdsAppend(left: seq<(int, int)>, right: seq<(int, int)>,
+      minScore: int, maxScore: int)
+    ensures RangeIds(left + right, minScore, maxScore) ==
+      RangeIds(left, minScore, maxScore) + RangeIds(right, minScore, maxScore)
+    decreases |left|
+  {
+    if |left| > 0 {
+      RangeIdsAppend(left[1..], right, minScore, maxScore);
+      assert (left + right)[0] == left[0];
+      assert (left + right)[1..] == left[1..] + right;
+      reveal RangeIds();
+    } else {
+      assert left == [];
+      assert left + right == right;
+    }
+  }
+
+  lemma RangeIdsNoneBelow(entries: seq<(int, int)>, minScore: int, maxScore: int)
+    requires EntriesScoresLess(entries, minScore)
+    ensures RangeIds(entries, minScore, maxScore) == []
+    decreases |entries|
+  {
+    if |entries| > 0 {
+      RangeIdsNoneBelow(entries[1..], minScore, maxScore);
+      reveal RangeIds();
+    }
+  }
+
+  lemma RangeIdsNoneAbove(entries: seq<(int, int)>, minScore: int, maxScore: int)
+    requires EntriesScoresGreater(entries, maxScore)
+    ensures RangeIds(entries, minScore, maxScore) == []
+    decreases |entries|
+  {
+    if |entries| > 0 {
+      RangeIdsNoneAbove(entries[1..], minScore, maxScore);
+      reveal RangeIds();
+    }
+  }
+
+  lemma RangeIdsBucket(score: int, ids: seq<int>, minScore: int, maxScore: int)
+    ensures RangeIds(BucketEntries(score, ids), minScore, maxScore) ==
+      (if minScore <= score <= maxScore then ids else [])
+    decreases |ids|
+  {
+    if |ids| > 0 {
+      RangeIdsBucket(score, ids[1..], minScore, maxScore);
+      reveal RangeIds();
+      reveal BucketEntries();
+    }
+  }
+
+  lemma ViewRangeIdsSemantics(view: TreeView, minScore: int, maxScore: int)
+    requires ViewBST(view)
+    ensures ViewRangeIds(view, minScore, maxScore) ==
+      RangeIds(ViewEntries(view), minScore, maxScore)
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(score, _, ids, _, left, right) =>
+      ViewBSTNodeChildren(score, 0, ids, 0, left, right);
+      ViewRangeIdsSemantics(left, minScore, maxScore);
+      ViewRangeIdsSemantics(right, minScore, maxScore);
+      RangeIdsAppend(ViewEntries(left), BucketEntries(score, ids), minScore, maxScore);
+      RangeIdsAppend(ViewEntries(left) + BucketEntries(score, ids),
+        ViewEntries(right), minScore, maxScore);
+      RangeIdsBucket(score, ids, minScore, maxScore);
+      if minScore >= score {
+        ViewEntriesScoresLess(left, score);
+        assert score <= minScore;
+        RangeIdsNoneBelow(ViewEntries(left), minScore, maxScore);
+      }
+      if score >= maxScore {
+        ViewEntriesScoresGreater(right, score);
+        assert maxScore <= score;
+        RangeIdsNoneAbove(ViewEntries(right), minScore, maxScore);
+      }
+      reveal ViewRangeIds();
+  }
+
   ghost predicate EntryLess(left: (int, int), right: (int, int))
   {
     left.0 < right.0 || (left.0 == right.0 && left.1 < right.1)
@@ -3054,29 +3247,57 @@ module FastDocsTreap {
       }
     }
 
-    method {:verify false} CollectInto(node: DocNode?, minScore: int, maxScore: int, output: array<int>, used: nat) returns (next: nat) {
-      next := used;
-      if node == null || next == output.Length { return; }
+    method CollectRangeAt(node: DocNode?, minScore: int, maxScore: int, limit: nat)
+      returns (ids: seq<int>)
+      requires this.GlobalInvariant(node) && this.GlobalSorted(node)
+      decreases Size(node)
+      ensures ids == ViewRangePrefix(ViewOf(node), minScore, maxScore, limit)
+    {
+      if node == null {
+        ids := [];
+        return;
+      }
+      GlobalSizeDecomposition(node);
+
+      var leftIds: seq<int> := [];
       if minScore < node.score {
-        next := this.CollectInto(node.left, minScore, maxScore, output, next);
+        assert Size(node.left) < Size(node);
+        leftIds := this.CollectRangeAt(node.left, minScore, maxScore, limit);
       }
+      if |leftIds| >= limit {
+        ids := leftIds;
+        return;
+      }
+
+      var bucketIds: seq<int> := [];
       if minScore <= node.score <= maxScore {
-        var index := 0;
-        while index < node.count && next < output.Length {
-          output[next] := node.ids[index];
-          next := next + 1;
-          index := index + 1;
-        }
+        var available := limit - |leftIds|;
+        var bucketCount := if available < node.count then available else node.count;
+        bucketIds := node.ids[..bucketCount];
+        TakeIdsPrefix(node.ids[..node.count], available);
+        assert bucketIds == TakeIds(node.ids[..node.count], available);
       }
-      if node.score < maxScore && next < output.Length {
-        next := this.CollectInto(node.right, minScore, maxScore, output, next);
+      var used := |leftIds| + |bucketIds|;
+      if used >= limit {
+        ids := leftIds + bucketIds;
+        return;
       }
+
+      var rightIds: seq<int> := [];
+      if node.score < maxScore {
+        assert Size(node.right) < Size(node);
+        rightIds := this.CollectRangeAt(node.right, minScore, maxScore, limit - used);
+      }
+      ids := leftIds + bucketIds + rightIds;
     }
 
-    method {:verify false} CollectRange(minScore: int, maxScore: int, limit: nat) returns (ids: seq<int>) {
-      var output := new int[limit];
-      var used := this.CollectInto(this.root, minScore, maxScore, output, 0);
-      ids := output[..used];
+    method CollectRange(minScore: int, maxScore: int, limit: nat) returns (ids: seq<int>)
+      requires this.Valid()
+      ensures ids == ViewRangePrefix(ViewOf(old(this.root)), minScore, maxScore, limit)
+      ensures |ids| <= limit
+    {
+      ids := this.CollectRangeAt(this.root, minScore, maxScore, limit);
+      ViewRangePrefixBound(ViewOf(this.root), minScore, maxScore, limit);
     }
 
     method {:isolate_assertions} GetAtRank(rank: nat) returns (found: bool, score: int, id: int)

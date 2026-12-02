@@ -271,7 +271,21 @@ implementation is claimed. No percentage is inferred from verifier counts.
   obligation. Runtime smoke assertions cover ID tie ordering, score
   boundaries, count-at-score and the final rank, and pass with `--no-verify`.
   A separate composed proof of concrete expected rank outputs timed out and is
-  not claimed. Range collection remains unproved.
+  not claimed.
+- `CollectRangeAt` and public `CollectRange` are enabled. The recursive worker
+  proves exact results against `ViewRangePrefix`, which models inclusive score
+  bounds, in-order traversal, and early stopping at the limit; the public
+  method also proves the result length does not exceed the limit. Separately,
+  `ViewRangeIdsSemantics` proves the unbounded BST-pruned traversal equals
+  filtering the in-order entries by the inclusive score bounds (1 focused
+  obligation, 0 errors); focused checks of the worker and public wrapper pass
+  (2 and 4 obligations, respectively). The bridge proving the bounded prefix
+  model equals the limit-truncated filtered in-order sequence remains open,
+  as does a concrete expected-output verification caller (its composed smoke
+  proof timed out). Runtime smoke passes with `--no-verify`. The traversal now
+  builds sequences recursively instead of filling the former preallocated
+  array; performance impact has not been benchmarked and must be measured
+  before treating this as a performance-preserving change.
 - 2026-12-02: `Engine.ChangeCore` and synchronous `Engine.Change` now verify
   propagation of the source ID and before/after scores into the result
   and empty matched-query sequences for absent old/new states (53 verified,
