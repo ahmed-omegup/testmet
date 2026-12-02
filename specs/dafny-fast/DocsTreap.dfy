@@ -128,6 +128,141 @@ module FastDocsTreap {
       (if entries[0].0 <= score then 1 else 0) + EntriesAtMost(entries[1..], score)
   }
 
+  ghost function EntryBeforeRank(entry: (int, int), score: int, hasId: bool, id: int): bool
+  {
+    entry.0 < score || (hasId && entry.0 == score && entry.1 < id)
+  }
+
+  ghost function EntriesBeforeRank(entries: seq<(int, int)>, score: int, hasId: bool, id: int): nat
+    decreases |entries|
+  {
+    if |entries| == 0 then 0 else
+      (if EntryBeforeRank(entries[0], score, hasId, id) then 1 else 0) +
+        EntriesBeforeRank(entries[1..], score, hasId, id)
+  }
+
+  lemma EntriesBeforeRankDecompose(entries: seq<(int, int)>, score: int, hasId: bool, id: int)
+    requires |entries| > 0
+    ensures EntriesBeforeRank(entries, score, hasId, id) ==
+      (if EntryBeforeRank(entries[0], score, hasId, id) then 1 else 0) +
+        EntriesBeforeRank(entries[1..], score, hasId, id)
+  {
+    reveal EntriesBeforeRank();
+  }
+
+  lemma EntriesBeforeRankAppend(left: seq<(int, int)>, right: seq<(int, int)>,
+      score: int, hasId: bool, id: int)
+    ensures EntriesBeforeRank(left + right, score, hasId, id) ==
+      EntriesBeforeRank(left, score, hasId, id) +
+        EntriesBeforeRank(right, score, hasId, id)
+    decreases |left|
+  {
+    if |left| > 0 {
+      EntriesBeforeRankAppend(left[1..], right, score, hasId, id);
+      assert (left + right)[0] == left[0];
+      assert (left + right)[1..] == left[1..] + right;
+      EntriesBeforeRankDecompose(left + right, score, hasId, id);
+      EntriesBeforeRankDecompose(left, score, hasId, id);
+      assert EntriesBeforeRank(left + right, score, hasId, id) ==
+        (if EntryBeforeRank(left[0], score, hasId, id) then 1 else 0) +
+          EntriesBeforeRank(left[1..] + right, score, hasId, id);
+      assert EntriesBeforeRank(left[1..] + right, score, hasId, id) ==
+        EntriesBeforeRank(left[1..], score, hasId, id) +
+          EntriesBeforeRank(right, score, hasId, id);
+      assert EntriesBeforeRank(left, score, hasId, id) ==
+        (if EntryBeforeRank(left[0], score, hasId, id) then 1 else 0) +
+          EntriesBeforeRank(left[1..], score, hasId, id);
+      calc {
+        EntriesBeforeRank(left + right, score, hasId, id);
+        == (if EntryBeforeRank(left[0], score, hasId, id) then 1 else 0) +
+          (EntriesBeforeRank(left[1..], score, hasId, id) +
+            EntriesBeforeRank(right, score, hasId, id));
+        == ((if EntryBeforeRank(left[0], score, hasId, id) then 1 else 0) +
+          EntriesBeforeRank(left[1..], score, hasId, id)) +
+          EntriesBeforeRank(right, score, hasId, id);
+        == EntriesBeforeRank(left, score, hasId, id) +
+          EntriesBeforeRank(right, score, hasId, id);
+      }
+    } else {
+      assert left == [];
+      reveal EntriesBeforeRank();
+      assert EntriesBeforeRank(left, score, hasId, id) == 0;
+      assert left + right == right;
+      assert EntriesBeforeRank(left + right, score, hasId, id) ==
+        EntriesBeforeRank(right, score, hasId, id);
+    }
+  }
+
+  lemma EntriesBeforeRankAll(entries: seq<(int, int)>, score: int, hasId: bool, id: int)
+    requires forall index :: 0 <= index < |entries| ==>
+      EntryBeforeRank(entries[index], score, hasId, id)
+    ensures EntriesBeforeRank(entries, score, hasId, id) == |entries|
+    decreases |entries|
+  {
+    if |entries| > 0 {
+      EntriesBeforeRankAll(entries[1..], score, hasId, id);
+      EntriesBeforeRankDecompose(entries, score, hasId, id);
+    }
+  }
+
+  lemma EntriesBeforeRankNone(entries: seq<(int, int)>, score: int, hasId: bool, id: int)
+    requires forall index :: 0 <= index < |entries| ==>
+      !EntryBeforeRank(entries[index], score, hasId, id)
+    ensures EntriesBeforeRank(entries, score, hasId, id) == 0
+    decreases |entries|
+  {
+    if |entries| > 0 {
+      EntriesBeforeRankNone(entries[1..], score, hasId, id);
+      EntriesBeforeRankDecompose(entries, score, hasId, id);
+    }
+  }
+
+  lemma EntriesBeforeRankPosition(entries: seq<(int, int)>, score: int,
+      hasId: bool, id: int, position: nat)
+    requires position <= |entries|
+    requires forall index :: 0 <= index < position ==>
+      EntryBeforeRank(entries[index], score, hasId, id)
+    requires forall index :: position <= index < |entries| ==>
+      !EntryBeforeRank(entries[index], score, hasId, id)
+    ensures EntriesBeforeRank(entries, score, hasId, id) == position
+    decreases |entries|
+  {
+    if |entries| > 0 {
+      if position == 0 {
+        EntriesBeforeRankPosition(entries[1..], score, hasId, id, 0);
+      } else {
+        EntriesBeforeRankPosition(entries[1..], score, hasId, id, position - 1);
+      }
+      EntriesBeforeRankDecompose(entries, score, hasId, id);
+    }
+  }
+
+  lemma BucketEntriesBeforeId(score: int, ids: seq<int>, id: int, position: nat)
+    requires ViewIdsSorted(ids)
+    requires position <= |ids|
+    requires forall index :: 0 <= index < position ==> ids[index] < id
+    requires forall index :: position <= index < |ids| ==> id <= ids[index]
+    ensures EntriesBeforeRank(BucketEntries(score, ids), score, true, id) == position
+    ensures |set index: nat | index < |ids| && ids[index] < id| == position
+  {
+    BucketEntriesLength(score, ids);
+    forall index | 0 <= index < |BucketEntries(score, ids)|
+      ensures EntryBeforeRank(BucketEntries(score, ids)[index], score, true, id) <==>
+        index < position
+    {
+      BucketEntriesAt(score, ids, index);
+      if index < position {
+        assert ids[index] < id;
+      } else {
+        assert position <= index < |ids|;
+        assert id <= ids[index];
+        assert !(ids[index] < id);
+      }
+    }
+    EntriesBeforeRankPosition(BucketEntries(score, ids), score, true, id, position);
+    IdPrefixCount(ids, |ids|, id, position);
+  }
+
   lemma EntriesAtMostDecompose(entries: seq<(int, int)>, score: int)
     requires |entries| > 0
     ensures EntriesAtMost(entries, score) ==
@@ -257,6 +392,7 @@ module FastDocsTreap {
       forall index | 0 <= index < |BucketEntries(score, ids)|
         ensures bound < BucketEntries(score, ids)[index].0
       {
+        BucketEntriesAt(score, ids, index);
         assert BucketEntries(score, ids)[index].0 == score;
       }
     }
@@ -402,6 +538,7 @@ module FastDocsTreap {
 
   lemma BucketEntriesAt(score: int, ids: seq<int>, index: nat)
     requires index < |ids|
+    requires index < |BucketEntries(score, ids)|
     ensures BucketEntries(score, ids)[index] == (score, ids[index])
     decreases |ids|
   {
@@ -456,8 +593,80 @@ module FastDocsTreap {
       else if score > nodeScore then
         ViewSize(left) + |ids| + ViewRank(right, score, hasId, id)
       else
-        ViewSize(left) +
-          (if hasId then |set index: nat | index < |ids| && ids[index] < id| else 0)
+        ViewSize(left) + EntriesBeforeRank(BucketEntries(score, ids), score, hasId, id)
+  }
+
+  lemma ViewRankEntries(view: TreeView, score: int, hasId: bool, id: int)
+    requires ViewBST(view) && ViewBucketsSorted(view)
+    ensures ViewRank(view, score, hasId, id) ==
+      EntriesBeforeRank(ViewEntries(view), score, hasId, id)
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(nodeScore, _, ids, _, left, right) =>
+      ViewBSTNodeChildren(nodeScore, 0, ids, 0, left, right);
+      reveal ViewBucketsSorted();
+      ViewRankEntries(left, score, hasId, id);
+      ViewRankEntries(right, score, hasId, id);
+      ViewEntriesLength(left);
+      BucketEntriesLength(nodeScore, ids);
+      ViewEntriesLength(right);
+      var leftEntries := ViewEntries(left);
+      var bucket := BucketEntries(nodeScore, ids);
+      var rightEntries := ViewEntries(right);
+      EntriesBeforeRankAppend(leftEntries, bucket, score, hasId, id);
+      EntriesBeforeRankAppend(leftEntries + bucket, rightEntries, score, hasId, id);
+      if score < nodeScore {
+        ViewEntriesScoresGreater(right, nodeScore);
+        BucketEntriesScoresGreater(nodeScore, ids, score);
+        EntriesBeforeRankNone(bucket, score, hasId, id);
+        EntriesBeforeRankNone(rightEntries, score, hasId, id);
+        assert ViewRank(view, score, hasId, id) == ViewRank(left, score, hasId, id);
+      } else if score > nodeScore {
+        ViewEntriesScoresLess(left, nodeScore);
+        BucketEntriesScoresLess(nodeScore, ids, score);
+        assert (forall index :: 0 <= index < |leftEntries| ==>
+          EntryBeforeRank(leftEntries[index], score, hasId, id)) by {
+          forall index | 0 <= index < |leftEntries|
+            ensures EntryBeforeRank(leftEntries[index], score, hasId, id)
+          {
+            assert leftEntries[index].0 < nodeScore;
+            assert nodeScore < score;
+          }
+        }
+        EntriesBeforeRankAll(leftEntries, score, hasId, id);
+        assert (forall index :: 0 <= index < |bucket| ==>
+          EntryBeforeRank(bucket[index], score, hasId, id)) by {
+          forall index | 0 <= index < |bucket|
+            ensures EntryBeforeRank(bucket[index], score, hasId, id)
+          {
+            BucketEntriesAt(nodeScore, ids, index);
+            assert nodeScore < score;
+          }
+        }
+        EntriesBeforeRankAll(bucket, score, hasId, id);
+        assert ViewRank(view, score, hasId, id) ==
+          ViewSize(left) + |ids| + ViewRank(right, score, hasId, id);
+      } else {
+        ViewEntriesScoresLess(left, nodeScore);
+        ViewEntriesScoresGreater(right, nodeScore);
+        EntriesBeforeRankAll(leftEntries, score, hasId, id);
+        EntriesBeforeRankNone(rightEntries, score, hasId, id);
+        if !hasId {
+          assert (forall index :: 0 <= index < |bucket| ==>
+            !EntryBeforeRank(bucket[index], score, hasId, id)) by {
+            forall index | 0 <= index < |bucket|
+              ensures !EntryBeforeRank(bucket[index], score, hasId, id)
+            {
+              BucketEntriesAt(nodeScore, ids, index);
+            }
+          }
+          EntriesBeforeRankNone(bucket, score, hasId, id);
+        }
+        assert ViewRank(view, score, hasId, id) ==
+          ViewSize(left) + EntriesBeforeRank(bucket, score, hasId, id);
+      }
   }
 
   ghost function ViewCountAtMost(view: TreeView, score: int): nat
@@ -1700,6 +1909,7 @@ module FastDocsTreap {
     lemma GlobalViewEntriesSorted(node: DocNode?)
       requires GlobalInvariant(node) && GlobalSorted(node)
       ensures ViewBST(ViewOf(node))
+      ensures ViewBucketsSorted(ViewOf(node))
       ensures EntriesSorted(ViewEntries(ViewOf(node)))
       decreases Size(node)
     {
@@ -2745,8 +2955,11 @@ module FastDocsTreap {
     method {:isolate_assertions} Rank(score: int, hasId: bool, id: int) returns (rank: nat)
       requires this.Valid()
       ensures rank == ViewRank(ViewOf(old(this.root)), score, hasId, id)
+      ensures rank == EntriesBeforeRank(ViewEntries(ViewOf(old(this.root))), score, hasId, id)
     {
       ghost var originalView := ViewOf(this.root);
+      GlobalViewEntriesSorted(this.root);
+      ViewRankEntries(originalView, score, hasId, id);
       var node := this.root;
       rank := 0;
       while node != null
@@ -2777,10 +2990,29 @@ module FastDocsTreap {
           if hasId {
             var position := node.LowerBound(id);
             IdPrefixCount(node.ids[..node.count], node.count, id, position);
+            BucketEntriesBeforeId(node.score, node.ids[..node.count], id, position);
             rank := rank + position;
             GlobalSizeView(node.left);
+            assert node.view == ViewNode(node.score, node.priority, node.ids[..node.count],
+              node.size, ViewOf(node.left), ViewOf(node.right));
+            assert EntriesBeforeRank(BucketEntries(score, node.ids[..node.count]),
+              score, hasId, id) == position;
             assert ViewRank(ViewOf(node), score, hasId, id) == Size(node.left) + position;
           } else {
+            BucketEntriesLength(score, node.ids[..node.count]);
+            assert (forall index ::
+              0 <= index < |BucketEntries(score, node.ids[..node.count])| ==>
+                !EntryBeforeRank(BucketEntries(score, node.ids[..node.count])[index],
+                  score, hasId, id)) by {
+              forall index | 0 <= index < |BucketEntries(score, node.ids[..node.count])|
+                ensures !EntryBeforeRank(
+                  BucketEntries(score, node.ids[..node.count])[index], score, hasId, id)
+              {
+                BucketEntriesAt(score, node.ids[..node.count], index);
+              }
+            }
+            EntriesBeforeRankNone(BucketEntries(score, node.ids[..node.count]),
+              score, hasId, id);
             GlobalSizeView(node.left);
             assert ViewRank(ViewOf(node), score, hasId, id) == Size(node.left);
           }

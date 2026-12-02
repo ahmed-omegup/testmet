@@ -265,11 +265,13 @@ implementation is claimed. No percentage is inferred from verifier counts.
   sortedness lemma with 1. `CountAtMost` now proves its result equals the
   recursive count of sequence entries whose score is at most the query (74
   focused obligations, 0 errors); the view-to-sequence count lemma verifies
-  with 1 obligation. `Rank` is still specified only by its recursive tree
-  model, and range collection remains unproved. Runtime smoke assertions cover
-  ID tie ordering, score boundaries, count-at-score and the final rank, and
-  pass with `--no-verify`. A separate composed proof of concrete expected rank
-  outputs timed out and is not claimed.
+  with 1 obligation. `Rank` now proves its result equals the prefix count of
+  in-order entries ordered before the requested score/optional ID (177 focused
+  obligations, 0 errors); its view-to-sequence refinement verifies with 1
+  obligation. Runtime smoke assertions cover ID tie ordering, score
+  boundaries, count-at-score and the final rank, and pass with `--no-verify`.
+  A separate composed proof of concrete expected rank outputs timed out and is
+  not claimed. Range collection remains unproved.
 - 2026-12-02: `Engine.ChangeCore` and synchronous `Engine.Change` now verify
   propagation of the source ID and before/after scores into the result
   and empty matched-query sequences for absent old/new states (53 verified,
