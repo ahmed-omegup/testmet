@@ -79,6 +79,318 @@ module FastDocsTreap {
       ViewEntries(left) + BucketEntries(score, ids) + ViewEntries(right)
   }
 
+  ghost predicate EntryLess(left: (int, int), right: (int, int))
+  {
+    left.0 < right.0 || (left.0 == right.0 && left.1 < right.1)
+  }
+
+  ghost predicate EntriesSorted(entries: seq<(int, int)>)
+  {
+    forall left, right :: 0 <= left < right < |entries| ==>
+      EntryLess(entries[left], entries[right])
+  }
+
+  ghost predicate EntriesBefore(left: seq<(int, int)>, right: seq<(int, int)>)
+  {
+    forall leftIndex, rightIndex ::
+      0 <= leftIndex < |left| && 0 <= rightIndex < |right| ==>
+        EntryLess(left[leftIndex], right[rightIndex])
+  }
+
+  ghost predicate EntriesScoresLess(entries: seq<(int, int)>, score: int)
+  {
+    forall index :: 0 <= index < |entries| ==> entries[index].0 < score
+  }
+
+  ghost predicate EntriesScoresAtMost(entries: seq<(int, int)>, score: int)
+  {
+    forall index :: 0 <= index < |entries| ==> entries[index].0 <= score
+  }
+
+  ghost predicate EntriesScoresGreater(entries: seq<(int, int)>, score: int)
+  {
+    forall index :: 0 <= index < |entries| ==> score < entries[index].0
+  }
+
+  ghost predicate ViewBucketsSorted(view: TreeView)
+    decreases view
+  {
+    match view
+    case EmptyView => true
+    case ViewNode(_, _, ids, _, left, right) =>
+      ViewIdsSorted(ids) && ViewBucketsSorted(left) && ViewBucketsSorted(right)
+  }
+
+  ghost function EntriesAtMost(entries: seq<(int, int)>, score: int): nat
+    decreases |entries|
+  {
+    if |entries| == 0 then 0 else
+      (if entries[0].0 <= score then 1 else 0) + EntriesAtMost(entries[1..], score)
+  }
+
+  lemma EntriesAtMostDecompose(entries: seq<(int, int)>, score: int)
+    requires |entries| > 0
+    ensures EntriesAtMost(entries, score) ==
+      (if entries[0].0 <= score then 1 else 0) +
+        EntriesAtMost(entries[1..], score)
+  {
+    reveal EntriesAtMost();
+  }
+
+  lemma EntriesAtMostAppend(left: seq<(int, int)>, right: seq<(int, int)>, score: int)
+    ensures EntriesAtMost(left + right, score) ==
+      EntriesAtMost(left, score) + EntriesAtMost(right, score)
+    decreases |left|
+  {
+    if |left| > 0 {
+      EntriesAtMostAppend(left[1..], right, score);
+      assert (left + right)[0] == left[0];
+      assert (left + right)[1..] == left[1..] + right;
+      EntriesAtMostDecompose(left + right, score);
+      EntriesAtMostDecompose(left, score);
+      assert EntriesAtMost(left + right, score) ==
+        (if left[0].0 <= score then 1 else 0) +
+          EntriesAtMost(left[1..] + right, score);
+      assert EntriesAtMost(left[1..] + right, score) ==
+        EntriesAtMost(left[1..], score) + EntriesAtMost(right, score);
+      assert EntriesAtMost(left, score) ==
+        (if left[0].0 <= score then 1 else 0) +
+          EntriesAtMost(left[1..], score);
+      assert EntriesAtMost(left + right, score) ==
+        EntriesAtMost(left, score) + EntriesAtMost(right, score);
+    } else {
+      assert left == [];
+      assert left + right == right;
+      assert EntriesAtMost(left, score) == 0;
+      assert EntriesAtMost(left + right, score) == EntriesAtMost(right, score);
+    }
+  }
+
+  lemma EntriesAtMostAll(entries: seq<(int, int)>, score: int)
+    requires EntriesScoresAtMost(entries, score)
+    ensures EntriesAtMost(entries, score) == |entries|
+    decreases |entries|
+  {
+    if |entries| > 0 {
+      EntriesAtMostAll(entries[1..], score);
+    }
+  }
+
+  lemma EntriesAtMostNone(entries: seq<(int, int)>, score: int)
+    requires EntriesScoresGreater(entries, score)
+    ensures EntriesAtMost(entries, score) == 0
+    decreases |entries|
+  {
+    if |entries| > 0 {
+      EntriesAtMostNone(entries[1..], score);
+    }
+  }
+
+  lemma EntriesSortedAppend(left: seq<(int, int)>, right: seq<(int, int)>)
+    requires EntriesSorted(left) && EntriesSorted(right) && EntriesBefore(left, right)
+    ensures EntriesSorted(left + right)
+  {
+    forall i, j | 0 <= i < j < |left + right|
+      ensures EntryLess((left + right)[i], (left + right)[j])
+    {
+      if j < |left| {
+        assert EntryLess(left[i], left[j]);
+      } else if i < |left| {
+        assert EntryLess(left[i], right[j - |left|]);
+      } else {
+        assert EntryLess(right[i - |left|], right[j - |left|]);
+      }
+    }
+  }
+
+  lemma BucketEntriesSorted(score: int, ids: seq<int>)
+    requires ViewIdsSorted(ids)
+    ensures EntriesSorted(BucketEntries(score, ids))
+    decreases |ids|
+  {
+    if |ids| > 0 {
+      BucketEntriesSorted(score, ids[1..]);
+      BucketEntriesLength(score, ids[1..]);
+      assert EntriesSorted([(score, ids[0])]);
+      assert EntriesBefore([(score, ids[0])], BucketEntries(score, ids[1..])) by {
+        forall i, j | 0 <= i < 1 && 0 <= j < |BucketEntries(score, ids[1..])|
+          ensures EntryLess([(score, ids[0])][i], BucketEntries(score, ids[1..])[j])
+        {
+          BucketEntriesAt(score, ids[1..], j);
+          assert j + 1 < |ids|;
+          assert ids[0] < ids[j + 1];
+        }
+      }
+      EntriesSortedAppend([(score, ids[0])], BucketEntries(score, ids[1..]));
+    }
+  }
+
+  lemma BucketEntriesScoresLess(score: int, ids: seq<int>, bound: int)
+    requires score < bound
+    ensures EntriesScoresLess(BucketEntries(score, ids), bound)
+    decreases |ids|
+  {
+    if |ids| > 0 {
+      BucketEntriesScoresLess(score, ids[1..], bound);
+      BucketEntriesLength(score, ids[1..]);
+      forall index | 0 <= index < |BucketEntries(score, ids)|
+        ensures BucketEntries(score, ids)[index].0 < bound
+      {
+        if index == 0 {
+        } else {
+          assert index - 1 < |BucketEntries(score, ids[1..])|;
+          assert BucketEntries(score, ids)[index] ==
+            BucketEntries(score, ids[1..])[index - 1];
+        }
+      }
+    }
+  }
+
+  lemma BucketEntriesScoresGreater(score: int, ids: seq<int>, bound: int)
+    requires bound < score
+    ensures EntriesScoresGreater(BucketEntries(score, ids), bound)
+    decreases |ids|
+  {
+    if |ids| > 0 {
+      BucketEntriesScoresGreater(score, ids[1..], bound);
+      BucketEntriesLength(score, ids[1..]);
+      forall index | 0 <= index < |BucketEntries(score, ids)|
+        ensures bound < BucketEntries(score, ids)[index].0
+      {
+        assert BucketEntries(score, ids)[index].0 == score;
+      }
+    }
+  }
+
+  lemma ViewEntriesScoresLess(view: TreeView, score: int)
+    requires ViewAllLess(view, score)
+    ensures EntriesScoresLess(ViewEntries(view), score)
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(nodeScore, _, ids, _, left, right) =>
+      ViewEntriesScoresLess(left, score);
+      ViewEntriesScoresLess(right, score);
+      BucketEntriesScoresLess(nodeScore, ids, score);
+      ViewEntriesLength(left);
+      BucketEntriesLength(nodeScore, ids);
+      ViewEntriesLength(right);
+      reveal ViewAllLess();
+      assert nodeScore < score;
+      forall index | 0 <= index < |ViewEntries(view)|
+        ensures ViewEntries(view)[index].0 < score
+      {
+        var leftEntries := ViewEntries(left);
+        var bucket := BucketEntries(nodeScore, ids);
+        var rightEntries := ViewEntries(right);
+        if index < |leftEntries| {
+          assert ViewEntries(view)[index] == leftEntries[index];
+        } else if index < |leftEntries| + |bucket| {
+          assert ViewEntries(view)[index] == bucket[index - |leftEntries|];
+        } else {
+          assert ViewEntries(view)[index] ==
+            rightEntries[index - |leftEntries| - |bucket|];
+        }
+      }
+  }
+
+  lemma ViewEntriesScoresGreater(view: TreeView, score: int)
+    requires ViewAllGreater(view, score)
+    ensures EntriesScoresGreater(ViewEntries(view), score)
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(nodeScore, _, ids, _, left, right) =>
+      ViewEntriesScoresGreater(left, score);
+      ViewEntriesScoresGreater(right, score);
+      BucketEntriesLength(nodeScore, ids);
+      ViewEntriesLength(left);
+      ViewEntriesLength(right);
+      BucketEntriesScoresGreater(nodeScore, ids, score);
+      reveal ViewAllGreater();
+      assert score < nodeScore;
+      forall index | 0 <= index < |ViewEntries(view)|
+        ensures score < ViewEntries(view)[index].0
+      {
+        var leftEntries := ViewEntries(left);
+        var bucket := BucketEntries(nodeScore, ids);
+        var rightEntries := ViewEntries(right);
+        if index < |leftEntries| {
+          assert ViewEntries(view)[index] == leftEntries[index];
+          assert score < leftEntries[index].0;
+        } else if index < |leftEntries| + |bucket| {
+          assert ViewEntries(view)[index] == bucket[index - |leftEntries|];
+          assert score < bucket[index - |leftEntries|].0;
+        } else {
+          assert ViewEntries(view)[index] ==
+            rightEntries[index - |leftEntries| - |bucket|];
+          assert score < rightEntries[index - |leftEntries| - |bucket|].0;
+        }
+      }
+  }
+
+  lemma ViewEntriesSorted(view: TreeView)
+    requires ViewBST(view) && ViewBucketsSorted(view)
+    ensures EntriesSorted(ViewEntries(view))
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(score, _, ids, _, left, right) =>
+      ViewBSTNodeChildren(score, 0, ids, 0, left, right);
+      reveal ViewBucketsSorted();
+      ViewEntriesSorted(left);
+      ViewEntriesSorted(right);
+      BucketEntriesSorted(score, ids);
+      ViewEntriesScoresLess(left, score);
+      ViewEntriesScoresGreater(right, score);
+      BucketEntriesLength(score, ids);
+      ViewEntriesLength(left);
+      ViewEntriesLength(right);
+      var leftEntries := ViewEntries(left);
+      var bucket := BucketEntries(score, ids);
+      var rightEntries := ViewEntries(right);
+      assert EntriesBefore(leftEntries, bucket) by {
+        forall i, j | 0 <= i < |leftEntries| && 0 <= j < |bucket|
+          ensures EntryLess(leftEntries[i], bucket[j])
+        {
+          BucketEntriesAt(score, ids, j);
+          assert leftEntries[i].0 < score;
+        }
+      }
+      EntriesSortedAppend(leftEntries, bucket);
+      var prefix := leftEntries + bucket;
+      assert EntriesScoresAtMost(prefix, score) by {
+        forall index | 0 <= index < |prefix|
+          ensures prefix[index].0 <= score
+        {
+          if index < |leftEntries| {
+            assert leftEntries[index].0 < score;
+          } else {
+            BucketEntriesAt(score, ids, index - |leftEntries|);
+          }
+        }
+      }
+      assert EntriesBefore(prefix, rightEntries) by {
+        forall i, j | 0 <= i < |prefix| && 0 <= j < |rightEntries|
+          ensures EntryLess(prefix[i], rightEntries[j])
+        {
+          if i < |leftEntries| {
+            assert prefix[i] == leftEntries[i];
+            assert leftEntries[i].0 < score;
+          } else {
+            assert prefix[i] == bucket[i - |leftEntries|];
+            BucketEntriesAt(score, ids, i - |leftEntries|);
+            assert prefix[i].0 == score;
+          }
+          assert score < rightEntries[j].0;
+        }
+      }
+      EntriesSortedAppend(prefix, rightEntries);
+  }
+
   lemma BucketEntriesLength(score: int, ids: seq<int>)
     ensures |BucketEntries(score, ids)| == |ids|
     decreases |ids|
@@ -158,6 +470,58 @@ module FastDocsTreap {
         ViewCountAtMost(left, score)
       else
         ViewSize(left) + |ids| + ViewCountAtMost(right, score)
+  }
+
+  lemma ViewCountAtMostEntries(view: TreeView, score: int)
+    requires ViewBST(view)
+    ensures ViewCountAtMost(view, score) == EntriesAtMost(ViewEntries(view), score)
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(nodeScore, _, ids, _, left, right) =>
+      ViewBSTNodeChildren(nodeScore, 0, ids, 0, left, right);
+      ViewCountAtMostEntries(left, score);
+      ViewCountAtMostEntries(right, score);
+      ViewEntriesLength(left);
+      BucketEntriesLength(nodeScore, ids);
+      ViewEntriesLength(right);
+      var leftEntries := ViewEntries(left);
+      var bucket := BucketEntries(nodeScore, ids);
+      var rightEntries := ViewEntries(right);
+      EntriesAtMostAppend(leftEntries, bucket, score);
+      EntriesAtMostAppend(leftEntries + bucket, rightEntries, score);
+      if score < nodeScore {
+        ViewEntriesScoresGreater(right, nodeScore);
+        BucketEntriesScoresGreater(nodeScore, ids, score);
+        assert EntriesScoresGreater(bucket, score);
+        assert EntriesScoresGreater(rightEntries, score);
+        EntriesAtMostNone(bucket, score);
+        EntriesAtMostNone(rightEntries, score);
+        assert ViewCountAtMost(view, score) == ViewCountAtMost(left, score);
+      } else {
+        ViewEntriesScoresLess(left, nodeScore);
+        assert EntriesScoresAtMost(leftEntries, score) by {
+          forall index | 0 <= index < |leftEntries|
+            ensures leftEntries[index].0 <= score
+          {
+            assert leftEntries[index].0 < nodeScore;
+            assert nodeScore <= score;
+          }
+        }
+        assert EntriesScoresAtMost(bucket, score) by {
+          forall index | 0 <= index < |bucket|
+            ensures bucket[index].0 <= score
+          {
+            BucketEntriesAt(nodeScore, ids, index);
+            assert nodeScore <= score;
+          }
+        }
+        EntriesAtMostAll(leftEntries, score);
+        EntriesAtMostAll(bucket, score);
+        assert ViewCountAtMost(view, score) ==
+          ViewSize(left) + |ids| + ViewCountAtMost(right, score);
+      }
   }
 
   ghost function ViewSelect(view: TreeView, rank: nat): Selection
@@ -1305,6 +1669,49 @@ module FastDocsTreap {
       }
     }
 
+    lemma GlobalViewBucketsSorted(node: DocNode?)
+      requires GlobalInvariant(node) && GlobalSorted(node)
+      ensures ViewBucketsSorted(ViewOf(node))
+      decreases Size(node)
+    {
+      if node != null {
+        GlobalChildren(node);
+        GlobalSortedChildren(node);
+        reveal GlobalInvariant();
+        reveal GlobalStructure();
+        reveal LocalOwnership();
+        reveal node.SortedIds();
+        assert node.view ==
+          ViewNode(node.score, node.priority, node.ids[..node.count], node.size,
+            ViewOf(node.left), ViewOf(node.right));
+        assert ViewIdsSorted(node.ids[..node.count]) by {
+          forall left, right | 0 <= left < right < |node.ids[..node.count]|
+            ensures node.ids[..node.count][left] < node.ids[..node.count][right]
+          {
+            assert 0 <= left < right < node.count;
+          }
+        }
+        GlobalViewBucketsSorted(node.left);
+        GlobalViewBucketsSorted(node.right);
+        reveal ViewBucketsSorted();
+      }
+    }
+
+    lemma GlobalViewEntriesSorted(node: DocNode?)
+      requires GlobalInvariant(node) && GlobalSorted(node)
+      ensures ViewBST(ViewOf(node))
+      ensures EntriesSorted(ViewEntries(ViewOf(node)))
+      decreases Size(node)
+    {
+      GlobalViewBucketsSorted(node);
+      if node != null {
+        reveal GlobalInvariant();
+        reveal GlobalStructure();
+        assert ViewBST(ViewOf(node));
+      }
+      ViewEntriesSorted(ViewOf(node));
+    }
+
     lemma TreeToGlobal(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
       requires TreeShape(node, lower, upper) && TreeHeap(node, lower, upper)
       ensures GlobalInvariant(node) && GlobalSorted(node)
@@ -2385,8 +2792,11 @@ module FastDocsTreap {
     method {:isolate_assertions} CountAtMost(score: int) returns (count: nat)
       requires this.Valid()
       ensures count == ViewCountAtMost(ViewOf(old(this.root)), score)
+      ensures count == EntriesAtMost(ViewEntries(ViewOf(old(this.root))), score)
     {
       ghost var originalView := ViewOf(this.root);
+      GlobalViewEntriesSorted(this.root);
+      ViewCountAtMostEntries(originalView, score);
       var node := this.root;
       count := 0;
       while node != null
@@ -2445,10 +2855,12 @@ module FastDocsTreap {
       ensures found ==> (score, id) in ViewPairs(ViewOf(old(this.root)))
       ensures found ==> (rank < |ViewEntries(ViewOf(old(this.root)))| &&
         ViewEntries(ViewOf(old(this.root)))[rank] == (score, id))
+      ensures EntriesSorted(ViewEntries(ViewOf(old(this.root))))
     {
       ghost var originalView := ViewOf(this.root);
       GlobalSizeView(this.root);
       ViewEntriesLength(originalView);
+      GlobalViewEntriesSorted(this.root);
       var node := this.root;
       var remaining: nat := rank;
       found, score, id := false, 0, 0;

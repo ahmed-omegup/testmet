@@ -256,17 +256,20 @@ implementation is claimed. No percentage is inferred from verifier counts.
   or preserve the root invariant.
 - `Rank`, `CountAtMost` and `GetAtRank` are enabled and prove their loops
   against recursive ghost models (95, 57 and 83 focused obligations,
-  respectively, with 0 errors; before the sequence refinement, the whole-file
-  proof reported 2,977 verified, 0 errors). `GetAtRank` additionally proves
-  membership in `ViewPairs`, valid/out-of-range behavior, and exact selection
-  at the requested index of a ghost in-order `ViewEntries` sequence (97
-  focused obligations, 0 errors; the sequence-selection lemma verifies with 2
-  obligations, 0 errors). Runtime smoke assertions cover ID tie
-  ordering, score boundaries, count-at-score and the final rank, and pass with
-  `--no-verify`. A separate composed proof of concrete expected rank outputs
-  timed out and is not claimed. `ViewEntries` has not yet been proved globally
-  sorted, and `Rank`/`CountAtMost` have not yet been related to sequence-prefix
-  counts; range collection remains unproved.
+  respectively, with 0 errors; the earlier whole-file proof reported 2,977
+  verified, 0 errors). `GetAtRank` additionally proves membership in
+  `ViewPairs`, valid/out-of-range behavior, and exact selection at the
+  requested index of a ghost in-order `ViewEntries` sequence. That sequence is
+  now proved strictly sorted by `(score, id)` from the BST and sorted-bucket
+  invariants; the tree-to-sequence bridge verifies with 2 obligations and the
+  sortedness lemma with 1. `CountAtMost` now proves its result equals the
+  recursive count of sequence entries whose score is at most the query (74
+  focused obligations, 0 errors); the view-to-sequence count lemma verifies
+  with 1 obligation. `Rank` is still specified only by its recursive tree
+  model, and range collection remains unproved. Runtime smoke assertions cover
+  ID tie ordering, score boundaries, count-at-score and the final rank, and
+  pass with `--no-verify`. A separate composed proof of concrete expected rank
+  outputs timed out and is not claimed.
 - 2026-12-02: `Engine.ChangeCore` and synchronous `Engine.Change` now verify
   propagation of the source ID and before/after scores into the result
   and empty matched-query sequences for absent old/new states (53 verified,
