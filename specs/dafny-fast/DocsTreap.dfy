@@ -192,6 +192,60 @@ module FastDocsTreap {
     }
   }
 
+  lemma ViewRangePrefixIsTake(view: TreeView, minScore: int, maxScore: int, limit: nat)
+    ensures ViewRangePrefix(view, minScore, maxScore, limit) ==
+      TakeIds(ViewRangeIds(view, minScore, maxScore), limit)
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(score, _, ids, _, left, right) =>
+      var leftRange := if minScore < score then ViewRangeIds(left, minScore, maxScore) else [];
+      var bucket := if minScore <= score <= maxScore then ids else [];
+      var rightRange := if score < maxScore then ViewRangeIds(right, minScore, maxScore) else [];
+      var leftIds := if minScore < score then ViewRangePrefix(left, minScore, maxScore, limit) else [];
+      if minScore < score {
+        ViewRangePrefixIsTake(left, minScore, maxScore, limit);
+      }
+      assert leftIds == TakeIds(leftRange, limit);
+      TakeIdsLength(leftRange, limit);
+      TakeIdsAppend(leftRange, bucket + rightRange, limit);
+      assert ViewRangeIds(view, minScore, maxScore) == leftRange + bucket + rightRange;
+      assert leftRange + bucket + rightRange == leftRange + (bucket + rightRange);
+      if |leftIds| >= limit {
+        assert |leftRange| >= limit;
+        if limit == |leftRange| {
+          TakeIdsPrefix(leftRange, limit);
+          assert leftIds == leftRange;
+          assert TakeIds(bucket + rightRange, 0) == [];
+        }
+        assert TakeIds(leftRange + bucket + rightRange, limit) == leftIds;
+      } else {
+        assert |leftRange| < limit;
+        TakeIdsPrefix(leftRange, limit);
+        assert leftIds == leftRange;
+        var remaining := limit - |leftIds|;
+        var bucketIds := if minScore <= score <= maxScore then TakeIds(ids, remaining) else [];
+        assert bucketIds == TakeIds(bucket, remaining);
+        TakeIdsLength(bucket, remaining);
+        TakeIdsAppend(bucket, rightRange, remaining);
+        if |leftIds| + |bucketIds| >= limit {
+          assert |bucket| >= remaining;
+          if |bucket| == remaining {
+            TakeIdsPrefix(bucket, remaining);
+            assert bucketIds == bucket;
+          }
+        } else {
+          assert |bucket| < remaining;
+          TakeIdsPrefix(bucket, remaining);
+          assert bucketIds == bucket;
+          if score < maxScore {
+            ViewRangePrefixIsTake(right, minScore, maxScore, limit - |leftIds| - |bucketIds|);
+          }
+        }
+      }
+  }
+
   lemma RangeIdsAppend(left: seq<(int, int)>, right: seq<(int, int)>,
       minScore: int, maxScore: int)
     ensures RangeIds(left + right, minScore, maxScore) ==
@@ -3294,10 +3348,14 @@ module FastDocsTreap {
     method CollectRange(minScore: int, maxScore: int, limit: nat) returns (ids: seq<int>)
       requires this.Valid()
       ensures ids == ViewRangePrefix(ViewOf(old(this.root)), minScore, maxScore, limit)
+      ensures ids == TakeIds(RangeIds(ViewEntries(ViewOf(old(this.root))), minScore, maxScore), limit)
       ensures |ids| <= limit
     {
       ids := this.CollectRangeAt(this.root, minScore, maxScore, limit);
       ViewRangePrefixBound(ViewOf(this.root), minScore, maxScore, limit);
+      ViewRangePrefixIsTake(ViewOf(this.root), minScore, maxScore, limit);
+      GlobalViewEntriesSorted(this.root);
+      ViewRangeIdsSemantics(ViewOf(this.root), minScore, maxScore);
     }
 
     method {:isolate_assertions} GetAtRank(rank: nat) returns (found: bool, score: int, id: int)

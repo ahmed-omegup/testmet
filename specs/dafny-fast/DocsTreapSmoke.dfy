@@ -91,6 +91,50 @@ module FastDocsTreapSmoke {
     assert tree.Valid() && ViewPairs(ViewOf(tree.root)) == {(5, 2), (20, 3)};
   }
 
+  lemma FiveEntryRange(minScore: int, maxScore: int)
+    ensures RangeIds([(5, 7), (10, 1), (10, 3), (20, 4), (30, 8)], minScore, maxScore) ==
+      (if minScore <= 5 <= maxScore then [7] else []) +
+      (if minScore <= 10 <= maxScore then [1, 3] else []) +
+      (if minScore <= 20 <= maxScore then [4] else []) +
+      (if minScore <= 30 <= maxScore then [8] else [])
+  {
+    RangeIdsAppend([(5, 7), (10, 1)], [(10, 3), (20, 4), (30, 8)], minScore, maxScore);
+    RangeIdsAppend([(10, 3), (20, 4)], [(30, 8)], minScore, maxScore);
+  }
+
+  method {:isolate_assertions} VerifyRangeResults(tree: DocsTreap)
+    requires tree.Valid()
+    requires ViewEntries(ViewOf(tree.root)) == [(5, 7), (10, 1), (10, 3), (20, 4), (30, 8)]
+  {
+    FiveEntryRange(10, 20);
+    FiveEntryRange(10, 10);
+    FiveEntryRange(5, 30);
+    FiveEntryRange(21, 29);
+    FiveEntryRange(20, 10);
+    assert RangeIds([(5, 7), (10, 1), (10, 3), (20, 4), (30, 8)], 10, 20) == [1, 3, 4];
+    TakeIdsPrefix([1, 3, 4], 2);
+    TakeIdsPrefix([1, 3, 4], 10);
+    var ids := tree.CollectRange(10, 20, 2);
+    assert ids == [1, 3];
+    ids := tree.CollectRange(10, 20, 10);
+    assert ids == [1, 3, 4];
+    ids := tree.CollectRange(10, 10, 1);
+    assert ids == [1];
+    ids := tree.CollectRange(5, 30, 0);
+    assert ids == [];
+    ids := tree.CollectRange(21, 29, 10);
+    assert ids == [];
+    ids := tree.CollectRange(20, 10, 10);
+    assert ids == [];
+  }
+
+  method VerifyEmptyRange()
+  {
+    var tree := new DocsTreap();
+    var ids := tree.CollectRange(-10, 10, 3);
+    assert ids == [];
+  }
+
   method {:verify false} CheckTree(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit, depth: nat) {
     expect depth < 64;
     if node != null {

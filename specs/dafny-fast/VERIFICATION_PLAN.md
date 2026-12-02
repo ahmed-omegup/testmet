@@ -1,6 +1,6 @@
 # Fast Dafny Verification Plan
 
-Last updated: 2026-12-01
+Last updated: 2026-12-03
 
 ## Goal and scope
 
@@ -82,9 +82,9 @@ implementation is claimed. No percentage is inferred from verifier counts.
   underlying methods. `Rank`, `CountAtMost` and `GetAtRank` now verify against
   recursive immutable-view models. Rank handles before-score positioning and
   lower-bound ID ties; selection proves exact modeled output, out-of-range
-  behavior and membership in the view's pair set. The recursive models have
-  not yet been proved equivalent to a separate sorted-sequence specification.
-  Range collection and composition with range-query callers remain unproved.
+  behavior and membership in the view's pair set. Rank, count, selection and
+  range collection are related to the ordered in-order sequence. Composition
+  with range-query callers remains unproved.
   Gate: all exported
   index operations refine their contracts,
   including ties, duplicates, empty trees and absent removals.
@@ -278,14 +278,21 @@ implementation is claimed. No percentage is inferred from verifier counts.
   method also proves the result length does not exceed the limit. Separately,
   `ViewRangeIdsSemantics` proves the unbounded BST-pruned traversal equals
   filtering the in-order entries by the inclusive score bounds (1 focused
-  obligation, 0 errors); focused checks of the worker and public wrapper pass
-  (2 and 4 obligations, respectively). The bridge proving the bounded prefix
-  model equals the limit-truncated filtered in-order sequence remains open,
-  as does a concrete expected-output verification caller (its composed smoke
-  proof timed out). Runtime smoke passes with `--no-verify`. The traversal now
-  builds sequences recursively instead of filling the former preallocated
-  array; performance impact has not been benchmarked and must be measured
-  before treating this as a performance-preserving change.
+  obligation, 0 errors); focused checks of the worker and public wrapper pass.
+  `ViewRangePrefixIsTake` proves the bounded prefix equals the first `limit`
+  IDs of that unbounded traversal. The public contract composes both results
+  and specifies the truncated, inclusive-score-filtered in-order sequence.
+  Focused verified callers cover empty trees, zero and truncated limits, score
+  ties and boundaries, no matches, and reversed bounds. The caller with
+  concrete results assumes its input tree's in-order entries; it does not prove
+  construction of that particular tree. Runtime smoke passes with `--no-verify`.
+  The full-file check after this change exceeded the runner's 120-second cap;
+  focused checks and the first two position-filtered partitions passed, but
+  the later partitions did not complete under that cap.
+  The traversal builds sequences recursively rather than filling the former
+  preallocated array. Six paired query-focused runs showed a 1.1% higher median
+  elapsed time with substantial spread, and approximately 5.3% more allocation;
+  timings do not establish a clear runtime regression.
 - 2026-12-02: `Engine.ChangeCore` and synchronous `Engine.Change` now verify
   propagation of the source ID and before/after scores into the result
   and empty matched-query sequences for absent old/new states (53 verified,
