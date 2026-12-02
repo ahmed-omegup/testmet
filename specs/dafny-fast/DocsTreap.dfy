@@ -901,7 +901,12 @@ module FastDocsTreap {
   class DocsTreap {
     var root: DocNode?
 
-    constructor() { this.root := null; }
+    constructor()
+      ensures this.root == null
+      ensures this.Valid()
+      ensures this.Footprint() == {}
+      ensures ViewPairs(ViewOf(this.root)) == {}
+    { this.root := null; }
 
     function Size(node: DocNode?): nat
       reads node
@@ -913,6 +918,19 @@ module FastDocsTreap {
       reads node
     {
       if node == null then {} else node.owned
+    }
+
+    ghost function Footprint(): set<object>
+      reads this, this.root
+    {
+      Owned(this.root)
+    }
+
+    ghost predicate Valid()
+      reads this, this.root, if this.root == null then {} else this.root.owned + {this.root.ids}
+    {
+      this !in this.Footprint() &&
+      GlobalInvariant(this.root) && GlobalSorted(this.root)
     }
 
     ghost predicate LocalOwnership(node: DocNode)
@@ -1079,6 +1097,62 @@ module FastDocsTreap {
     {
       if node != null {
         reveal GlobalSorted();
+      }
+    }
+
+    lemma TreeToGlobal(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
+      requires TreeShape(node, lower, upper) && TreeHeap(node, lower, upper)
+      ensures GlobalInvariant(node) && GlobalSorted(node)
+      decreases Owned(node)
+    {
+      if node != null {
+        TreeShapeChildren(node, lower, upper);
+        reveal TreeHeap();
+        reveal ViewHeap();
+        TreeToGlobal(node.left, lower, Bounded(node.score));
+        TreeToGlobal(node.right, Bounded(node.score), upper);
+        ViewShapeImpliesBST(node.view, lower, upper);
+        reveal TreeStructure();
+        reveal TreeSizes();
+        reveal ViewShape();
+        reveal LocalOwnership();
+        reveal GlobalInvariant();
+        reveal GlobalStructure();
+        reveal GlobalSizes();
+        reveal GlobalHeap();
+        reveal GlobalSorted();
+      }
+    }
+
+    lemma GlobalToTree(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
+      requires GlobalInvariant(node) && GlobalSorted(node)
+      requires lower.Bounded? ==> ViewAllGreater(ViewOf(node), lower.score)
+      requires upper.Bounded? ==> ViewAllLess(ViewOf(node), upper.score)
+      ensures TreeShape(node, lower, upper) && TreeHeap(node, lower, upper)
+      decreases Owned(node)
+    {
+      if node != null {
+        GlobalChildren(node);
+        GlobalSortedChildren(node);
+        reveal GlobalStructure();
+        reveal LocalOwnership();
+        ViewBSTNodeChildren(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
+        if lower.Bounded? { ViewAllGreaterChildren(node.view, lower.score); }
+        if upper.Bounded? { ViewAllLessChildren(node.view, upper.score); }
+        GlobalToTree(node.left, lower, Bounded(node.score));
+        GlobalToTree(node.right, Bounded(node.score), upper);
+        reveal TreeStructure();
+        reveal TreeSizes();
+        reveal TreeShape();
+        reveal TreeHeap();
+        reveal GlobalInvariant();
+        reveal GlobalSizes();
+        reveal GlobalHeap();
+        reveal GlobalSorted();
+        reveal ViewShape();
+        reveal ViewIdsSorted();
+        reveal ViewAllGreater();
+        reveal ViewAllLess();
       }
     }
 
@@ -1644,9 +1718,18 @@ module FastDocsTreap {
       }
     }
 
-    method {:verify false} Add(score: int, id: int) {
+    method {:isolate_assertions} Add(score: int, id: int)
+      requires this.Valid()
+      modifies this, this.Footprint()
+      ensures this.Valid()
+      ensures ViewPairs(ViewOf(this.root)) == old(ViewPairs(ViewOf(this.root))) + {(score, id)}
+      ensures forall obj :: obj in this.Footprint() - old(this.Footprint()) ==> fresh(obj)
+      ensures fresh(this.Footprint() - old(this.Footprint()))
+    {
+      GlobalToTree(this.root, Unbounded, Unbounded);
       var priority := ((score + 1) * 1103515245 + (id + 1) * 12345) % 2147483647;
       this.root := this.InsertAt(this.root, score, id, priority, Unbounded, Unbounded);
+      TreeToGlobal(this.root, Unbounded, Unbounded);
     }
 
     method {:isolate_assertions} Merge(left: DocNode?, right: DocNode?, ghost split: int) returns (result: DocNode?)
@@ -2037,7 +2120,13 @@ module FastDocsTreap {
       result := node;
     }
 
-    method {:verify false} Remove(score: int, id: int) {
+    method {:isolate_assertions} Remove(score: int, id: int)
+      requires this.Valid()
+      modifies this, this.Footprint()
+      ensures this.Valid()
+      ensures ViewPairs(ViewOf(this.root)) == old(ViewPairs(ViewOf(this.root))) - {(score, id)}
+      ensures this.Footprint() <= old(this.Footprint())
+    {
       this.root := this.RemoveAt(this.root, score, id);
     }
 

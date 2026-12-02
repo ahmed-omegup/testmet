@@ -59,6 +59,38 @@ module FastDocsTreapSmoke {
     result := tree.InsertAt(node, score, id, priority, Unbounded, Unbounded);
   }
 
+  method {:isolate_assertions} VerifyPublicLifecycle()
+  {
+    var tree := new DocsTreap();
+    tree.Add(10, 1);
+    assert ViewPairs(ViewOf(tree.root)) == {(10, 1)};
+    tree.Add(10, 2);
+    assert ViewPairs(ViewOf(tree.root)) == {(10, 1), (10, 2)};
+    tree.Add(10, 1);
+    assert ViewPairs(ViewOf(tree.root)) == {(10, 1), (10, 2)};
+    tree.Remove(10, 99);
+    assert ViewPairs(ViewOf(tree.root)) == {(10, 1), (10, 2)};
+    tree.Remove(10, 1);
+    tree.Remove(10, 2);
+    assert ViewPairs(ViewOf(tree.root)) == {};
+    tree.Add(10, 1);
+    tree.Remove(10, 1);
+    assert tree.Valid() && ViewPairs(ViewOf(tree.root)) == {};
+  }
+
+  method {:isolate_assertions} VerifyPublicMixedScores()
+  {
+    var tree := new DocsTreap();
+    tree.Add(10, 1);
+    assert ViewPairs(ViewOf(tree.root)) == {(10, 1)};
+    tree.Add(5, 2);
+    assert ViewPairs(ViewOf(tree.root)) == {(10, 1), (5, 2)};
+    tree.Add(20, 3);
+    assert ViewPairs(ViewOf(tree.root)) == {(10, 1), (5, 2), (20, 3)};
+    tree.Remove(10, 1);
+    assert tree.Valid() && ViewPairs(ViewOf(tree.root)) == {(5, 2), (20, 3)};
+  }
+
   method {:verify false} CheckTree(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit, depth: nat) {
     expect depth < 64;
     if node != null {

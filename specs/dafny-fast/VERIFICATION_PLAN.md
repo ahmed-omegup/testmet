@@ -76,8 +76,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
   `Pull` proves cached-size recomputation when the node has no direct self
   child. Rotations, insertion, merge and removal also preserve their stated
   shape, heap and ownership invariants under their respective preconditions.
-  Public wrappers, root-level invariant composition, rank, selection, and range
-  behavior remain unproved. Gate: all exported
+  The constructor establishes the root-level `Valid` invariant, and public
+  `Add` and `Remove` preserve it and prove exact pair-set insertion and removal.
+  The invariant bridges the bounded shape and global formulations used by the
+  underlying methods. Rank, selection, range behavior and composition with
+  range-query callers remain unproved. Gate: all exported
   index operations refine their contracts,
   including ties, duplicates, empty trees and absent removals.
 
@@ -235,7 +238,17 @@ implementation is claimed. No percentage is inferred from verifier counts.
   with one CPU, 1 GiB and a 30-second per-obligation limit. Separate verified
   callers exercise insertion and repeated removal; runtime smoke passes with
   `--no-verify`. Generated treap runtime is unchanged. The proof does not yet
-  cover the public `Add` and `Remove` wrappers or ranking and range retrieval.
+  cover ranking and range retrieval.
+- Root-level `Add` and `Remove` now verify exact pair-set effects and preserve
+  `Valid` and footprint ownership; conversion lemmas connect insertion's
+  bounded shape invariant to removal's global invariant. The constructor
+  establishes the empty valid tree. A verified public lifecycle covers
+  duplicate insertion, absent removal, reinsertion and distinct score buckets;
+  all enabled declarations
+  in `DocsTreap.dfy` verify (2,732 verified, 0 errors). The included-file smoke
+  build verifies its enabled obligations and passes at runtime. Generated treap
+  runtime is unchanged. Callers marked `{:verify false}` do not yet establish
+  or preserve the root invariant.
 - 2026-12-02: `Engine.ChangeCore` and synchronous `Engine.Change` now verify
   propagation of the source ID and before/after scores into the result
   and empty matched-query sequences for absent old/new states (53 verified,
