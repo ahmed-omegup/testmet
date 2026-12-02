@@ -23,6 +23,34 @@ module FastEngineSmoke {
     assert engine.TableValid() && engine.HasValue(-1, 30);
   }
 
+  method GrowPutLifecycle()
+  {
+    var engine := new Engine(1, 0);
+    engine.Put(-1, 10);
+    engine.Put(-8, 20);
+    assert engine.TableValid() && engine.documentCount == 2;
+    assert engine.HasValue(-1, 10) && engine.HasValue(-8, 20);
+    var oldLength := engine.slots.Length;
+    engine.GrowStore();
+    assert engine.TableValid() && engine.slots.Length == 2 * oldLength + 1;
+    assert engine.documentCount == 2 && engine.HasValue(-1, 10) && engine.HasValue(-8, 20);
+    engine.Put(-1, 30);
+    assert engine.TableValid() && engine.documentCount == 2;
+    assert engine.HasValue(-1, 30) && engine.HasValue(-8, 20);
+    assert !engine.HasValue(-1, 10);
+    var found, score := engine.Lookup(-1);
+    assert found && score == 30;
+    var removed, removedSlot := engine.Delete(-8);
+    assert removed && engine.TableValid() && engine.documentCount == 1;
+    found, score := engine.Lookup(-8);
+    assert !found;
+    engine.Put(-8, 40);
+    assert engine.TableValid() && engine.documentCount == 2;
+    assert engine.HasValue(-1, 30) && engine.HasValue(-8, 40);
+    found, score := engine.Lookup(-8);
+    assert found && score == 40;
+  }
+
   method {:verify false} Main() {
     var engine := new Engine(1, 8);
     engine.Seed(1, 10);

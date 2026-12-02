@@ -113,13 +113,13 @@ implementation is claimed. No percentage is inferred from verifier counts.
   `ChangeCore` and public synchronous `Change` prove that the result carries the
   input document ID and before/after scores, and that absent old/new states have
   no corresponding matches. These are local guarantees, not yet proof of
-  matching, eviction, growth, or store/index consistency. The `Put` wrapper
-  now uses `Find`'s reusable-slot result and verified slot helpers, but remains
-  unproved because it calls `GrowStore`; rehash preservation and end-to-end
-  insertion/update semantics remain open. A finite-set lemma proves that an
-  occupancy below capacity leaves an unused slot; this is a prerequisite for,
-  not a proof of, rehash probing termination. Prove growth and the `Put`
-  wrapper; then prove seeding, query
+  matching, eviction, or store/index consistency. `GrowStore` now proves
+  termination of cyclic probing, exact preservation of every key/value
+  association, count and table invariants across rehash. `Put` proves
+  insertion or replacement, exact count change, preservation of other entries
+  and the invariant, including when growth occurs. Both require `TableValid`;
+  a composed verification example exercises insertion, growth, update, deletion
+  and reinsertion. Next prove seeding, query
   changes and document changes refine the abstract event semantics. Cover
   deferred retrieval and external-store behavior. Gate: a composed invariant
   proves all exported engine operations, including event payloads and store/index
@@ -258,6 +258,19 @@ implementation is claimed. No percentage is inferred from verifier counts.
   capacity 400,000 took 204.794, 226.123 and 224.015 ms before, versus
   208.413, 379.164 and 371.830 ms after. These noisy measurements indicate
   possible startup overhead and are not an end-to-end benchmark.
+- `Engine.dfy` verifies all enabled declarations with 1,181 obligations and
+  zero errors under 1 CPU / 1 GiB and a 10-second per-obligation limit.
+  `GrowStore` and `Put` are enabled; methods still marked `{:verify false}` are
+  not proved. The independent `GrowPutLifecycle` example verifies against their
+  contracts, and the engine smoke executable passes with `--no-verify`. Full
+  360,098-step deferred replay has zero normalized match/query or retrieval
+  association mismatches against TS; it does not check async ordering.
+  Three current replay runs took 5.526, 6.032 and 5.532 seconds. A separate
+  200,000-entry growth microbenchmark (six samples per version) had median
+  growth times 52.817 ms before and 53.649 ms after, with all entries checked
+  after each growth. The growth implementation now explicitly initializes slots
+  and calls a verified probe helper; these limited samples do not establish a
+  general performance bound. The replay excludes initial engine construction.
 - An isolated removal benchmark (200,000 inserts and four full
   delete/reinsert rounds, one CPU, three paired runs) measured median elapsed
   times of 2.493 s before and 2.496 s after the proof changes. This small
