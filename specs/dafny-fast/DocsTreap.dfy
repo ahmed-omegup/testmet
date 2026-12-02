@@ -763,6 +763,7 @@ module FastDocsTreap {
       ensures id in old(this.ids[..this.count]) ==> this.count + 1 == old(this.count)
       ensures id !in old(this.ids[..this.count]) ==> this.count == old(this.count)
       ensures this.ids == old(this.ids)
+      ensures this.left == old(this.left) && this.right == old(this.right)
     {
       ghost var before := this.ids[..this.count];
       var position := this.LowerBound(id);
@@ -995,6 +996,24 @@ module FastDocsTreap {
         reveal GlobalStructure();
         reveal LocalOwnership();
         assert GlobalFootprint(node.left) * GlobalFootprint(node.right) == {};
+      }
+    }
+
+    ghost predicate GlobalSorted(node: DocNode?)
+      reads node
+      decreases Size(node)
+    {
+      node == null || (node.SortedIds() && GlobalSorted(node.left) && GlobalSorted(node.right))
+    }
+
+    lemma GlobalSortedChildren(node: DocNode?)
+      requires GlobalSorted(node)
+      ensures node != null ==> GlobalSorted(node.left) && GlobalSorted(node.right)
+    {
+      if node != null {
+        reveal GlobalSorted();
+        assert GlobalSorted(node.left);
+        assert GlobalSorted(node.right);
       }
     }
 
@@ -1714,15 +1733,36 @@ module FastDocsTreap {
 
     method {:verify false} RemoveAt(node: DocNode?, score: int, id: int) returns (result: DocNode?) {
       if node == null { result := null; return; }
+      GlobalChildren(node);
+      GlobalSortedChildren(node);
+      reveal GlobalSizes();
       if score < node.score {
+        assert Size(node.left) < Size(node);
         node.left := this.RemoveAt(node.left, score, id);
+        assert ViewSize(ViewOf(node.left)) == Size(node.left);
+        assert ViewBST(ViewOf(node.left));
+        assert ViewHeap(ViewOf(node.left));
       } else if score > node.score {
+        assert Size(node.right) < Size(node);
         node.right := this.RemoveAt(node.right, score, id);
+        assert ViewSize(ViewOf(node.right)) == Size(node.right);
+        assert ViewBST(ViewOf(node.right));
+        assert ViewHeap(ViewOf(node.right));
       } else {
+        if node.count == 1 && id in node.ids[..node.count] {
+          ViewBSTNodeChildren(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
+          assert ViewAllLess(ViewOf(node.left), node.score);
+          assert ViewAllGreater(ViewOf(node.right), node.score);
+          result := this.Merge(node.left, node.right, node.score);
+          return;
+        }
         node.RemoveId(id);
-        if node.count == 0 { result := this.Merge(node.left, node.right, node.score); return; }
       }
-      this.Pull(node);
+      assert ViewSize(ViewOf(node.left)) == Size(node.left);
+      assert ViewSize(ViewOf(node.right)) == Size(node.right);
+      this.PullSynced(node);
+      assert ViewBST(node.view);
+      assert ViewHeap(node.view);
       result := node;
     }
 
