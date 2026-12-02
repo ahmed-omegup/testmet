@@ -95,9 +95,14 @@ implementation is claimed. No percentage is inferred from verifier counts.
    on growth. Deletion removes the first matching ID, preserves the remaining
    order, and leaves an absent ID unchanged; the empty-bucket invariant does
    not constrain stale maxima. Callers must establish bucket preconditions.
-   Prove tree ownership and ordering, subtree maxima/caps, lazy range updates,
-   split/merge and scratch growth. Prove coverage and pruning cannot miss or
-   invent matching queries.
+   `Pull` proves exact local recomputation of subtree caches; `Push` proves
+   preservation of the parent and immediate children's valid caches and
+   effective bucket scores under explicit non-aliasing conditions.
+   `CachePrunes` proves cached-bound pruning excludes local entries and passes
+   the same pruning condition to each child. Prove tree-wide ownership and
+   ordering, recursive cache validity, lazy range updates, split/merge and
+   scratch growth. Prove coverage and pruning cannot miss or invent matching
+   queries throughout the tree.
    Gate: operations refine an unoptimized query model for every valid state.
 
 6. **Range queries and top-k - In progress.** `SeedDocument` preserves document
@@ -180,6 +185,17 @@ implementation is claimed. No percentage is inferred from verifier counts.
 
 ## Evidence and current progress
 
+- Query-treap `Pull` and `Push` are enabled and prove local cache and lazy
+  propagation contracts; `CacheBounds` and `CachePrunes` connect cached bounds
+  to local entries and immediate child bounds. `Push` requires the parent,
+  children and grandchildren involved in its frame to be suitably distinct;
+  a future tree ownership invariant must establish these preconditions.
+  Recursive tree validity, full-subtree score preservation and full search
+  correctness remain unproved. A composed verified caller exercises positive
+  and negative updates, both prune conditions, and a grandchild. The combined
+  smoke and included-file verification passed (485 obligations, 0 errors);
+  runtime smoke passed with `--no-verify`. This step changes only ghost
+  definitions and contracts, not executable statements.
 - `QueriesTreap.dfy` verifies its enabled declarations (212 obligations, 0
   errors), including bucket construction, `Insert`, and `Delete`. Insert
   requires a nonempty valid bucket; Delete permits the empty bucket. Focused

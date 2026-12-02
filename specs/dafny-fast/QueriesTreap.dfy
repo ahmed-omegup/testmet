@@ -1,4 +1,8 @@
 module FastQueriesTreap {
+  ghost function MaxInt(a: int, b: int): int {
+    if a >= b then a else b
+  }
+
   class QueryEntry {
     var id: int
     var baseScore: int
@@ -25,6 +29,30 @@ module FastQueriesTreap {
     var left: QueryNode?
     var right: QueryNode?
 
+    ghost function ExpectedMax(): int
+      reads this, this.left, this.right
+    {
+      MaxInt(
+        if this.left == null then this.localMax + this.localAdd
+        else MaxInt(this.localMax + this.localAdd, this.left.subtreeMax),
+        if this.right == null then this.localMax + this.localAdd else this.right.subtreeMax)
+        + this.add
+    }
+
+    ghost function ExpectedCap(): int
+      reads this, this.left, this.right
+    {
+      MaxInt(
+        if this.left == null then this.localCap else MaxInt(this.localCap, this.left.subtreeCap),
+        if this.right == null then this.localCap else this.right.subtreeCap)
+    }
+
+    ghost predicate CacheValid()
+      reads this, this.left, this.right
+    {
+      this.subtreeMax == this.ExpectedMax() && this.subtreeCap == this.ExpectedCap()
+    }
+
     ghost predicate BucketValid()
       reads this, this.items, this.items[..]
     {
@@ -37,12 +65,43 @@ module FastQueriesTreap {
         (exists i: nat :: i < this.count && this.items[i].maxCap == this.localCap))
     }
 
+    lemma CacheBounds()
+      requires this.BucketValid() && this.CacheValid()
+      ensures forall i: nat :: i < this.count ==>
+        this.items[i].baseScore + this.localAdd + this.add <= this.subtreeMax &&
+        this.items[i].maxCap <= this.subtreeCap
+      ensures this.left != null ==>
+        this.left.subtreeMax + this.add <= this.subtreeMax &&
+        this.left.subtreeCap <= this.subtreeCap
+      ensures this.right != null ==>
+        this.right.subtreeMax + this.add <= this.subtreeMax &&
+        this.right.subtreeCap <= this.subtreeCap
+    {
+    }
+
+    lemma CachePrunes(value: int, cutoff: int, accumulated: int)
+      requires this.BucketValid() && this.CacheValid()
+      requires this.subtreeCap < value || this.subtreeMax + accumulated <= cutoff
+      ensures forall i: nat :: i < this.count ==>
+        this.items[i].maxCap < value ||
+          this.items[i].baseScore + this.localAdd + this.add + accumulated <= cutoff
+      ensures this.left != null ==>
+        this.left.subtreeCap < value || this.left.subtreeMax + this.add + accumulated <= cutoff
+      ensures this.right != null ==>
+        this.right.subtreeCap < value || this.right.subtreeMax + this.add + accumulated <= cutoff
+    {
+      this.CacheBounds();
+    }
+
     constructor(key: int, id: int, baseScore: int, maxCap: int)
       ensures this.BucketValid()
+      ensures this.CacheValid()
       ensures this.count == 1 && this.items[0] != null
       ensures this.items[0].id == id && this.items[0].baseScore == baseScore
       ensures this.items[0].maxCap == maxCap
       ensures fresh(this.items) && fresh(this.items[0])
+      ensures this.left == null && this.right == null && this.add == 0 && this.localAdd == 0
+      ensures this.localMax == baseScore && this.localCap == maxCap
     {
       this.key := key;
       this.priority := ((key + 1) * 1103515245 + 12345) % 2147483647;
@@ -174,13 +233,27 @@ module FastQueriesTreap {
     var scratch: array<int>
     var used: nat
 
-    constructor(capacity: nat) {
+    constructor(capacity: nat)
+      ensures this.root == null && this.used == 0 && fresh(this.scratch)
+    {
       this.root := null;
       this.scratch := new int[if capacity < 8 then capacity else 8];
       this.used := 0;
     }
 
-    method {:verify false} Pull(node: QueryNode) {
+    method Pull(node: QueryNode)
+      requires node.left != node && node.right != node
+      modifies node
+      ensures node.CacheValid()
+      ensures node.subtreeMax == old(node.ExpectedMax())
+      ensures node.subtreeCap == old(node.ExpectedCap())
+      ensures node.left == old(node.left) && node.right == old(node.right)
+      ensures node.add == old(node.add) && node.localAdd == old(node.localAdd)
+      ensures node.localMax == old(node.localMax) && node.localCap == old(node.localCap)
+      ensures node.items == old(node.items) && node.count == old(node.count)
+      ensures node.key == old(node.key) && node.priority == old(node.priority)
+      ensures old(node.BucketValid()) ==> node.BucketValid()
+    {
       var max := node.localMax + node.localAdd;
       var cap := node.localCap;
       if node.left != null {
@@ -194,7 +267,54 @@ module FastQueriesTreap {
       node.subtreeMax, node.subtreeCap := max + node.add, cap;
     }
 
-    method {:verify false} Push(node: QueryNode) {
+    method Push(node: QueryNode)
+      requires node.left != node && node.right != node
+      requires node.left == null || node.right == null || node.left != node.right
+      requires node.left == null ||
+        ((node.left.left == null || node.left.left !in {node, node.left, node.right}) &&
+         (node.left.right == null || node.left.right !in {node, node.left, node.right}))
+      requires node.right == null ||
+        ((node.right.left == null || node.right.left !in {node, node.left, node.right}) &&
+         (node.right.right == null || node.right.right !in {node, node.left, node.right}))
+      modifies node, node.left, node.right
+      ensures node.left == old(node.left) && node.right == old(node.right)
+      ensures node.add == 0 && node.localAdd == old(node.localAdd + node.add)
+      ensures node.subtreeMax == old(node.subtreeMax) && node.subtreeCap == old(node.subtreeCap)
+      ensures node.localMax == old(node.localMax) && node.localCap == old(node.localCap)
+      ensures node.items == old(node.items) && node.count == old(node.count)
+      ensures node.key == old(node.key) && node.priority == old(node.priority)
+      ensures old(node.BucketValid()) ==> node.BucketValid()
+      ensures forall i: nat :: i < node.count && i < node.items.Length && node.items[i] != null ==>
+        node.items[i].baseScore + node.localAdd + node.add ==
+          old(node.items[i].baseScore + node.localAdd + node.add)
+      ensures node.left != null && old(node.left.BucketValid()) ==> node.left.BucketValid()
+      ensures node.right != null && old(node.right.BucketValid()) ==> node.right.BucketValid()
+      ensures node.left != null ==> (node.left.add == old(node.left.add + node.add) &&
+        node.left.subtreeMax == old(node.left.subtreeMax + node.add) &&
+        node.left.subtreeCap == old(node.left.subtreeCap) &&
+        node.left.items == old(node.left.items) && node.left.count == old(node.left.count) &&
+        node.left.left == old(node.left.left) && node.left.right == old(node.left.right) &&
+        node.left.localAdd == old(node.left.localAdd) &&
+        node.left.localMax == old(node.left.localMax) && node.left.localCap == old(node.left.localCap))
+      ensures node.right != null ==> (node.right.add == old(node.right.add + node.add) &&
+        node.right.subtreeMax == old(node.right.subtreeMax + node.add) &&
+        node.right.subtreeCap == old(node.right.subtreeCap) &&
+        node.right.items == old(node.right.items) && node.right.count == old(node.right.count) &&
+        node.right.left == old(node.right.left) && node.right.right == old(node.right.right) &&
+        node.right.localAdd == old(node.right.localAdd) &&
+        node.right.localMax == old(node.right.localMax) && node.right.localCap == old(node.right.localCap))
+      ensures old(node.CacheValid()) ==> node.CacheValid()
+      ensures node.left != null && old(node.left.CacheValid()) ==> node.left.CacheValid()
+      ensures node.right != null && old(node.right.CacheValid()) ==> node.right.CacheValid()
+      ensures node.left != null ==> forall i: nat ::
+        i < node.left.count && i < node.left.items.Length && node.left.items[i] != null ==>
+        node.left.items[i].baseScore + node.left.localAdd + node.left.add + node.add ==
+          old(node.left.items[i].baseScore + node.left.localAdd + node.left.add + node.add)
+      ensures node.right != null ==> forall i: nat ::
+        i < node.right.count && i < node.right.items.Length && node.right.items[i] != null ==>
+        node.right.items[i].baseScore + node.right.localAdd + node.right.add + node.add ==
+          old(node.right.items[i].baseScore + node.right.localAdd + node.right.add + node.add)
+    {
       if node.add != 0 {
         if node.left != null {
           node.left.add := node.left.add + node.add;

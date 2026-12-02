@@ -30,6 +30,45 @@ module FastQueriesTreapSmoke {
     assert node.count == 0 && node.BucketValid();
   }
 
+  method {:isolate_assertions} VerifyCachePropagation()
+  {
+    var tree := new QueriesTreap(0);
+    var root := new QueryNode(10, 1, 4, 8);
+    var left := new QueryNode(5, 2, 9, 7);
+    var right := new QueryNode(20, 3, -2, 12);
+    root.left := left;
+    root.right := right;
+    root.add := -3;
+    tree.Pull(root);
+    assert root.subtreeMax == 6 && root.subtreeCap == 12 && root.CacheValid();
+    tree.Push(root);
+    assert root.add == 0 && root.localAdd == -3;
+    assert left.add == -3 && left.subtreeMax == 6;
+    assert right.add == -3 && right.subtreeMax == -5;
+    assert root.CacheValid() && left.CacheValid() && right.CacheValid();
+    root.CachePrunes(13, 0, 0);
+    assert left.subtreeCap < 13 && right.subtreeCap < 13;
+    root.add := 5;
+    tree.Pull(root);
+    tree.Push(root);
+    assert root.localAdd == 2 && left.add == 2 && right.add == 2;
+    assert root.subtreeMax == 11 && root.subtreeCap == 12;
+    assert root.CacheValid() && left.CacheValid() && right.CacheValid();
+    root.CachePrunes(1, 11, 0);
+    assert left.subtreeMax <= 11 && right.subtreeMax <= 11;
+    var grandchild := new QueryNode(1, 4, 20, 15);
+    left.left := grandchild;
+    tree.Pull(left);
+    root.add := -4;
+    tree.Pull(root);
+    tree.Push(root);
+    assert root.CacheValid() && left.CacheValid() && grandchild.CacheValid();
+    assert left.add == -2 && grandchild.add == 0;
+    assert root.subtreeMax == 18 && root.subtreeCap == 15;
+    tree.Push(grandchild);
+    assert grandchild.CacheValid() && grandchild.add == 0;
+  }
+
   method {:verify false} Main() {
     var bucket := new QueryNode(10, 1, -3, 5);
     bucket.Insert(2, 8, 1);
