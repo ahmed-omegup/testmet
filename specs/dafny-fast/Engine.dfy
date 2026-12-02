@@ -33,34 +33,53 @@ module FastEngine {
       this.documentCount := 0;
     }
 
-    method {:isolate_assertions} Find(id: int) returns (found: bool, slot: nat)
+    method {:isolate_assertions} Find(id: int) returns (found: bool, slot: nat, reusable: bool)
       requires this.slots.Length > 0 && this.keys.Length == this.slots.Length
       ensures 0 <= slot < this.slots.Length
-      ensures found ==> this.slots[slot] == 1 && this.keys[slot] == id
+      ensures found ==> reusable && this.slots[slot] == 1 && this.keys[slot] == id
+      ensures !found && reusable ==> this.slots[slot] != 1
     {
       var remainder := id % this.slots.Length;
-      var index := if remainder < 0 then remainder + this.slots.Length else remainder;
+      var start := if remainder < 0 then remainder + this.slots.Length else remainder;
       var tombstone := -1;
-      var probes := 0;
-      while probes < this.slots.Length
-        invariant 0 <= index < this.slots.Length
+      var index := start;
+      while index < this.slots.Length
+        invariant 0 <= start < this.slots.Length
+        invariant start <= index <= this.slots.Length
         invariant tombstone == -1 || 0 <= tombstone < this.slots.Length
-        invariant 0 <= probes <= this.slots.Length
+        invariant tombstone >= 0 ==> this.slots[tombstone] == 2
       {
         if this.slots[index] == 0 {
-          found := false;
+          found, reusable := false, true;
           slot := if tombstone >= 0 then tombstone else index;
           return;
         }
         if this.slots[index] == 1 && this.keys[index] == id {
-          found, slot := true, index;
+          found, slot, reusable := true, index, true;
           return;
         }
         if this.slots[index] == 2 && tombstone < 0 { tombstone := index; }
-        index := (index + 1) % this.slots.Length;
-        probes := probes + 1;
+        index := index + 1;
       }
-      found, slot := false, if tombstone >= 0 then tombstone else 0;
+      index := 0;
+      while index < start
+        invariant 0 <= index <= start < this.slots.Length
+        invariant tombstone == -1 || 0 <= tombstone < this.slots.Length
+        invariant tombstone >= 0 ==> this.slots[tombstone] == 2
+      {
+        if this.slots[index] == 0 {
+          found, reusable := false, true;
+          slot := if tombstone >= 0 then tombstone else index;
+          return;
+        }
+        if this.slots[index] == 1 && this.keys[index] == id {
+          found, slot, reusable := true, index, true;
+          return;
+        }
+        if this.slots[index] == 2 && tombstone < 0 { tombstone := index; }
+        index := index + 1;
+      }
+      found, slot, reusable := false, if tombstone >= 0 then tombstone else 0, tombstone >= 0;
     }
 
     method {:verify false} GrowStore() {
@@ -118,18 +137,18 @@ module FastEngine {
     }
 
     method {:verify false} Put(id: int, score: int) {
-      var found, slot := this.Find(id);
+      var found, slot, reusable := this.Find(id);
       if found {
         this.UpdateValueAt(id, score, slot);
         return;
       }
-      if !found && 2 * (this.documentCount + 1) > this.slots.Length {
+      if !reusable || 2 * (this.documentCount + 1) > this.slots.Length {
         this.GrowStore();
-        found, slot := this.Find(id);
+        found, slot, reusable := this.Find(id);
       }
       if found {
         this.UpdateValueAt(id, score, slot);
-      } else {
+      } else if reusable {
         this.StoreAt(id, score, slot);
       }
     }
@@ -146,7 +165,7 @@ module FastEngine {
       ensures removed && old(this.documentCount) > 0 ==> this.documentCount + 1 == old(this.documentCount)
       ensures removed ==> old(this.slots[removedSlot]) == 1 && old(this.keys[removedSlot]) == id && this.slots[removedSlot] == 2
     {
-      var found, slot := this.Find(id);
+      var found, slot, reusable := this.Find(id);
       removed, removedSlot := found, slot;
       if found {
         this.slots[slot] := 2;
@@ -159,7 +178,7 @@ module FastEngine {
       ensures found ==> exists slot: nat :: slot < this.slots.Length && this.slots[slot] == 1 && this.keys[slot] == id && this.values[slot] == score
       ensures !found ==> score == 0
     {
-      var present, slot := this.Find(id);
+      var present, slot, reusable := this.Find(id);
       found := present;
       score := if present then this.values[slot] else 0;
     }
