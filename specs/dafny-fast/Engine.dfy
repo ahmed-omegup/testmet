@@ -71,7 +71,11 @@ module FastEngine {
         if this.slots[index] == 1 {
           var remainder := this.keys[index] % slots.Length;
           var target := if remainder < 0 then remainder + slots.Length else remainder;
-          while slots[target] != 0 { target := (target + 1) % slots.Length; }
+          while slots[target] != 0
+            invariant 0 <= target < slots.Length
+          {
+            target := (target + 1) % slots.Length;
+          }
           keys[target] := this.keys[index];
           values[target] := this.values[index];
           slots[target] := 1;
@@ -93,11 +97,22 @@ module FastEngine {
       this.slots[slot] := 1;
     }
 
-    method {:verify false} Delete(id: int) {
+    method {:isolate_assertions} Delete(id: int) returns (removed: bool, removedSlot: nat)
+      requires this.slots.Length > 0 && this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
+      modifies this`documentCount, this.slots
+      ensures removedSlot < old(this.slots.Length)
+      ensures this.slots.Length == old(this.slots.Length)
+      ensures this.keys == old(this.keys) && this.values == old(this.values)
+      ensures forall slot: nat :: slot < this.slots.Length && slot != removedSlot ==> this.slots[slot] == old(this.slots[slot])
+      ensures !removed ==> this.documentCount == old(this.documentCount)
+      ensures removed ==> (this.documentCount == old(this.documentCount) || this.documentCount + 1 == old(this.documentCount))
+      ensures removed ==> old(this.slots[removedSlot]) == 1 && old(this.keys[removedSlot]) == id && this.slots[removedSlot] == 2
+    {
       var found, slot := this.Find(id);
+      removed, removedSlot := found, slot;
       if found {
         this.slots[slot] := 2;
-        this.documentCount := this.documentCount - 1;
+        if this.documentCount > 0 { this.documentCount := this.documentCount - 1; }
       }
     }
 
@@ -204,6 +219,7 @@ module FastEngine {
 
     method Change(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result)
       requires this.slots.Length > 0 && this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
+      modifies this`documentCount, this.keys, this.values, this.slots, this.ranges
       ensures result.docId == id
       ensures result.hasOld == hasOld && result.oldScore == oldScore
       ensures result.hasNew == hasNew && result.newScore == newScore
@@ -213,6 +229,7 @@ module FastEngine {
 
     method {:isolate_assertions} ChangeCore(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int, inMemory: bool) returns (result: Result)
       requires !inMemory || (this.slots.Length > 0 && this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length)
+      modifies this`documentCount, this.keys, this.values, this.slots, this.ranges
       ensures result.docId == id
       ensures result.hasOld == hasOld && result.oldScore == oldScore
       ensures result.hasNew == hasNew && result.newScore == newScore
@@ -221,7 +238,7 @@ module FastEngine {
       ensures this.retrievalWorker == old(this.retrievalWorker)
     {
       if inMemory {
-        if hasNew { this.Put(id, newScore); } else { this.Delete(id); }
+        if hasNew { this.Put(id, newScore); } else { var removed, removedSlot := this.Delete(id); }
       }
       if hasOld && hasNew && oldScore == newScore {
         var covering := this.ranges.Covering(oldScore, id);

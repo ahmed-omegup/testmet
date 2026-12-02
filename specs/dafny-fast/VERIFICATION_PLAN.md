@@ -91,15 +91,18 @@ implementation is claimed. No percentage is inferred from verifier counts.
 7. **Document table and engine - In progress.** `Find` verifies normalized
   signed-ID probing and an in-bounds result; `Lookup` proves a found ID returns
   its stored score and an absent ID returns zero. The constructor proves the
-  hash arrays are nonempty and equal-sized. `ChangeCore` and public synchronous
-  `Change` prove that the result carries the input document ID and before/after
-  scores, and that absent old/new states have no corresponding matches. These
-  are local guarantees, not yet proof of matching, eviction, growth, or
-  store/index consistency. Prove tombstones, growth and update/delete
-  preservation; then prove seeding, query changes and document changes refine
-  the abstract event semantics. Cover deferred retrieval and external-store
-  behavior. Gate: a composed invariant proves all exported engine operations,
-  including event payloads and store/index consistency under their stated
+ hash arrays are nonempty and equal-sized. `Delete` proves it tombstones only the
+ located slot, preserves the key and value arrays and all other slots, and changes
+ the count by at most one. `ChangeCore` and public synchronous `Change` prove that
+ the result carries the input document ID and before/after scores, and that absent
+ old/new states have no corresponding matches. These are local guarantees, not yet
+ proof of matching, eviction, growth, or store/index consistency. `GrowStore`
+ preserves negative IDs in smoke testing, but key/value preservation is unproved.
+ Prove growth and Put preservation; then prove seeding, query changes and document
+ changes refine the abstract event semantics. Cover deferred retrieval and
+ external-store behavior. Gate: a composed invariant proves all exported engine
+ operations, including event payloads and store/index consistency under their
+ stated preconditions.
   preconditions.
 
 8. **Service and I/O integration - Not started.** Specify the adapter contract
@@ -208,12 +211,14 @@ implementation is claimed. No percentage is inferred from verifier counts.
   0 errors for the public entry-point check). Smoke cases cover insert, update,
   unchanged score, delete, deferred and external-store paths; they run with
   `--no-verify`. `Find` verifies in a focused check (55 verified, 0 errors),
-  `Lookup` verifies with 18 obligations and 0 errors, and the engine-class check
-  reports 137 verified, 0 errors. Smoke coverage includes a forced resize with
-  negative IDs; `GrowStore` itself remains unproved. Trace replay serializes
+  `Lookup` verifies with 18 obligations and 0 errors, `Delete` with 51 obligations
+  and 0 errors, and the engine-class check with 194 verified, 0 errors. Smoke
+  coverage forces a resize with negative IDs, exercising normalized rehash
+  indexing; preservation of every key/value pair by `GrowStore` remains
+  unproved. Trace replay serializes
   value fields from the result; the latest 360,098-step comparison reports zero
   match/query-content and retrieval-association mismatches. That single run took
-  5.346s and allocated 1.664 GB; paired performance evidence is still needed.
+  5.646s and allocated 1.664 GB; paired performance evidence is still needed.
   `ChangeDeferredCore` remains unproved: its calls into worker `Register` and
   `Resolve` need a verified nested modifies frame and validity preservation.
   Deferred public methods and client wire delivery remain unproved/unimplemented.

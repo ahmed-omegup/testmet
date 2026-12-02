@@ -65,6 +65,13 @@ module FastEngineSmoke {
     expect foundNegative && negativeScore == -20;
     foundNegative, negativeScore := negativeIds.Lookup(3);
     expect foundNegative && negativeScore == 30;
+    var removed, removedSlot := negativeIds.Delete(-2);
+    expect removed && removedSlot < negativeIds.slots.Length && negativeIds.documentCount == 2;
+    foundNegative, negativeScore := negativeIds.Lookup(-2);
+    expect !foundNegative;
+    var countBeforeMissingDelete := negativeIds.documentCount;
+    removed, removedSlot := negativeIds.Delete(99);
+    expect !removed && negativeIds.documentCount == countBeforeMissingDelete;
     print "engine smoke passed\n";
   }
 }
