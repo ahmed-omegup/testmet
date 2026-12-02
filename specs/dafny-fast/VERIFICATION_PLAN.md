@@ -93,8 +93,9 @@ implementation is claimed. No percentage is inferred from verifier counts.
   its stored score and an absent ID returns zero. The constructor proves the
   hash arrays are nonempty and equal-sized. `Delete` proves it tombstones only
   the located slot, preserves the key and value arrays and all other slots, and
-  changes the count by at most one. `StoreAt` proves single-slot insertion/count
-  behavior; `UpdateValueAt` proves an existing-ID update changes only its score.
+  decrements the count exactly when the prior count is positive. `StoreAt`
+  proves single-slot insertion/count behavior; `UpdateValueAt` proves an
+  existing-ID update changes only its score.
   `ChangeCore` and public synchronous `Change` prove that the result carries the
   input document ID and before/after scores, and that absent old/new states have
   no corresponding matches. These are local guarantees, not yet proof of
@@ -214,10 +215,10 @@ implementation is claimed. No percentage is inferred from verifier counts.
   0 errors for the public entry-point check). Smoke cases cover insert, update,
   unchanged score, delete, deferred and external-store paths; they run with
   `--no-verify`. `Find` verifies in a focused check (55 verified, 0 errors),
-  `Lookup` verifies with 18 obligations and 0 errors, `Delete` with 51
+  `Lookup` verifies with 18 obligations and 0 errors, `Delete` with 55
   obligations and 0 errors, `StoreAt` with 65 obligations and 0 errors,
   `UpdateValueAt` with 29 obligations and 0 errors, and the engine-class check
-  with 288 verified, 0 errors. Smoke coverage forces a resize with negative IDs,
+  with 291 verified, 0 errors. Smoke coverage forces a resize with negative IDs,
   exercising normalized rehash indexing; preservation of every key/value pair
   by `GrowStore` remains unproved. Trace replay serializes
   value fields from the result; the latest 360,098-step comparison reports zero

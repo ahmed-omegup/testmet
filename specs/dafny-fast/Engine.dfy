@@ -143,6 +143,7 @@ module FastEngine {
       ensures forall slot: nat :: slot < this.slots.Length && slot != removedSlot ==> this.slots[slot] == old(this.slots[slot])
       ensures !removed ==> this.documentCount == old(this.documentCount)
       ensures removed ==> (this.documentCount == old(this.documentCount) || this.documentCount + 1 == old(this.documentCount))
+      ensures removed && old(this.documentCount) > 0 ==> this.documentCount + 1 == old(this.documentCount)
       ensures removed ==> old(this.slots[removedSlot]) == 1 && old(this.keys[removedSlot]) == id && this.slots[removedSlot] == 2
     {
       var found, slot := this.Find(id);
