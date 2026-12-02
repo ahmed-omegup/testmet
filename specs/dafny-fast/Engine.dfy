@@ -33,11 +33,54 @@ module FastEngine {
       this.documentCount := 0;
     }
 
+    ghost predicate ProbePathClear(id: int, position: nat)
+      requires this.slots.Length > 0 && position < this.slots.Length
+      reads this, this.slots
+    {
+      var start := id % this.slots.Length;
+      forall before: nat :: before < this.slots.Length &&
+        (if position >= start then start <= before < position
+         else start <= before || before < position) ==>
+        this.slots[before] != 0
+    }
+
+    ghost predicate ProbeReachable(id: int)
+      requires this.slots.Length > 0 && this.keys.Length == this.slots.Length
+      reads this, this.keys, this.slots
+    {
+      forall position: nat :: position < this.slots.Length &&
+        this.slots[position] == 1 && this.keys[position] == id ==>
+        this.ProbePathClear(id, position)
+    }
+
+    ghost predicate UniqueKeys()
+      requires this.keys.Length == this.slots.Length
+      reads this, this.keys, this.slots
+    {
+      forall first: nat, second: nat ::
+        first < this.slots.Length && second < this.slots.Length &&
+        first != second && this.slots[first] == 1 && this.slots[second] == 1 ==>
+        this.keys[first] != this.keys[second]
+    }
+
+    ghost predicate ValidSlotStates()
+      reads this, this.slots
+    {
+      forall slot: nat :: slot < this.slots.Length ==>
+        this.slots[slot] == 0 || this.slots[slot] == 1 || this.slots[slot] == 2
+    }
+
     method {:isolate_assertions} Find(id: int) returns (found: bool, slot: nat, reusable: bool)
       requires this.slots.Length > 0 && this.keys.Length == this.slots.Length
       ensures 0 <= slot < this.slots.Length
       ensures found ==> reusable && this.slots[slot] == 1 && this.keys[slot] == id
       ensures !found && reusable ==> this.slots[slot] != 1
+      ensures reusable ==> this.ProbePathClear(id, slot)
+      ensures !reusable && this.ValidSlotStates() ==>
+        forall position: nat :: position < this.slots.Length ==> this.slots[position] == 1
+      ensures !found && this.ProbeReachable(id) ==>
+        forall position: nat :: position < this.slots.Length ==>
+          this.slots[position] != 1 || this.keys[position] != id
     {
       var remainder := id % this.slots.Length;
       var start := if remainder < 0 then remainder + this.slots.Length else remainder;
@@ -48,6 +91,12 @@ module FastEngine {
         invariant start <= index <= this.slots.Length
         invariant tombstone == -1 || 0 <= tombstone < this.slots.Length
         invariant tombstone >= 0 ==> this.slots[tombstone] == 2
+        invariant start == id % this.slots.Length
+        invariant forall position: nat :: start <= position < index ==>
+          this.slots[position] != 1 || this.keys[position] != id
+        invariant forall position: nat :: start <= position < index ==> this.slots[position] != 0
+        invariant tombstone == -1 ==> forall position: nat :: start <= position < index ==> this.slots[position] != 2
+        invariant tombstone >= 0 ==> start <= tombstone < index
       {
         if this.slots[index] == 0 {
           found, reusable := false, true;
@@ -66,6 +115,16 @@ module FastEngine {
         invariant 0 <= index <= start < this.slots.Length
         invariant tombstone == -1 || 0 <= tombstone < this.slots.Length
         invariant tombstone >= 0 ==> this.slots[tombstone] == 2
+        invariant start == id % this.slots.Length
+        invariant forall position: nat :: start <= position < this.slots.Length ==>
+          this.slots[position] != 1 || this.keys[position] != id
+        invariant forall position: nat :: position < index ==>
+          this.slots[position] != 1 || this.keys[position] != id
+        invariant forall position: nat :: start <= position < this.slots.Length ==> this.slots[position] != 0
+        invariant forall position: nat :: position < index ==> this.slots[position] != 0
+        invariant tombstone == -1 ==> forall position: nat :: start <= position < this.slots.Length ==> this.slots[position] != 2
+        invariant tombstone == -1 ==> forall position: nat :: position < index ==> this.slots[position] != 2
+        invariant tombstone >= 0 ==> start <= tombstone || tombstone < index
       {
         if this.slots[index] == 0 {
           found, reusable := false, true;
@@ -109,13 +168,19 @@ module FastEngine {
       requires this.slots.Length > 0 && this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
       requires this.keys != this.values && this.keys != this.slots && this.values != this.slots
       requires slot < this.slots.Length
+      requires this.slots[slot] != 1 && this.ProbePathClear(id, slot)
       modifies this`documentCount, this.keys, this.values, this.slots
       ensures slot < old(this.slots.Length)
       ensures this.keys == old(this.keys) && this.values == old(this.values) && this.slots == old(this.slots)
       ensures this.keys[slot] == id && this.values[slot] == score && this.slots[slot] == 1
-      ensures this.documentCount == old(this.documentCount) + (if old(this.slots[slot]) == 1 then 0 else 1)
+      ensures this.documentCount == old(this.documentCount) + 1
       ensures forall other: nat :: other < this.slots.Length && other != slot ==>
         this.keys[other] == old(this.keys[other]) && this.values[other] == old(this.values[other]) && this.slots[other] == old(this.slots[other])
+      ensures forall key: int :: old(this.ProbeReachable(key)) ==> this.ProbeReachable(key)
+      ensures old(this.UniqueKeys()) &&
+        (forall other: nat :: other < this.slots.Length && old(this.slots[other]) == 1 ==> old(this.keys[other]) != id) ==>
+        this.UniqueKeys()
+      ensures old(this.ValidSlotStates()) ==> this.ValidSlotStates()
     {
       if this.slots[slot] != 1 { this.documentCount := this.documentCount + 1; }
       this.keys[slot] := id;
@@ -132,6 +197,10 @@ module FastEngine {
       ensures this.values[slot] == score
       ensures forall other: nat :: other < this.values.Length && other != slot ==>
         this.values[other] == old(this.values[other])
+      ensures old(this.values != this.keys && this.values != this.slots) ==>
+        (forall key: int :: old(this.ProbeReachable(key)) ==> this.ProbeReachable(key)) &&
+        (old(this.UniqueKeys()) ==> this.UniqueKeys()) &&
+        (old(this.ValidSlotStates()) ==> this.ValidSlotStates())
     {
       this.values[slot] := score;
     }
@@ -164,6 +233,15 @@ module FastEngine {
       ensures removed ==> (this.documentCount == old(this.documentCount) || this.documentCount + 1 == old(this.documentCount))
       ensures removed && old(this.documentCount) > 0 ==> this.documentCount + 1 == old(this.documentCount)
       ensures removed ==> old(this.slots[removedSlot]) == 1 && old(this.keys[removedSlot]) == id && this.slots[removedSlot] == 2
+      ensures !removed && old(this.ProbeReachable(id)) ==>
+        forall slot: nat :: slot < old(this.slots.Length) ==>
+          old(this.slots[slot]) != 1 || old(this.keys[slot]) != id
+      ensures old(this.keys != this.slots) ==>
+        forall key: int :: old(this.ProbeReachable(key)) ==> this.ProbeReachable(key)
+      ensures old(this.keys != this.slots && this.UniqueKeys()) ==> this.UniqueKeys()
+      ensures old(this.ValidSlotStates()) ==> this.ValidSlotStates()
+      ensures removed && old(this.keys != this.slots && this.UniqueKeys()) ==>
+        forall slot: nat :: slot < this.slots.Length ==> this.slots[slot] != 1 || this.keys[slot] != id
     {
       var found, slot, reusable := this.Find(id);
       removed, removedSlot := found, slot;
@@ -177,6 +255,8 @@ module FastEngine {
       requires this.slots.Length > 0 && this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
       ensures found ==> exists slot: nat :: slot < this.slots.Length && this.slots[slot] == 1 && this.keys[slot] == id && this.values[slot] == score
       ensures !found ==> score == 0
+      ensures this.ProbeReachable(id) && !found ==>
+        forall slot: nat :: slot < this.slots.Length ==> this.slots[slot] != 1 || this.keys[slot] != id
     {
       var present, slot, reusable := this.Find(id);
       found := present;

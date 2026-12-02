@@ -80,6 +80,39 @@ module FastEngineSmoke {
     var countBeforeMissingDelete := negativeIds.documentCount;
     removed, removedSlot := negativeIds.Delete(99);
     expect !removed && negativeIds.documentCount == countBeforeMissingDelete;
+    var collisions := new Engine(4, 1);
+    collisions.Put(8, 80);
+    collisions.Put(17, 170);
+    collisions.Put(26, 260);
+    removed, removedSlot := collisions.Delete(8);
+    expect removed && removedSlot == 8;
+    var foundCollision, collisionScore := collisions.Lookup(26);
+    expect foundCollision && collisionScore == 260;
+    var foundSlot, slot, reusable := collisions.Find(35);
+    expect !foundSlot && reusable && slot == 8;
+    collisions.Put(35, 350);
+    foundCollision, collisionScore := collisions.Lookup(17);
+    expect foundCollision && collisionScore == 170;
+    foundCollision, collisionScore := collisions.Lookup(35);
+    expect foundCollision && collisionScore == 350;
+
+    var full := new Engine(1, 1);
+    full.keys[0], full.values[0], full.slots[0] := 0, 10, 1;
+    full.keys[1], full.values[1], full.slots[1] := 1, 20, 1;
+    full.keys[2], full.values[2], full.slots[2] := 2, 30, 1;
+    full.documentCount := 3;
+    foundSlot, slot, reusable := full.Find(3);
+    expect !foundSlot && !reusable;
+    full.Put(3, 40);
+    expect full.documentCount == 4;
+    foundCollision, collisionScore := full.Lookup(0);
+    expect foundCollision && collisionScore == 10;
+    foundCollision, collisionScore := full.Lookup(1);
+    expect foundCollision && collisionScore == 20;
+    foundCollision, collisionScore := full.Lookup(2);
+    expect foundCollision && collisionScore == 30;
+    foundCollision, collisionScore := full.Lookup(3);
+    expect foundCollision && collisionScore == 40;
     print "engine smoke passed\n";
   }
 }

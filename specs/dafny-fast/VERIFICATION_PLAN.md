@@ -90,25 +90,34 @@ implementation is claimed. No percentage is inferred from verifier counts.
 
 7. **Document table and engine - In progress.** `Find` verifies normalized
   signed-ID probing, an in-bounds result, and a reusable-slot flag that prevents
-  insertion from overwriting an active slot; `Lookup` proves a found ID returns
-  its stored score and an absent ID returns zero. The constructor proves the
+  insertion from overwriting an active slot. A returned reusable slot has no
+  empty predecessor on its probe path; with valid slot states, a non-reusable
+  result implies the table is full. The `ProbeReachable` predicate specifies
+  that every active key has no empty predecessor. Under this explicit condition,
+  `Find` and `Lookup` prove that an unsuccessful search means the key is absent;
+  a successful lookup returns a score from an active slot. The constructor proves the
   hash arrays are nonempty and equal-sized. `Delete` proves it tombstones only
-  the located slot, preserves the key and value arrays and all other slots, and
-  decrements the count exactly when the prior count is positive. `StoreAt`
-  proves single-slot insertion/count behavior; `UpdateValueAt` proves an
-  existing-ID update changes only its score.
+  the located slot, preserves the array references and all other slots, and
+  decrements the count exactly when the prior count is positive. If keys and
+  slots are distinct, deletion preserves reachability and key uniqueness; with
+  unique keys, a successful deletion removes the key. `StoreAt` preserves
+  reachability and, if its new key is absent, uniqueness; `UpdateValueAt`
+  preserves both when its value array is distinct from the key and slot arrays.
+  These operations also preserve valid slot states under their stated conditions.
   `ChangeCore` and public synchronous `Change` prove that the result carries the
   input document ID and before/after scores, and that absent old/new states have
   no corresponding matches. These are local guarantees, not yet proof of
   matching, eviction, growth, or store/index consistency. The `Put` wrapper
   now uses `Find`'s reusable-slot result and verified slot helpers, but remains
   unproved because it calls `GrowStore`; rehash preservation and end-to-end
-  insertion/update semantics remain open. Prove growth and the `Put` wrapper; then prove seeding, query
+  insertion/update semantics remain open. The constructor does not yet prove
+  that all slots start empty, and reachability, uniqueness, valid slot states
+  and accurate occupancy are not yet established as a composed engine invariant.
+  Prove initialization, growth and the `Put` wrapper; then prove seeding, query
   changes and document changes refine the abstract event semantics. Cover
   deferred retrieval and external-store behavior. Gate: a composed invariant
   proves all exported engine operations, including event payloads and store/index
-  consistency under their stated preconditions.
-  preconditions.
+  consistency under their stated   preconditions.
 
 8. **Service and I/O integration - Not started.** Specify the adapter contract
    for LMDB transactions, missing data, errors, persistence and recovery;
@@ -228,6 +237,13 @@ implementation is claimed. No percentage is inferred from verifier counts.
   `ChangeDeferredCore` remains unproved: its calls into worker `Register` and
   `Resolve` need a verified nested modifies frame and validity preservation.
   Deferred public methods and client wire delivery remain unproved/unimplemented.
+- Probe-reachability, unique-key and valid-slot-state predicates and the
+  conditional table-helper contracts above pass an enabled engine-class
+  verification (516 verified, 0 errors). This does not verify methods marked
+  `{:verify false}` or establish the invariants at every public entry point.
+  Runtime smoke cases cover a wraparound collision chain with tombstone reuse
+  and an artificially full table followed by growth. The generated engine
+  namespace is unchanged by the ghost-only proof changes.
 - An isolated removal benchmark (200,000 inserts and four full
   delete/reinsert rounds, one CPU, three paired runs) measured median elapsed
   times of 2.493 s before and 2.496 s after the proof changes. This small
