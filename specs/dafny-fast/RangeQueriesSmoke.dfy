@@ -29,6 +29,36 @@ module FastRangeQueriesSmoke {
     assert matches == 0;
   }
 
+  method {:isolate_assertions} VerifyRegistryGrowth()
+  {
+    var engine := new RangeQueries(0);
+    var first := engine.ReserveQueryId();
+    assert first == 1 && engine.nextId == 2 && engine.queries.Length == 2;
+    engine.StoreQueryInfo(first, 10, 20, 2, 1, 5);
+    var firstQuery := engine.queries[first];
+    assert firstQuery != null && firstQuery.minScore == 10 && firstQuery.matches == 1;
+    var second := engine.ReserveQueryId();
+    assert second == 2 && engine.nextId == 3 && engine.queries.Length == 4;
+    assert engine.queries[first] == firstQuery;
+    engine.StoreQueryInfo(second, 30, 40, 0, 0, -3);
+    assert engine.queries[first] == firstQuery;
+    assert firstQuery.minScore == 10 && firstQuery.matches == 1;
+    assert engine.queries[second] != null && engine.queries[second].limit == 0;
+    var third := engine.ReserveQueryId();
+    assert third == 3 && engine.nextId == 4 && engine.queries.Length == 4;
+    assert engine.queries[first] == firstQuery;
+    engine.StoreQueryInfo(third, 50, 60, 1, 0, 0);
+    assert engine.queries[first] == firstQuery && engine.queries[second] != null;
+    engine.ClearQueryInfo(second);
+    assert engine.queries[second] == null && engine.queries[first] == firstQuery;
+    assert engine.queries[third] != null;
+    engine.ClearQueryInfo(second);
+    assert engine.queries[second] == null && engine.queries[first] == firstQuery;
+    var fourth := engine.ReserveQueryId();
+    assert fourth == 4 && engine.nextId == 5 && engine.queries.Length == 8;
+    assert engine.queries[first] == firstQuery && engine.queries[second] == null;
+  }
+
   method {:verify false} Main() {
     var engine := new RangeQueries(8);
     engine.SeedDocument(10, 1);

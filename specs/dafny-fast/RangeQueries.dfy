@@ -51,12 +51,19 @@ module FastRangeQueries {
       ensures this.docs.Valid()
       ensures this.nextId == 1 && this.queries.Length == queryCapacity + 1
       ensures this.docs.root == null && this.docs.Footprint() == {}
-      ensures fresh(this.docs)
+      ensures fresh(this.docs) && fresh(this.queries)
+      ensures this.RegistryValid()
     {
       this.docs := new DocsTreap();
       this.queryIndex := new QueriesTreap(queryCapacity);
       this.queries := new QueryInfo?[queryCapacity + 1];
       this.nextId := 1;
+    }
+
+    ghost predicate RegistryValid()
+      reads this, this.queries
+    {
+      1 <= this.nextId <= this.queries.Length
     }
 
     method SeedDocument(score: int, id: int)
@@ -88,11 +95,28 @@ module FastRangeQueries {
       TakeIdsLength(RangeIds(ViewEntries(ViewOf(this.docs.root)), minScore, maxScore), limit);
     }
 
-    method {:verify false} AddQuery(minScore: int, maxScore: int, limit: nat) returns (id: nat) {
+    method ReserveQueryId() returns (id: nat)
+      requires this.RegistryValid()
+      modifies this
+      ensures this.RegistryValid()
+      ensures id == old(this.nextId) && this.nextId == id + 1
+      ensures this.queries.Length ==
+        (if old(this.nextId) == old(this.queries.Length)
+         then 2 * old(this.queries.Length) else old(this.queries.Length))
+      ensures forall index: nat :: index < old(this.queries.Length) ==>
+        this.queries[index] == old(this.queries[index])
+      ensures this.queries == old(this.queries) || fresh(this.queries)
+      ensures this.docs == old(this.docs) && this.queryIndex == old(this.queryIndex)
+    {
       if this.nextId == this.queries.Length {
         var expanded := new QueryInfo?[2 * this.queries.Length];
         var index := 0;
-        while index < this.queries.Length {
+        while index < this.queries.Length
+          modifies expanded
+          invariant 0 <= index <= this.queries.Length
+          invariant expanded.Length == 2 * this.queries.Length
+          invariant forall i: nat :: i < index ==> expanded[i] == this.queries[i]
+        {
           expanded[index] := this.queries[index];
           index := index + 1;
         }
@@ -100,18 +124,46 @@ module FastRangeQueries {
       }
       id := this.nextId;
       this.nextId := this.nextId + 1;
+    }
+
+    method StoreQueryInfo(id: nat, minScore: int, maxScore: int, limit: nat,
+        matches: nat, baseScore: int)
+      requires id < this.queries.Length
+      modifies this.queries
+      ensures this.queries[id] != null && fresh(this.queries[id])
+      ensures this.queries[id].minScore == minScore && this.queries[id].maxScore == maxScore
+      ensures this.queries[id].limit == limit && this.queries[id].matches == matches
+      ensures this.queries[id].baseScore == baseScore
+      ensures forall index: nat :: index < this.queries.Length && index != id ==>
+        this.queries[index] == old(this.queries[index])
+    {
+      this.queries[id] := new QueryInfo(minScore, maxScore, limit, matches, baseScore);
+    }
+
+    method ClearQueryInfo(id: nat)
+      requires id < this.queries.Length
+      modifies this.queries
+      ensures this.queries[id] == null
+      ensures forall index: nat :: index < this.queries.Length && index != id ==>
+        this.queries[index] == old(this.queries[index])
+    {
+      this.queries[id] := null;
+    }
+
+    method {:verify false} AddQuery(minScore: int, maxScore: int, limit: nat) returns (id: nat) {
+      id := this.ReserveQueryId();
       var start, matches := this.InitialSelection(minScore, maxScore, limit);
       var effective := start + limit;
       this.queryIndex.Add(minScore, id, effective, maxScore);
       var accumulated := this.queryIndex.AccumulatedAddAtKey(minScore);
-      this.queries[id] := new QueryInfo(minScore, maxScore, limit, matches, effective - accumulated);
+      this.StoreQueryInfo(id, minScore, maxScore, limit, matches, effective - accumulated);
     }
 
     method {:verify false} RemoveQuery(id: nat) {
       if id >= this.queries.Length || this.queries[id] == null { return; }
       var query := this.queries[id];
       this.queryIndex.Remove(query.minScore, id);
-      this.queries[id] := null;
+      this.ClearQueryInfo(id);
     }
 
     method {:verify false} Covering(score: int, id: int) returns (queries: seq<int>) {

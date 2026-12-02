@@ -100,6 +100,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
    bounded, filtered in-order document sequence. `InitialSelection`, now used
    by `AddQuery`, proves its initial match count equals the length of that
    sequence and its starting rank is the number of entries below the minimum.
+   The registry constructor establishes `RegistryValid`, and the helpers used
+   by `AddQuery` and `RemoveQuery` verify monotonic ID reservation, array growth
+   and preservation of old entries, exact query-info storage, and clearing
+   without changing other slots. Reservation proves numeric freshness relative
+   to previously issued IDs, not that every unissued slot is null.
    These results require a valid document index; `AddQuery` and its query-index
    updates remain unverified and do not yet establish those preconditions.
    Connect both indexes to the query registry. Prove ID allocation/removal,
@@ -179,6 +184,19 @@ implementation is claimed. No percentage is inferred from verifier counts.
   registration, index maintenance, and the engine's establishment of
   preconditions remain unproved. The extracted runtime method has not yet
   received a paired performance comparison.
+- Registry helpers and constructor verify in a current enabled
+  `RangeQueries.dfy` run (17 verified, 0 errors). All enabled
+  `RangeQueriesSmoke.dfy` declarations verify (205 assertions), including
+  growth from zero capacity, preserving and clearing entries, repeated
+  clearing, and a further reservation. These checks do not verify `AddQuery`,
+  `RemoveQuery`, query-index consistency, or caller preconditions. Runtime
+  smoke passes with `--no-verify`. On the same query-focused trace, three paired
+  runs against the prior revision had median times 1359.689 ms before and
+  1357.035 ms after; allocations were approximately 649.5 MB for both.
+  One full deferred replay of each produced identical aggregate counts
+  (360,098 items, 319,092 matches, 437,463 evictions, 256,377 retrieval
+  batches, 886,567 retrieval documents); this is not event-by-event parity or
+  conclusive performance evidence.
 - `RetrievalWorker.dfy` previously verified with **0 errors** using a larger
   solver budget. The resource-limited commands below can time out before all
   obligations are checked; a timeout is not a successful verification.
