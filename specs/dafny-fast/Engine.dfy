@@ -7,7 +7,7 @@ module FastEngine {
 
   datatype Retrieval = Retrieval(docId: int, score: int, queryId: int)
   datatype Eviction = Eviction(queryId: int, docId: int)
-  datatype Result = Result(matchedOld: seq<int>, matchedNew: seq<int>, evictions: seq<Eviction>, retrievals: seq<Retrieval>)
+  datatype Result = Result(docId: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int, matchedOld: seq<int>, matchedNew: seq<int>, evictions: seq<Eviction>, retrievals: seq<Retrieval>)
   datatype LoadedDocument = LoadedDocument(docId: int, score: int)
   datatype RetrievedDocument = RetrievedDocument(docId: int, score: int, queries: seq<int>)
 
@@ -147,7 +147,7 @@ module FastEngine {
         index := index + 1;
       }
       var resolved := this.retrievalWorker.Resolve(id, 0);
-      result := Result(change.matchedOld, change.matchedNew, change.evictions, []);
+      result := Result(change.docId, change.hasOld, change.oldScore, change.hasNew, change.newScore, change.matchedOld, change.matchedNew, change.evictions, []);
     }
 
     method {:verify false} BeginRetrieval() returns (started: bool, batchNumber: nat, docs: seq<int>) {
@@ -184,17 +184,25 @@ module FastEngine {
       this.retrievalWorker.Finish();
     }
 
-    method {:verify false} Change(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result) {
+    method Change(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result)
+      ensures result.docId == id
+      ensures result.hasOld == hasOld && result.oldScore == oldScore
+      ensures result.hasNew == hasNew && result.newScore == newScore
+    {
       result := this.ChangeCore(id, hasOld, oldScore, hasNew, newScore, true);
     }
 
-    method {:verify false} ChangeCore(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int, inMemory: bool) returns (result: Result) {
+    method {:isolate_assertions} ChangeCore(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int, inMemory: bool) returns (result: Result)
+      ensures result.docId == id
+      ensures result.hasOld == hasOld && result.oldScore == oldScore
+      ensures result.hasNew == hasNew && result.newScore == newScore
+    {
       if inMemory {
         if hasNew { this.Put(id, newScore); } else { this.Delete(id); }
       }
       if hasOld && hasNew && oldScore == newScore {
         var covering := this.ranges.Covering(oldScore, id);
-        result := Result(covering, covering, [], []);
+        result := Result(id, hasOld, oldScore, hasNew, newScore, covering, covering, [], []);
         return;
       }
       var oldMatches: seq<int> := [];
@@ -206,10 +214,13 @@ module FastEngine {
       var retrievals := new Retrieval[|oldMatches|];
       var retrievalCount := 0;
       var index := 0;
-      while index < |oldMatches| {
+      while index < |oldMatches|
+        invariant index <= |oldMatches|
+        invariant retrievalCount <= index
+      {
         var queryId := oldMatches[index];
-        if !(queryId in newMatches) {
-          var hasReplacement, replacement := this.ranges.FillGap(queryId);
+        if queryId >= 0 && !(queryId in newMatches) {
+          var hasReplacement, replacement := this.ranges.FillGap(queryId as nat);
           if hasReplacement {
             var found, score := true, 0;
             if inMemory { found, score := this.Lookup(replacement); }
@@ -225,10 +236,13 @@ module FastEngine {
       var evictions := new Eviction[|blocked|];
       var evictionCount := 0;
       index := 0;
-      while index < |blocked| {
+      while index < |blocked|
+        invariant index <= |blocked|
+        invariant evictionCount <= index
+      {
         var queryId := blocked[index];
-        if !(queryId in oldMatches) {
-          var found, evicted := this.ranges.PickOverflowDoc(queryId);
+        if queryId >= 0 && !(queryId in oldMatches) {
+          var found, evicted := this.ranges.PickOverflowDoc(queryId as nat);
           if found {
             evictions[evictionCount] := Eviction(queryId, evicted);
             evictionCount := evictionCount + 1;
@@ -236,7 +250,7 @@ module FastEngine {
         }
         index := index + 1;
       }
-      result := Result(oldMatches, newMatches, evictions[..evictionCount], retrievals[..retrievalCount]);
+      result := Result(id, hasOld, oldScore, hasNew, newScore, oldMatches, newMatches, evictions[..evictionCount], retrievals[..retrievalCount]);
     }
   }
 }

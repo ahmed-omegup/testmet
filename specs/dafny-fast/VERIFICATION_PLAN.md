@@ -89,11 +89,16 @@ implementation is claimed. No percentage is inferred from verifier counts.
    Gate: results equal the specified selected set after every valid transition.
 
 7. **Document table and engine - Not started.** Prove hash-table lookup,
-   tombstones, growth and update/delete preservation; then prove seeding,
-   query changes and document changes refine the abstract event semantics.
-   Cover synchronous and deferred retrieval and external-store behavior.
-   Gate: a composed invariant proves all exported engine operations, including
-   event payloads and store/index consistency under their stated preconditions.
+7. **Document table and engine - In progress.** `ChangeCore` and the public
+  synchronous `Change` prove that the returned result carries the input
+  document ID and before/after score state. This is payload provenance only;
+  it does not prove matching, eviction, hash-table behavior, or store/index
+  consistency. Prove hash-table lookup, tombstones, growth and update/delete
+  preservation; then prove seeding, query changes and document changes refine
+  the abstract event semantics. Cover deferred retrieval and external-store
+  behavior. Gate: a composed invariant proves all exported engine operations,
+  including event payloads and store/index consistency under their stated
+  preconditions.
 
 8. **Service and I/O integration - Not started.** Specify the adapter contract
    for LMDB transactions, missing data, errors, persistence and recovery;
@@ -195,6 +200,14 @@ implementation is claimed. No percentage is inferred from verifier counts.
   proves the additional promoted-root priority property needed by rotations.
   Whole-file verification reports 2,615 verified, 0 errors for enabled
   obligations; methods marked `{:verify false}` remain outside the proof.
+- 2026-12-02: `Engine.ChangeCore` and synchronous `Engine.Change` now verify
+  propagation of the source ID and before/after scores into the result
+  (46 verified, 0 errors for the public entry-point check). Smoke cases cover
+  insert, update, unchanged score, delete, deferred and external-store paths;
+  they run with `--no-verify`. Trace replay serializes value fields from the
+  result, and the 360,098-step comparison reports zero match/query-content and
+  retrieval-association mismatches. Deferred public methods and client wire
+  delivery remain unproved/unimplemented.
 - An isolated removal benchmark (200,000 inserts and four full
   delete/reinsert rounds, one CPU, three paired runs) measured median elapsed
   times of 2.493 s before and 2.496 s after the proof changes. This small

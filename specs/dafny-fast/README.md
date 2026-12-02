@@ -16,6 +16,11 @@ protocol with retrieval disabled, matching the default TS socket worker. It uses
 the in-memory document table. The replay host also offers an LMDB-backed mode;
 the TCP worker and a production asynchronous I/O scheduler do not use it.
 
+The engine's change result carries the document ID, before/after presence and
+scores, matched query IDs, evictions, and retrieval requests. This is an
+internal value-bearing result, not a client wire event; the TCP worker still
+uses the benchmark protocol and does not deliver per-document notifications.
+
 ## TCP worker
 
 ```sh

@@ -185,7 +185,9 @@ internal static class FastTraceReplay {
             matches++;
             evictions += result.dtor_evictions.Count;
             if (trace) events!.Add(new {
-              kind = "match", docId = item.Id, old = item.Old, @new = item.New,
+              kind = "match", docId = Safe(result.dtor_docId),
+              old = result.dtor_hasOld ? Safe(result.dtor_oldScore) : (long?)null,
+              @new = result.dtor_hasNew ? Safe(result.dtor_newScore) : (long?)null,
               matchesOld = result.dtor_matchedOld.Select(Safe).ToArray(),
               matchesNew = result.dtor_matchedNew.Select(Safe).ToArray(),
               evictions = result.dtor_evictions.Select(eviction => new[] { Safe(eviction.dtor_queryId), Safe(eviction.dtor_docId) }).ToArray()
