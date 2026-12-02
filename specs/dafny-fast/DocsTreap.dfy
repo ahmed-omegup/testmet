@@ -1075,6 +1075,9 @@ module FastDocsTreap {
       ensures node.left == old(node.left) && node.right == old(node.right)
       ensures node.size == node.count + Size(node.left) + Size(node.right)
       ensures node.view == ViewNode(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right))
+      ensures old(node.left != node && node.right != node &&
+        ViewSize(ViewOf(node.left)) == Size(node.left) && ViewSize(ViewOf(node.right)) == Size(node.right)) ==>
+        node.size == ViewSize(node.view)
     {
       node.size := node.count + Size(node.left) + Size(node.right);
       node.view := ViewNode(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
@@ -1881,7 +1884,7 @@ module FastDocsTreap {
       assert ViewAllGreater(ViewOf(node.right), node.score);
       assert node.SortedIds();
       assert GlobalSorted(node.left) && GlobalSorted(node.right);
-      this.PullSynced(node);
+      this.Pull(node);
       assert ViewOf(node.left) == beforePullLeft && ViewOf(node.right) == beforePullRight;
       assert node.owned <= initialFootprint;
       assert LocalOwnership(node);
