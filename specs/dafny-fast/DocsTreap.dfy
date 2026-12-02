@@ -763,6 +763,10 @@ module FastDocsTreap {
       ensures id in old(this.ids[..this.count]) ==> this.count + 1 == old(this.count)
       ensures id !in old(this.ids[..this.count]) ==> this.count == old(this.count)
       ensures this.ids == old(this.ids)
+      ensures this.score == old(this.score) && this.priority == old(this.priority)
+      ensures this.left == old(this.left) && this.right == old(this.right)
+      ensures this.size == old(this.size) && this.view == old(this.view)
+      ensures this.owned == old(this.owned) && this.localOwned == old(this.localOwned)
     {
       ghost var before := this.ids[..this.count];
       var position := this.LowerBound(id);
@@ -777,6 +781,10 @@ module FastDocsTreap {
         invariant position <= index < this.count
         invariant this.count == |before| && this.count <= target.Length
         invariant target == this.ids
+        invariant this.score == old(this.score) && this.priority == old(this.priority)
+        invariant this.left == old(this.left) && this.right == old(this.right)
+        invariant this.size == old(this.size) && this.view == old(this.view)
+        invariant this.owned == old(this.owned) && this.localOwned == old(this.localOwned)
         invariant forall offset :: 0 <= offset < position ==> target[offset] == before[offset]
         invariant forall offset :: position <= offset < index ==> target[offset] == before[offset + 1]
         invariant forall offset :: index < offset < this.count ==> target[offset] == before[offset]
@@ -998,6 +1006,22 @@ module FastDocsTreap {
       }
     }
 
+    ghost predicate GlobalSorted(node: DocNode?)
+      reads node, if node == null then {} else node.owned + {node.ids}
+      decreases Size(node)
+    {
+      node == null || (node.SortedIds() && GlobalSorted(node.left) && GlobalSorted(node.right))
+    }
+
+    lemma GlobalSortedChildren(node: DocNode?)
+      requires GlobalInvariant(node) && GlobalSorted(node)
+      ensures node != null ==> GlobalSorted(node.left) && GlobalSorted(node.right)
+    {
+      if node != null {
+        reveal GlobalSorted();
+      }
+    }
+
     ghost predicate TreeInvariant(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
       reads *
     {
@@ -1057,12 +1081,17 @@ module FastDocsTreap {
     }
 
     method PullSynced(node: DocNode)
-      
+      requires node.left != node && node.right != node
       requires node.count <= node.ids.Length
       requires ViewSize(ViewOf(node.left)) == Size(node.left)
       requires ViewSize(ViewOf(node.right)) == Size(node.right)
       modifies node
       ensures node.count <= node.ids.Length
+      ensures node.score == old(node.score) && node.priority == old(node.priority)
+      ensures node.ids == old(node.ids) && node.count == old(node.count)
+      ensures node.left == old(node.left) && node.right == old(node.right)
+      ensures ViewOf(node.left) == old(ViewOf(node.left)) && ViewOf(node.right) == old(ViewOf(node.right))
+      ensures node.owned == old(node.owned) && node.localOwned == old(node.localOwned) && node.created == old(node.created)
       ensures node.size == ViewSize(node.view)
       ensures node.view == ViewNode(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right))
     {
@@ -1537,17 +1566,44 @@ module FastDocsTreap {
       this.root := this.InsertAt(this.root, score, id, priority, Unbounded, Unbounded);
     }
 
-    method Merge(left: DocNode?, right: DocNode?, ghost split: int) returns (result: DocNode?)
+    method {:isolate_assertions} Merge(left: DocNode?, right: DocNode?, ghost split: int) returns (result: DocNode?)
       requires GlobalInvariant(left) && GlobalInvariant(right)
       requires ViewAllLess(ViewOf(left), split) && ViewAllGreater(ViewOf(right), split)
       requires GlobalFootprint(left) * GlobalFootprint(right) == {}
       modifies GlobalFootprint(left) + GlobalFootprint(right)
       decreases Size(left) + Size(right)
       ensures left != null || right != null ==> result != null
+      ensures ViewOf(result) == ViewJoin(old(ViewOf(left)), old(ViewOf(right)))
+      ensures result == null || result.size == ViewSize(result.view)
+      ensures ViewBST(ViewOf(result)) && ViewHeap(ViewOf(result))
+      ensures GlobalInvariant(result)
+      ensures GlobalFootprint(result) == old(GlobalFootprint(left) + GlobalFootprint(right))
+      ensures old(GlobalSorted(left) && GlobalSorted(right)) ==> GlobalSorted(result)
+      ensures forall bound: int ::
+        old(ViewAllLess(ViewOf(left), bound) && ViewAllLess(ViewOf(right), bound)) ==>
+        ViewAllLess(ViewOf(result), bound)
+      ensures forall bound: int ::
+        old(ViewAllGreater(ViewOf(left), bound) && ViewAllGreater(ViewOf(right), bound)) ==>
+        ViewAllGreater(ViewOf(result), bound)
     {
       ghost var oldLeftView := ViewOf(left);
       ghost var oldRightView := ViewOf(right);
       ghost var initialFootprint := GlobalFootprint(left) + GlobalFootprint(right);
+      ghost var inputsSorted := GlobalSorted(left) && GlobalSorted(right);
+      assert ViewBST(oldLeftView) && ViewBST(oldRightView);
+      assert ViewHeap(oldLeftView) && ViewHeap(oldRightView);
+      ViewJoinPreservesBST(oldLeftView, oldRightView, split);
+      ViewJoinPreservesHeap(oldLeftView, oldRightView);
+      forall bound: int | ViewAllLess(oldLeftView, bound) && ViewAllLess(oldRightView, bound)
+        ensures ViewAllLess(ViewJoin(oldLeftView, oldRightView), bound)
+      {
+        ViewJoinPreservesAllLess(oldLeftView, oldRightView, bound);
+      }
+      forall bound: int | ViewAllGreater(oldLeftView, bound) && ViewAllGreater(oldRightView, bound)
+        ensures ViewAllGreater(ViewJoin(oldLeftView, oldRightView), bound)
+      {
+        ViewJoinPreservesAllGreater(oldLeftView, oldRightView, bound);
+      }
       if left == null {
         result := right;
         reveal ViewJoin();
@@ -1567,6 +1623,7 @@ module FastDocsTreap {
       else if left.priority > right.priority {
         GlobalChildren(left);
         GlobalChildrenDisjoint(left);
+        if inputsSorted { GlobalSortedChildren(left); }
         assert left.count <= left.ids.Length;
         
         assert left in GlobalFootprint(left);
@@ -1579,9 +1636,25 @@ module FastDocsTreap {
         
         assert GlobalFootprint(left.right) * GlobalFootprint(right) == {};
         ghost var oldMiddleView := ViewOf(left.right);
+        ghost var oldFarChild := left.left;
+        ghost var oldFarView := ViewOf(left.left);
+        ghost var oldFarSize := Size(left.left);
+        assert GlobalFootprint(left.left) * (GlobalFootprint(left.right) + GlobalFootprint(right)) == {};
+        assert GlobalInvariant(oldFarChild);
+        if oldFarChild != null {
+          assert oldFarChild in GlobalFootprint(oldFarChild);
+          assert oldFarChild.ids in GlobalFootprint(oldFarChild);
+          DisjointSetExcludes(GlobalFootprint(oldFarChild), GlobalFootprint(left.right) + GlobalFootprint(right), oldFarChild);
+          DisjointSetExcludes(GlobalFootprint(oldFarChild), GlobalFootprint(left.right) + GlobalFootprint(right), oldFarChild.ids);
+        }
         GlobalSizeView(left.left);
         left.right := this.Merge(left.right, right, split);
         assert left.right != null;
+        assert left.right.view == ViewJoin(oldMiddleView, oldRightView);
+        assert left.left == oldFarChild;
+        assert ViewOf(left.left) == oldFarView;
+        assert Size(left.left) == oldFarSize;
+        assert GlobalInvariant(left.left) && GlobalInvariant(left.right);
         
         
         left.owned := left.localOwned + Owned(left.left) + Owned(left.right);
@@ -1632,11 +1705,20 @@ module FastDocsTreap {
         }
         assert left.view == ViewNode(left.score, left.priority, left.ids[..left.count], left.size, ViewOf(left.left), ViewOf(left.right));
          
-        
+        assert ViewOf(left) == ViewJoin(oldLeftView, oldRightView);
+        reveal GlobalInvariant();
+        reveal GlobalStructure();
+        reveal GlobalSizes();
+        reveal GlobalHeap();
+        reveal LocalOwnership();
+        assert GlobalInvariant(left);
+        assert GlobalFootprint(left) == initialFootprint;
+        assert inputsSorted ==> GlobalSorted(left);
         result := left;
       } else {
         GlobalChildren(right);
         GlobalChildrenDisjoint(right);
+        if inputsSorted { GlobalSortedChildren(right); }
         assert right.count <= right.ids.Length;
         
         assert right in GlobalFootprint(right);
@@ -1650,10 +1732,26 @@ module FastDocsTreap {
         assert right !in Owned(left) && right !in Owned(right.left);
         assert GlobalFootprint(left) * GlobalFootprint(right.left) == {};
         ghost var oldMiddleView := ViewOf(right.left);
+        ghost var oldFarChild := right.right;
+        ghost var oldFarView := ViewOf(right.right);
+        ghost var oldFarSize := Size(right.right);
+        assert GlobalFootprint(right.right) * (GlobalFootprint(left) + GlobalFootprint(right.left)) == {};
+        assert GlobalInvariant(oldFarChild);
+        if oldFarChild != null {
+          assert oldFarChild in GlobalFootprint(oldFarChild);
+          assert oldFarChild.ids in GlobalFootprint(oldFarChild);
+          DisjointSetExcludes(GlobalFootprint(oldFarChild), GlobalFootprint(left) + GlobalFootprint(right.left), oldFarChild);
+          DisjointSetExcludes(GlobalFootprint(oldFarChild), GlobalFootprint(left) + GlobalFootprint(right.left), oldFarChild.ids);
+        }
         
         GlobalSizeView(right.right);
         right.left := this.Merge(left, right.left, split);
         assert right.left != null;
+        assert right.left.view == ViewJoin(oldLeftView, oldMiddleView);
+        assert right.right == oldFarChild;
+        assert ViewOf(right.right) == oldFarView;
+        assert Size(right.right) == oldFarSize;
+        assert GlobalInvariant(right.left) && GlobalInvariant(right.right);
         
         
         
@@ -1695,34 +1793,115 @@ module FastDocsTreap {
         if oldMiddleView != EmptyView {
           match oldRightView
           case ViewNode(parentScore, parentPriority, parentIds, _, parentLeft, parentRight) =>
-            
-            
-            
+            ViewJoinRewireRight(parentScore, parentPriority, parentIds, oldLeftView, oldMiddleView, parentRight);
         } else {
           match oldRightView
           case ViewNode(parentScore, parentPriority, parentIds, _, parentLeft, parentRight) =>
-            
-            
-            
+            ViewJoinRewireRightEmpty(parentScore, parentPriority, parentIds, oldLeftView, parentRight);
         }
         
         
         
+        assert ViewOf(right) == ViewJoin(oldLeftView, oldRightView);
+        reveal GlobalInvariant();
+        reveal GlobalStructure();
+        reveal GlobalSizes();
+        reveal GlobalHeap();
+        reveal LocalOwnership();
+        assert GlobalInvariant(right);
+        assert GlobalFootprint(right) == initialFootprint;
+        assert inputsSorted ==> GlobalSorted(right);
         result := right;
       }
     }
 
-    method {:verify false} RemoveAt(node: DocNode?, score: int, id: int) returns (result: DocNode?) {
+    method {:isolate_assertions} RemoveAt(node: DocNode?, score: int, id: int) returns (result: DocNode?)
+      requires GlobalInvariant(node) && GlobalSorted(node)
+      modifies GlobalFootprint(node)
+      decreases Size(node)
+      ensures GlobalInvariant(result) && GlobalSorted(result)
+      ensures GlobalFootprint(result) <= old(GlobalFootprint(node))
+      ensures ViewBST(ViewOf(result)) && ViewHeap(ViewOf(result))
+      ensures result == null || result.size == ViewSize(result.view)
+      ensures node != null ==> ViewRootAtMost(ViewOf(result), old(node.priority))
+      ensures forall bound: int :: old(ViewAllLess(ViewOf(node), bound)) ==> ViewAllLess(ViewOf(result), bound)
+      ensures forall bound: int :: old(ViewAllGreater(ViewOf(node), bound)) ==> ViewAllGreater(ViewOf(result), bound)
+    {
       if node == null { result := null; return; }
+      ghost var initialView := ViewOf(node);
+      ghost var initialFootprint := GlobalFootprint(node);
+      ghost var initialLocalOwned := node.localOwned;
+      ghost var initialLeftOwned := Owned(node.left);
+      ghost var initialRightOwned := Owned(node.right);
+      GlobalChildren(node);
+      GlobalSortedChildren(node);
+      ViewBSTNodeChildren(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
       if score < node.score {
+        ghost var oldChildView := ViewOf(node.left);
+        assert ViewAllLess(oldChildView, node.score);
         node.left := this.RemoveAt(node.left, score, id);
+        assert ViewAllLess(ViewOf(node.left), node.score);
+        assert GlobalSorted(node.left) && GlobalSorted(node.right);
+        forall bound: int | ViewAllLess(initialView, bound)
+          ensures ViewAllLess(ViewOf(node.left), bound)
+        {
+          ViewAllLessChildren(initialView, bound);
+          assert ViewAllLess(oldChildView, bound);
+        }
+        node.owned := node.localOwned + Owned(node.left) + Owned(node.right);
       } else if score > node.score {
+        ghost var oldChildView := ViewOf(node.right);
+        assert ViewAllGreater(oldChildView, node.score);
         node.right := this.RemoveAt(node.right, score, id);
+        assert ViewAllGreater(ViewOf(node.right), node.score);
+        assert GlobalSorted(node.left) && GlobalSorted(node.right);
+        forall bound: int | ViewAllLess(initialView, bound)
+          ensures ViewAllLess(ViewOf(node.right), bound)
+        {
+          ViewAllLessChildren(initialView, bound);
+          assert ViewAllLess(oldChildView, bound);
+        }
+        node.owned := node.localOwned + Owned(node.left) + Owned(node.right);
       } else {
         node.RemoveId(id);
         if node.count == 0 { result := this.Merge(node.left, node.right, node.score); return; }
+        assert GlobalSorted(node.left) && GlobalSorted(node.right);
       }
-      this.Pull(node);
+      assert node.localOwned == initialLocalOwned;
+      assert Owned(node.left) <= initialLeftOwned;
+      assert Owned(node.right) <= initialRightOwned;
+      assert node !in Owned(node.left) && node !in Owned(node.right);
+      assert node.left != node && node.right != node;
+      ghost var beforePullLeft := ViewOf(node.left);
+      ghost var beforePullRight := ViewOf(node.right);
+      assert GlobalInvariant(node.left) && GlobalInvariant(node.right);
+      GlobalSizeView(node.left);
+      GlobalSizeView(node.right);
+      assert ViewAllLess(ViewOf(node.left), node.score);
+      assert ViewAllGreater(ViewOf(node.right), node.score);
+      assert node.SortedIds();
+      assert GlobalSorted(node.left) && GlobalSorted(node.right);
+      this.PullSynced(node);
+      assert ViewOf(node.left) == beforePullLeft && ViewOf(node.right) == beforePullRight;
+      assert node.owned <= initialFootprint;
+      assert LocalOwnership(node);
+      assert GlobalStructure(node.left) && GlobalStructure(node.right);
+      assert ViewBST(ViewOf(node.left)) && ViewBST(ViewOf(node.right));
+      assert ViewAllLess(ViewOf(node.left), node.score);
+      assert ViewAllGreater(ViewOf(node.right), node.score);
+      assert ViewBST(node.view);
+      forall bound: int | ViewAllLess(initialView, bound)
+        ensures ViewAllLess(ViewOf(node), bound)
+      {
+        ViewAllLessChildren(initialView, bound);
+        reveal ViewAllLess();
+        assert ViewAllLess(ViewOf(node.left), bound);
+        assert ViewAllLess(ViewOf(node.right), bound);
+      }
+      assert GlobalStructure(node);
+      assert GlobalSizes(node);
+      assert GlobalHeap(node);
+      assert GlobalSorted(node);
       result := node;
     }
 
