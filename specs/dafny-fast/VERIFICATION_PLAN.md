@@ -88,17 +88,18 @@ implementation is claimed. No percentage is inferred from verifier counts.
    gap filling and eviction, with score/ID ties, zero limits and boundaries.
    Gate: results equal the specified selected set after every valid transition.
 
-7. **Document table and engine - Not started.** Prove hash-table lookup,
-7. **Document table and engine - In progress.** `ChangeCore` and the public
-  synchronous `Change` prove that the returned result carries the input
-  document ID and before/after score state. This is payload provenance only;
-  it does not prove matching, eviction, hash-table behavior, or store/index
-  consistency. Prove hash-table lookup, tombstones, growth and update/delete
-  preservation; then prove seeding, query changes and document changes refine
-  the abstract event semantics. Cover deferred retrieval and external-store
-  behavior. Gate: a composed invariant proves all exported engine operations,
-  including event payloads and store/index consistency under their stated
-  preconditions.
+7. **Document table and engine - In progress.** `Find` verifies normalized
+  signed-ID probing and an in-bounds result; the constructor proves the hash
+  arrays are nonempty and equal-sized. `ChangeCore` and public synchronous
+  `Change` prove that the result carries the input document ID and before/after
+  scores, and that absent old/new states have no corresponding matches. These
+  are local guarantees, not yet proof of matching, eviction, growth, or
+  store/index consistency. Prove hash-table lookup, tombstones, growth and
+  update/delete preservation; then prove seeding, query changes and document
+  changes refine the abstract event semantics. Cover deferred retrieval and
+  external-store behavior. Gate: a composed invariant proves all exported
+  engine operations, including event payloads and store/index consistency
+  under their stated preconditions.
 
 8. **Service and I/O integration - Not started.** Specify the adapter contract
    for LMDB transactions, missing data, errors, persistence and recovery;
@@ -202,12 +203,18 @@ implementation is claimed. No percentage is inferred from verifier counts.
   obligations; methods marked `{:verify false}` remain outside the proof.
 - 2026-12-02: `Engine.ChangeCore` and synchronous `Engine.Change` now verify
   propagation of the source ID and before/after scores into the result
-  (46 verified, 0 errors for the public entry-point check). Smoke cases cover
-  insert, update, unchanged score, delete, deferred and external-store paths;
-  they run with `--no-verify`. Trace replay serializes value fields from the
-  result, and the 360,098-step comparison reports zero match/query-content and
-  retrieval-association mismatches. Deferred public methods and client wire
-  delivery remain unproved/unimplemented.
+  and empty matched-query sequences for absent old/new states (53 verified,
+  0 errors for the public entry-point check). Smoke cases cover insert, update,
+  unchanged score, delete, deferred and external-store paths; they run with
+  `--no-verify`. `Find` verifies in a focused check (55 verified, 0 errors),
+  and the focused engine-class check reports 110 verified, 0 errors. The smoke
+  also exercises a negative ID. Trace replay serializes value fields from the
+  result; the latest 360,098-step comparison reports zero match/query-content
+  and retrieval-association mismatches. That single run took 5.346s and
+  allocated 1.664 GB; paired performance evidence is still needed. `ChangeDeferredCore`
+  remains unproved: its calls into worker `Register` and `Resolve` need a
+  verified nested modifies frame and validity preservation. Deferred public
+  methods and client wire delivery remain unproved/unimplemented.
 - An isolated removal benchmark (200,000 inserts and four full
   delete/reinsert rounds, one CPU, three paired runs) measured median elapsed
   times of 2.493 s before and 2.496 s after the proof changes. This small

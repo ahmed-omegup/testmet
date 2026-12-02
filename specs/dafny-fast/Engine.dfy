@@ -19,7 +19,11 @@ module FastEngine {
     var slots: array<int>
     var documentCount: nat
 
-    constructor(documentCapacity: nat, queryCapacity: nat) {
+    constructor(documentCapacity: nat, queryCapacity: nat)
+      ensures this.slots.Length > 0
+      ensures this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
+      ensures this.documentCount == 0
+    {
       this.ranges := new RangeQueries(queryCapacity);
       this.retrievalWorker := new RetrievalWorker();
       this.keys := new int[2 * documentCapacity + 1];
@@ -28,11 +32,20 @@ module FastEngine {
       this.documentCount := 0;
     }
 
-    method {:verify false} Find(id: int) returns (found: bool, slot: nat) {
-      var index := id % this.slots.Length;
+    method {:isolate_assertions} Find(id: int) returns (found: bool, slot: nat)
+      requires this.slots.Length > 0 && this.keys.Length == this.slots.Length
+      ensures 0 <= slot < this.slots.Length
+      ensures found ==> this.slots[slot] == 1 && this.keys[slot] == id
+    {
+      var remainder := id % this.slots.Length;
+      var index := if remainder < 0 then remainder + this.slots.Length else remainder;
       var tombstone := -1;
       var probes := 0;
-      while probes < this.slots.Length {
+      while probes < this.slots.Length
+        invariant 0 <= index < this.slots.Length
+        invariant tombstone == -1 || 0 <= tombstone < this.slots.Length
+        invariant 0 <= probes <= this.slots.Length
+      {
         if this.slots[index] == 0 {
           found := false;
           slot := if tombstone >= 0 then tombstone else index;
@@ -196,6 +209,9 @@ module FastEngine {
       ensures result.docId == id
       ensures result.hasOld == hasOld && result.oldScore == oldScore
       ensures result.hasNew == hasNew && result.newScore == newScore
+      ensures !hasOld ==> result.matchedOld == []
+      ensures !hasNew ==> result.matchedNew == []
+      ensures this.retrievalWorker == old(this.retrievalWorker)
     {
       if inMemory {
         if hasNew { this.Put(id, newScore); } else { this.Delete(id); }

@@ -17,7 +17,7 @@ module FastEngineSmoke {
     expect result.retrievals == [Retrieval(3, 30, queryId)];
     result := engine.Change(4, false, 0, true, 5);
     expect result.docId == 4 && !result.hasOld && result.hasNew && result.newScore == 5;
-    expect result.matchedNew == [queryId];
+    expect result.matchedOld == [] && result.matchedNew == [queryId];
     expect result.evictions == [Eviction(queryId, 3)];
     result := engine.Change(4, true, 5, true, 5);
     expect result.docId == 4 && result.hasOld && result.oldScore == 5 && result.hasNew && result.newScore == 5;
@@ -25,7 +25,7 @@ module FastEngineSmoke {
     engine.RemoveQuery(queryId);
     result := engine.Change(4, true, 5, false, 0);
     expect result.docId == 4 && result.hasOld && result.oldScore == 5 && !result.hasNew;
-    expect result.matchedOld == [];
+    expect result.matchedOld == [] && result.matchedNew == [];
     var deferredId := engine.AddQueryDeferred(0, 100, 2);
     var secondId := engine.AddQueryDeferred(0, 100, 2);
     var started, batchNumber, pendingDocs := engine.BeginRetrieval();
@@ -55,6 +55,10 @@ module FastEngineSmoke {
     expect started && pendingDocs == [2];
     completed := external.FinishRetrieval([LoadedDocument(2, 20)]);
     expect completed == [RetrievedDocument(2, 20, [externalId])];
+    var negativeIds := new Engine(1, 1);
+    negativeIds.Seed(-1, -10);
+    var foundNegative, negativeScore := negativeIds.Lookup(-1);
+    expect foundNegative && negativeScore == -10;
     print "engine smoke passed\n";
   }
 }
