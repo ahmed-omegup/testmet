@@ -99,6 +99,8 @@ module FastDocsTreap {
     case EmptyView =>
     case ViewNode(score, priority, ids, size, left, right) =>
       assert score < bound;
+      ScoreUpperRelaxed(score, bound);
+      ViewShapeRelaxUpper(left, lower, Bounded(score), Bounded(bound));
       ViewShapeImpliesAllLess(left, lower, Bounded(score), bound);
       ViewShapeImpliesAllLess(right, Bounded(score), Bounded(bound), bound);
   }
@@ -112,6 +114,8 @@ module FastDocsTreap {
     case EmptyView =>
     case ViewNode(score, priority, ids, size, left, right) =>
       assert lower < score;
+      ScoreLowerRelaxed(lower, score);
+      ViewShapeRelaxLower(right, Bounded(score), upper, Bounded(lower));
       ViewShapeImpliesAllGreater(left, lower, Bounded(lower), Bounded(score));
       ViewShapeImpliesAllGreater(right, score, Bounded(score), upper);
   }
@@ -865,6 +869,8 @@ module FastDocsTreap {
       node.localOwned <= node.owned &&
       (node.left == null || node.left in node.owned) &&
       (node.right == null || node.right in node.owned) &&
+      (node.left == null || node.left.ids in node.owned) &&
+      (node.right == null || node.right.ids in node.owned) &&
       Owned(node.left) <= node.owned && Owned(node.right) <= node.owned &&
       node.owned == node.localOwned + Owned(node.left) + Owned(node.right) &&
       node.localOwned * Owned(node.left) == {} &&
@@ -877,7 +883,7 @@ module FastDocsTreap {
 
     ghost predicate TreeStructure(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
       reads node, if node == null then {} else node.owned + {node.ids}
-      decreases Size(node)
+      decreases Owned(node)
     {
       node == null ||
       (LocalOwnership(node) && ViewShape(node.view, lower, upper) &&
@@ -904,8 +910,8 @@ module FastDocsTreap {
 
     ghost predicate TreeSizes(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
       requires TreeStructure(node, lower, upper)
-      reads node
-      decreases Size(node)
+      reads node, if node == null then {} else node.owned + {node.ids}
+      decreases Owned(node)
     {
       node == null ||
       (ViewSize(node.view) == node.size &&
@@ -914,21 +920,21 @@ module FastDocsTreap {
     }
 
     ghost predicate TreeShape(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
-      reads node, if node == null then {} else {node, node.ids} + (if node.left == null then {} else {node.left}) + (if node.right == null then {} else {node.right})
+      reads node, if node == null then {} else node.owned + {node.ids}
     {
       TreeStructure(node, lower, upper) && TreeSizes(node, lower, upper)
     }
 
     ghost predicate TreeHeap(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
       requires TreeShape(node, lower, upper)
-      reads node
+      reads node, if node == null then {} else node.owned + {node.ids}
     {
       node == null || ViewHeap(node.view)
     }
 
     ghost predicate GlobalStructure(node: DocNode?)
       reads node, if node == null then {} else node.owned + {node.ids}
-      decreases Size(node)
+      decreases Owned(node)
     {
       node == null ||
       (LocalOwnership(node) &&
@@ -939,8 +945,8 @@ module FastDocsTreap {
 
     ghost predicate GlobalSizes(node: DocNode?)
       requires GlobalStructure(node)
-      reads node
-      decreases Size(node)
+      reads node, if node == null then {} else node.owned + {node.ids}
+      decreases Owned(node)
     {
       node == null ||
       (ViewSize(node.view) == node.size &&
@@ -949,8 +955,8 @@ module FastDocsTreap {
 
     ghost predicate GlobalHeap(node: DocNode?)
       requires GlobalStructure(node)
-      reads node
-      decreases Size(node)
+      reads node, if node == null then {} else node.owned + {node.ids}
+      decreases Owned(node)
     {
       node == null || (ViewHeap(node.view) && GlobalHeap(node.left) && GlobalHeap(node.right))
     }
@@ -962,7 +968,6 @@ module FastDocsTreap {
     }
 
     ghost function GlobalFootprint(node: DocNode?): set<object>
-      requires GlobalInvariant(node)
       reads node
     {
       if node == null then {} else node.owned
@@ -1057,7 +1062,6 @@ module FastDocsTreap {
     }
 
     ghost function TreeFootprint(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit): set<object>
-      requires TreeShape(node, lower, upper)
       reads node
     {
       if node == null then
@@ -1114,11 +1118,15 @@ module FastDocsTreap {
       requires ViewHeap(ViewOf(node.left))
       requires ViewHeap(ViewOf(node.right))
       requires ViewHeap(ViewOf(node.left.right))
+      requires node.left.priority >= node.priority
+      requires node.left.right == null || node.left.right.priority <= node.priority
+      requires node.right == null || node.right.priority <= node.priority
       requires node.left != node && node.left.right != node && node.right != node
       requires node.left.left != node.left
       requires node.left.right != node.left && node.right != node.left
       modifies node, node.left
       ensures root == old(node.left)
+      ensures node.priority == old(node.priority)
       ensures root.left == old(node.left.left)
       ensures root.right == node
       ensures node.left == old(node.left.right)
@@ -1213,11 +1221,15 @@ module FastDocsTreap {
       requires ViewHeap(ViewOf(node.left))
       requires ViewHeap(ViewOf(node.right))
       requires ViewHeap(ViewOf(node.right.left))
+      requires node.right.priority >= node.priority
+      requires node.right.left == null || node.right.left.priority <= node.priority
+      requires node.left == null || node.left.priority <= node.priority
       requires node.right != node && node.right.left != node && node.left != node
       requires node.right.right != node.right
       requires node.right.left != node.right && node.left != node.right
       modifies node, node.right
       ensures root == old(node.right)
+      ensures node.priority == old(node.priority)
       ensures root.right == old(node.right.right)
       ensures root.left == node
       ensures node.right == old(node.right.left)
@@ -1299,6 +1311,10 @@ module FastDocsTreap {
       ensures TreeHeap(result, lower, upper)
       ensures (forall obj :: obj in result.created ==> fresh(obj))
       ensures result.owned == old(TreeFootprint(node, lower, upper)) + result.created
+      ensures node == null ==> result.left == null && result.right == null
+      ensures node != null && result.priority > old(node.priority) ==>
+        (result.left == null || result.left.priority <= old(node.priority)) &&
+        (result.right == null || result.right.priority <= old(node.priority))
       decreases Size(node)
     {
       ghost var initialFootprint := TreeFootprint(node, lower, upper);
@@ -1476,6 +1492,9 @@ module FastDocsTreap {
           } else {
             assert ViewHeap(node.view);
           }
+          assert result.priority > old(node.priority) ==>
+            (result.left == null || result.left.priority <= old(node.priority)) &&
+            (result.right == null || result.right.priority <= old(node.priority));
           result.created := childCreated;
           reveal ViewHeap();
           assert ViewHeap(result.view);
@@ -1556,6 +1575,9 @@ module FastDocsTreap {
           } else {
             assert ViewHeap(node.view);
           }
+          assert result.priority > old(node.priority) ==>
+            (result.left == null || result.left.priority <= old(node.priority)) &&
+            (result.right == null || result.right.priority <= old(node.priority));
           result.created := childCreated;
           reveal ViewHeap();
           assert ViewHeap(result.view);
@@ -1854,7 +1876,9 @@ module FastDocsTreap {
           DisjointSetExcludes(GlobalFootprint(farChild), GlobalFootprint(node.left), farChild.ids);
         }
         assert ViewAllLess(oldChildView, node.score);
+        label BeforeLeftRemoval:
         node.left := this.RemoveAt(node.left, score, id);
+        assert unchanged@BeforeLeftRemoval(farFootprint);
         assert node.right == farChild;
         assert GlobalInvariant(farChild) && GlobalSorted(farChild);
         assert ViewAllLess(ViewOf(node.left), node.score);
@@ -1880,7 +1904,9 @@ module FastDocsTreap {
           DisjointSetExcludes(GlobalFootprint(farChild), GlobalFootprint(node.right), farChild.ids);
         }
         assert ViewAllGreater(oldChildView, node.score);
+        label BeforeRightRemoval:
         node.right := this.RemoveAt(node.right, score, id);
+        assert unchanged@BeforeRightRemoval(farFootprint);
         assert node.left == farChild;
         assert GlobalInvariant(farChild) && GlobalSorted(farChild);
         assert ViewAllGreater(ViewOf(node.right), node.score);
