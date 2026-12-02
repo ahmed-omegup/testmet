@@ -1,6 +1,45 @@
 module FastDocsTreap {
   datatype ScoreLimit = Unbounded | Bounded(score: int)
   datatype TreeView = EmptyView | ViewNode(viewScore: int, viewPriority: int, viewIds: seq<int>, viewSize: nat, leftView: TreeView, rightView: TreeView)
+  datatype Selection = NoSelection | Selected(score: int, id: int)
+
+  ghost function NatRange(length: nat): set<nat>
+  {
+    set index: nat | index < length
+  }
+
+  lemma NatRangeSize(length: nat)
+    ensures |NatRange(length)| == length
+  {
+    if length > 0 {
+      NatRangeSize(length - 1);
+      assert NatRange(length) == NatRange(length - 1) + {length - 1};
+    }
+  }
+
+  lemma IdPrefixCount(ids: seq<int>, count: nat, id: int, position: nat)
+    requires count <= |ids| && position <= count
+    requires forall index: nat :: index < position ==> ids[index] < id
+    requires forall index: nat :: position <= index < count ==> id <= ids[index]
+    ensures |set index: nat | index < count && ids[index] < id| == position
+  {
+    assert (set index: nat | index < count && ids[index] < id) == NatRange(position) by {
+      forall index: nat
+        ensures index in (set candidate: nat | candidate < count && ids[candidate] < id) <==>
+          index in NatRange(position)
+      {
+        if index < position {
+          assert index < count;
+          assert ids[index] < id;
+        } else if index < count {
+          assert position <= index < count;
+          assert id <= ids[index];
+          assert !(ids[index] < id);
+        }
+      }
+    }
+    NatRangeSize(position);
+  }
 
   ghost function ViewOf(node: DocNode?): TreeView
     reads node
@@ -23,6 +62,154 @@ module FastDocsTreap {
     case EmptyView => {}
     case ViewNode(score, _, ids, _, left, right) =>
       (set id: int | id in ids :: (score, id)) + ViewPairs(left) + ViewPairs(right)
+  }
+
+  ghost function BucketEntries(score: int, ids: seq<int>): seq<(int, int)>
+    decreases |ids|
+  {
+    if |ids| == 0 then [] else [(score, ids[0])] + BucketEntries(score, ids[1..])
+  }
+
+  ghost function ViewEntries(view: TreeView): seq<(int, int)>
+    decreases view
+  {
+    match view
+    case EmptyView => []
+    case ViewNode(score, _, ids, _, left, right) =>
+      ViewEntries(left) + BucketEntries(score, ids) + ViewEntries(right)
+  }
+
+  lemma BucketEntriesLength(score: int, ids: seq<int>)
+    ensures |BucketEntries(score, ids)| == |ids|
+    decreases |ids|
+  {
+    if |ids| > 0 {
+      BucketEntriesLength(score, ids[1..]);
+    }
+  }
+
+  lemma BucketEntriesAt(score: int, ids: seq<int>, index: nat)
+    requires index < |ids|
+    ensures BucketEntries(score, ids)[index] == (score, ids[index])
+    decreases |ids|
+  {
+    if index == 0 {
+    } else {
+      BucketEntriesAt(score, ids[1..], index - 1);
+    }
+  }
+
+  lemma ViewEntriesLength(view: TreeView)
+    ensures |ViewEntries(view)| == ViewSize(view)
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(score, _, ids, _, left, right) =>
+      ViewEntriesLength(left);
+      BucketEntriesLength(score, ids);
+      ViewEntriesLength(right);
+  }
+
+  lemma ViewSelectEntries(view: TreeView, rank: nat)
+    requires rank < ViewSize(view)
+    requires rank < |ViewEntries(view)|
+    ensures ViewSelect(view, rank) ==
+      Selected(ViewEntries(view)[rank].0, ViewEntries(view)[rank].1)
+    decreases view
+  {
+    ViewEntriesLength(view);
+    match view
+    case EmptyView =>
+    case ViewNode(score, _, ids, _, left, right) =>
+      ViewEntriesLength(left);
+      BucketEntriesLength(score, ids);
+      if rank < ViewSize(left) {
+        ViewSelectEntries(left, rank);
+      } else if rank < ViewSize(left) + |ids| {
+        BucketEntriesAt(score, ids, rank - ViewSize(left));
+      } else {
+        ViewSelectEntries(right, rank - ViewSize(left) - |ids|);
+      }
+  }
+
+  ghost function ViewRank(view: TreeView, score: int, hasId: bool, id: int): nat
+    decreases view
+  {
+    match view
+    case EmptyView => 0
+    case ViewNode(nodeScore, _, ids, _, left, right) =>
+      if score < nodeScore then
+        ViewRank(left, score, hasId, id)
+      else if score > nodeScore then
+        ViewSize(left) + |ids| + ViewRank(right, score, hasId, id)
+      else
+        ViewSize(left) +
+          (if hasId then |set index: nat | index < |ids| && ids[index] < id| else 0)
+  }
+
+  ghost function ViewCountAtMost(view: TreeView, score: int): nat
+    decreases view
+  {
+    match view
+    case EmptyView => 0
+    case ViewNode(nodeScore, _, ids, _, left, right) =>
+      if score < nodeScore then
+        ViewCountAtMost(left, score)
+      else
+        ViewSize(left) + |ids| + ViewCountAtMost(right, score)
+  }
+
+  ghost function ViewSelect(view: TreeView, rank: nat): Selection
+    decreases view
+  {
+    match view
+    case EmptyView => NoSelection
+    case ViewNode(nodeScore, _, ids, _, left, right) =>
+      if rank < ViewSize(left) then
+        ViewSelect(left, rank)
+      else if rank < ViewSize(left) + |ids| then
+        Selected(nodeScore, ids[rank - ViewSize(left)])
+      else
+        ViewSelect(right, rank - ViewSize(left) - |ids|)
+  }
+
+  lemma ViewSelectBound(view: TreeView, rank: nat)
+    ensures (ViewSelect(view, rank) != NoSelection) <==> rank < ViewSize(view)
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(_, _, ids, _, left, right) =>
+      if rank < ViewSize(left) {
+        ViewSelectBound(left, rank);
+      } else if rank < ViewSize(left) + |ids| {
+        assert ViewSelect(view, rank) != NoSelection;
+        assert rank < ViewSize(view);
+      } else {
+        var remainder := rank - ViewSize(left) - |ids|;
+        assert rank >= ViewSize(left) + |ids|;
+        ViewSelectBound(right, remainder);
+      }
+  }
+
+  lemma ViewSelectPairs(view: TreeView, rank: nat)
+    ensures forall score: int, id: int ::
+      ViewSelect(view, rank) == Selected(score, id) ==> (score, id) in ViewPairs(view)
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(nodeScore, _, ids, _, left, right) =>
+      if rank < ViewSize(left) {
+        ViewSelectPairs(left, rank);
+      } else if rank < ViewSize(left) + |ids| {
+        assert ViewSelect(view, rank) == Selected(nodeScore, ids[rank - ViewSize(left)]);
+        assert (nodeScore, ids[rank - ViewSize(left)]) in ViewPairs(view);
+      } else {
+        var remainder := rank - ViewSize(left) - |ids|;
+        ViewSelectPairs(right, remainder);
+      }
   }
 
   ghost function ViewNodeCount(view: TreeView): nat
@@ -1068,6 +1255,24 @@ module FastDocsTreap {
         reveal GlobalStructure();
         reveal GlobalSizes();
         assert ViewSize(ViewOf(node)) == Size(node);
+      }
+    }
+
+    lemma GlobalSizeDecomposition(node: DocNode?)
+      requires GlobalInvariant(node)
+      ensures node != null ==> node.size == node.count + Size(node.left) + Size(node.right)
+    {
+      if node != null {
+        reveal GlobalInvariant();
+        reveal GlobalStructure();
+        reveal GlobalSizes();
+        reveal LocalOwnership();
+        reveal ViewSize();
+        assert node.view == ViewNode(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
+        assert node.size == |node.ids[..node.count]| + ViewSize(ViewOf(node.left)) + ViewSize(ViewOf(node.right));
+        assert |node.ids[..node.count]| == node.count;
+        GlobalSizeView(node.left);
+        GlobalSizeView(node.right);
       }
     }
 
@@ -2130,34 +2335,78 @@ module FastDocsTreap {
       this.root := this.RemoveAt(this.root, score, id);
     }
 
-    method {:verify false} Rank(score: int, hasId: bool, id: int) returns (rank: nat) {
+    method {:isolate_assertions} Rank(score: int, hasId: bool, id: int) returns (rank: nat)
+      requires this.Valid()
+      ensures rank == ViewRank(ViewOf(old(this.root)), score, hasId, id)
+    {
+      ghost var originalView := ViewOf(this.root);
       var node := this.root;
       rank := 0;
-      while node != null {
+      while node != null
+        decreases Size(node)
+        invariant rank + ViewRank(ViewOf(node), score, hasId, id) ==
+          ViewRank(originalView, score, hasId, id)
+        invariant node == null || this.GlobalInvariant(node)
+        invariant node == null || this.GlobalSorted(node)
+      {
+        GlobalSizeDecomposition(node);
+        assert node.size > Size(node.left) && node.size > Size(node.right);
+        assert node.view == ViewNode(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
+        reveal ViewOf();
+        assert ViewOf(node) == node.view;
+        reveal ViewRank();
         if score < node.score {
+          assert ViewRank(ViewOf(node), score, hasId, id) == ViewRank(ViewOf(node.left), score, hasId, id);
           node := node.left;
         } else if score > node.score {
+          assert ViewRank(ViewOf(node), score, hasId, id) ==
+            ViewSize(ViewOf(node.left)) + |node.ids[..node.count]| + ViewRank(ViewOf(node.right), score, hasId, id);
           rank := rank + Size(node.left) + node.count;
+          GlobalSizeView(node.left);
+          assert |node.ids[..node.count]| == node.count;
           node := node.right;
         } else {
           rank := rank + Size(node.left);
           if hasId {
             var position := node.LowerBound(id);
+            IdPrefixCount(node.ids[..node.count], node.count, id, position);
             rank := rank + position;
+            GlobalSizeView(node.left);
+            assert ViewRank(ViewOf(node), score, hasId, id) == Size(node.left) + position;
+          } else {
+            GlobalSizeView(node.left);
+            assert ViewRank(ViewOf(node), score, hasId, id) == Size(node.left);
           }
           return;
         }
       }
     }
 
-    method {:verify false} CountAtMost(score: int) returns (count: nat) {
+    method {:isolate_assertions} CountAtMost(score: int) returns (count: nat)
+      requires this.Valid()
+      ensures count == ViewCountAtMost(ViewOf(old(this.root)), score)
+    {
+      ghost var originalView := ViewOf(this.root);
       var node := this.root;
       count := 0;
-      while node != null {
+      while node != null
+        decreases Size(node)
+        invariant count + ViewCountAtMost(ViewOf(node), score) == ViewCountAtMost(originalView, score)
+        invariant node == null || this.GlobalInvariant(node)
+      {
+        GlobalSizeDecomposition(node);
+        assert node.size > Size(node.left) && node.size > Size(node.right);
+        assert node.view == ViewNode(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
+        reveal ViewCountAtMost();
         if score < node.score {
+          assert ViewCountAtMost(ViewOf(node), score) == ViewCountAtMost(ViewOf(node.left), score);
           node := node.left;
         } else {
+          assert ViewCountAtMost(ViewOf(node), score) ==
+            ViewSize(ViewOf(node.left)) + |node.ids[..node.count]| + ViewCountAtMost(ViewOf(node.right), score);
           count := count + Size(node.left) + node.count;
+          GlobalSizeView(node.left);
+          assert |node.ids[..node.count]| == node.count;
           node := node.right;
         }
       }
@@ -2188,22 +2437,61 @@ module FastDocsTreap {
       ids := output[..used];
     }
 
-    method {:verify false} GetAtRank(rank: nat) returns (found: bool, score: int, id: int) {
+    method {:isolate_assertions} GetAtRank(rank: nat) returns (found: bool, score: int, id: int)
+      requires this.Valid()
+      ensures ViewSelect(ViewOf(old(this.root)), rank) ==
+        (if found then Selected(score, id) else NoSelection)
+      ensures found <==> rank < Size(old(this.root))
+      ensures found ==> (score, id) in ViewPairs(ViewOf(old(this.root)))
+      ensures found ==> (rank < |ViewEntries(ViewOf(old(this.root)))| &&
+        ViewEntries(ViewOf(old(this.root)))[rank] == (score, id))
+    {
+      ghost var originalView := ViewOf(this.root);
+      GlobalSizeView(this.root);
+      ViewEntriesLength(originalView);
       var node := this.root;
-      var remaining := rank;
+      var remaining: nat := rank;
       found, score, id := false, 0, 0;
-      while node != null {
+      while node != null
+        decreases Size(node)
+        invariant ViewSelect(ViewOf(node), remaining) == ViewSelect(originalView, rank)
+        invariant node == null || this.GlobalInvariant(node)
+      {
+        GlobalSizeDecomposition(node);
+        assert node.size > Size(node.left) && node.size > Size(node.right);
+        assert node.view == ViewNode(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
+        reveal ViewOf();
+        assert ViewOf(node) == node.view;
+        reveal ViewSelect();
         var leftSize := Size(node.left);
         if remaining < leftSize {
+          GlobalSizeView(node.left);
+          assert ViewSelect(ViewOf(node), remaining) == ViewSelect(ViewOf(node.left), remaining);
           node := node.left;
         } else if remaining < leftSize + node.count {
           found, score, id := true, node.score, node.ids[remaining - leftSize];
+          GlobalSizeView(node.left);
+          assert node.count == |node.ids[..node.count]|;
+          assert ViewSelect(ViewOf(node), remaining) == Selected(score, id);
+          ViewSelectBound(originalView, rank);
+          ViewSelectPairs(originalView, rank);
+          ViewSelectEntries(originalView, rank);
+          assert ViewEntries(originalView)[rank] == (score, id);
           return;
         } else {
-          remaining := remaining - leftSize - node.count;
+          assert remaining >= leftSize + node.count;
+          assert remaining - (leftSize + node.count) >= 0;
+          var reduced: nat := remaining - (leftSize + node.count);
+          remaining := reduced;
+          GlobalSizeView(node.left);
+          assert node.count == |node.ids[..node.count]|;
+          assert ViewSelect(ViewOf(node), remaining + leftSize + node.count) ==
+            ViewSelect(ViewOf(node.right), remaining);
           node := node.right;
         }
       }
+      assert ViewSelect(ViewOf(node), remaining) == NoSelection;
+      ViewSelectBound(originalView, rank);
     }
   }
 }

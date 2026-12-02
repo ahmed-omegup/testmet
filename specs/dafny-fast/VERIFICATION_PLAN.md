@@ -79,8 +79,13 @@ implementation is claimed. No percentage is inferred from verifier counts.
   The constructor establishes the root-level `Valid` invariant, and public
   `Add` and `Remove` preserve it and prove exact pair-set insertion and removal.
   The invariant bridges the bounded shape and global formulations used by the
-  underlying methods. Rank, selection, range behavior and composition with
-  range-query callers remain unproved. Gate: all exported
+  underlying methods. `Rank`, `CountAtMost` and `GetAtRank` now verify against
+  recursive immutable-view models. Rank handles before-score positioning and
+  lower-bound ID ties; selection proves exact modeled output, out-of-range
+  behavior and membership in the view's pair set. The recursive models have
+  not yet been proved equivalent to a separate sorted-sequence specification.
+  Range collection and composition with range-query callers remain unproved.
+  Gate: all exported
   index operations refine their contracts,
   including ties, duplicates, empty trees and absent removals.
 
@@ -249,6 +254,19 @@ implementation is claimed. No percentage is inferred from verifier counts.
   build verifies its enabled obligations and passes at runtime. Generated treap
   runtime is unchanged. Callers marked `{:verify false}` do not yet establish
   or preserve the root invariant.
+- `Rank`, `CountAtMost` and `GetAtRank` are enabled and prove their loops
+  against recursive ghost models (95, 57 and 83 focused obligations,
+  respectively, with 0 errors; before the sequence refinement, the whole-file
+  proof reported 2,977 verified, 0 errors). `GetAtRank` additionally proves
+  membership in `ViewPairs`, valid/out-of-range behavior, and exact selection
+  at the requested index of a ghost in-order `ViewEntries` sequence (97
+  focused obligations, 0 errors; the sequence-selection lemma verifies with 2
+  obligations, 0 errors). Runtime smoke assertions cover ID tie
+  ordering, score boundaries, count-at-score and the final rank, and pass with
+  `--no-verify`. A separate composed proof of concrete expected rank outputs
+  timed out and is not claimed. `ViewEntries` has not yet been proved globally
+  sorted, and `Rank`/`CountAtMost` have not yet been related to sequence-prefix
+  counts; range collection remains unproved.
 - 2026-12-02: `Engine.ChangeCore` and synchronous `Engine.Change` now verify
   propagation of the source ID and before/after scores into the result
   and empty matched-query sequences for absent old/new states (53 verified,
