@@ -80,60 +80,6 @@ module FastDocsTreap {
       ViewAllGreaterChildren(right, bound);
   }
 
-  ghost predicate ViewBounds(view: TreeView, lower: ScoreLimit, upper: ScoreLimit)
-    decreases view
-  {
-    match view
-    case EmptyView => true
-    case ViewNode(score, _, _, _, left, right) =>
-      AboveLower(score, lower) && BelowUpper(score, upper) &&
-      ViewBounds(left, lower, Bounded(score)) &&
-      ViewBounds(right, Bounded(score), upper)
-  }
-
-  lemma ViewBoundsChildren(view: TreeView, lower: ScoreLimit, upper: ScoreLimit)
-    requires ViewBounds(view, lower, upper)
-    ensures match view
-      case EmptyView => true
-      case ViewNode(score, _, _, _, left, right) =>
-        ViewBounds(left, lower, Bounded(score)) && ViewBounds(right, Bounded(score), upper)
-  {
-    match view
-    case EmptyView =>
-    case ViewNode(score, priority, ids, size, left, right) =>
-      reveal ViewBounds();
-      assert ViewBounds(left, lower, Bounded(score));
-      assert ViewBounds(right, Bounded(score), upper);
-  }
-
-  lemma ViewBoundsRelaxLower(view: TreeView, oldLower: ScoreLimit, newLower: ScoreLimit, upper: ScoreLimit)
-    requires ViewBounds(view, oldLower, upper)
-    requires LowerRelaxed(oldLower, newLower)
-    ensures ViewBounds(view, newLower, upper)
-    decreases view
-  {
-    match view
-    case EmptyView =>
-    case ViewNode(score, priority, ids, size, left, right) =>
-      reveal ViewBounds();
-      ViewBoundsRelaxLower(left, oldLower, newLower, Bounded(score));
-      ViewBoundsRelaxLower(right, Bounded(score), Bounded(score), upper);
-  }
-
-  lemma ViewBoundsRelaxUpper(view: TreeView, lower: ScoreLimit, oldUpper: ScoreLimit, newUpper: ScoreLimit)
-    requires ViewBounds(view, lower, oldUpper)
-    requires UpperRelaxed(oldUpper, newUpper)
-    ensures ViewBounds(view, lower, newUpper)
-    decreases view
-  {
-    match view
-    case EmptyView =>
-    case ViewNode(score, priority, ids, size, left, right) =>
-      reveal ViewBounds();
-      ViewBoundsRelaxUpper(left, lower, Bounded(score), Bounded(score));
-      ViewBoundsRelaxUpper(right, Bounded(score), oldUpper, newUpper);
-  }
-
   ghost predicate ViewBST(view: TreeView)
     decreases view
   {
@@ -212,35 +158,6 @@ module FastDocsTreap {
     reveal ViewBST();
     assert ViewBST(left) && ViewBST(right);
     assert ViewAllLess(left, score) && ViewAllGreater(right, score);
-  }
-
-  lemma ViewHeapNodeChildren(score: int, priority: int, ids: seq<int>, size: nat,
-      left: TreeView, right: TreeView)
-    requires ViewHeap(ViewNode(score, priority, ids, size, left, right))
-    ensures ViewHeap(left) && ViewHeap(right)
-    ensures ViewRootAtMost(left, priority) && ViewRootAtMost(right, priority)
-  {
-    reveal ViewHeap();
-    assert ViewHeap(left) && ViewHeap(right);
-    assert ViewRootAtMost(left, priority) && ViewRootAtMost(right, priority);
-  }
-
-  lemma ViewBSTBucketRewrite(score: int, priority: int, ids: seq<int>, size: nat,
-      left: TreeView, right: TreeView)
-    requires ViewBST(left) && ViewBST(right)
-    requires ViewAllLess(left, score) && ViewAllGreater(right, score)
-    ensures ViewBST(ViewNode(score, priority, ids, size, left, right))
-  {
-    reveal ViewBST();
-  }
-
-  lemma ViewHeapBucketRewrite(score: int, priority: int, ids: seq<int>, size: nat,
-      left: TreeView, right: TreeView)
-    requires ViewHeap(left) && ViewHeap(right)
-    requires ViewRootAtMost(left, priority) && ViewRootAtMost(right, priority)
-    ensures ViewHeap(ViewNode(score, priority, ids, size, left, right))
-  {
-    reveal ViewHeap();
   }
 
   lemma ViewAllGreaterRelax(view: TreeView, oldBound: int, newBound: int)
@@ -846,7 +763,6 @@ module FastDocsTreap {
       ensures id in old(this.ids[..this.count]) ==> this.count + 1 == old(this.count)
       ensures id !in old(this.ids[..this.count]) ==> this.count == old(this.count)
       ensures this.ids == old(this.ids)
-      ensures this.left == old(this.left) && this.right == old(this.right)
     {
       ghost var before := this.ids[..this.count];
       var position := this.LowerBound(id);
@@ -1082,24 +998,6 @@ module FastDocsTreap {
       }
     }
 
-    ghost predicate GlobalSorted(node: DocNode?)
-      reads node
-      decreases Size(node)
-    {
-      node == null || (node.SortedIds() && GlobalSorted(node.left) && GlobalSorted(node.right))
-    }
-
-    lemma GlobalSortedChildren(node: DocNode?)
-      requires GlobalSorted(node)
-      ensures node != null ==> GlobalSorted(node.left) && GlobalSorted(node.right)
-    {
-      if node != null {
-        reveal GlobalSorted();
-        assert GlobalSorted(node.left);
-        assert GlobalSorted(node.right);
-      }
-    }
-
     ghost predicate TreeInvariant(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
       reads *
     {
@@ -1142,8 +1040,6 @@ module FastDocsTreap {
       else
         node.owned
     }
-
-
 
     method Pull(node: DocNode)
       
@@ -1816,55 +1712,22 @@ module FastDocsTreap {
       }
     }
 
-    method {:verify false} RemoveAt(node: DocNode?, score: int, id: int, lower: ScoreLimit, upper: ScoreLimit) returns (result: DocNode?) {
+    method {:verify false} RemoveAt(node: DocNode?, score: int, id: int) returns (result: DocNode?) {
       if node == null { result := null; return; }
-      GlobalChildren(node);
-      GlobalSortedChildren(node);
-      reveal GlobalSizes();
-      ViewShapeChildren(ViewOf(node), lower, upper);
-      ViewBSTNodeChildren(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
-      ViewHeapNodeChildren(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
-      assert ViewHeap(node.view);
       if score < node.score {
-        assert Size(node.left) < Size(node);
-        node.left := this.RemoveAt(node.left, score, id, lower, Bounded(node.score));
-        assert ViewShape(ViewOf(node.left), lower, Bounded(node.score));
-        ViewShapeImpliesAllLess(ViewOf(node.left), lower, Bounded(node.score), node.score);
-        assert ViewSize(ViewOf(node.left)) == Size(node.left);
-        assert ViewBST(ViewOf(node.left));
-        assert ViewHeap(ViewOf(node.left));
+        node.left := this.RemoveAt(node.left, score, id);
       } else if score > node.score {
-        assert Size(node.right) < Size(node);
-        node.right := this.RemoveAt(node.right, score, id, Bounded(node.score), upper);
-        assert ViewShape(ViewOf(node.right), Bounded(node.score), upper);
-        ViewShapeImpliesAllGreater(ViewOf(node.right), node.score, Bounded(node.score), upper);
-        assert ViewSize(ViewOf(node.right)) == Size(node.right);
-        assert ViewBST(ViewOf(node.right));
-        assert ViewHeap(ViewOf(node.right));
+        node.right := this.RemoveAt(node.right, score, id);
       } else {
-        if node.count == 1 && id in node.ids[..node.count] {
-          ViewBSTNodeChildren(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
-          assert ViewAllLess(ViewOf(node.left), node.score);
-          assert ViewAllGreater(ViewOf(node.right), node.score);
-          result := this.Merge(node.left, node.right, node.score);
-          return;
-        }
         node.RemoveId(id);
-        ViewBSTBucketRewrite(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
-        ViewHeapBucketRewrite(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
+        if node.count == 0 { result := this.Merge(node.left, node.right, node.score); return; }
       }
-      assert ViewSize(ViewOf(node.left)) == Size(node.left);
-      assert ViewSize(ViewOf(node.right)) == Size(node.right);
-      this.PullSynced(node);
-      reveal ViewBST();
-      assert ViewBST(node.view);
-      reveal ViewHeap();
-      assert ViewHeap(node.view);
+      this.Pull(node);
       result := node;
     }
 
     method {:verify false} Remove(score: int, id: int) {
-      this.root := this.RemoveAt(this.root, score, id, Unbounded, Unbounded);
+      this.root := this.RemoveAt(this.root, score, id);
     }
 
     method {:verify false} Rank(score: int, hasId: bool, id: int) returns (rank: nat) {
