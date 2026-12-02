@@ -9,7 +9,7 @@ using System;
 using System.Numerics;
 using System.Collections;
 [assembly: DafnyAssembly.DafnySourceAttribute(@"// dafny 4.11.0.0
-// Command-line arguments: run --no-verify --allow-warnings specs/dafny-fast/DocsTreapSmoke.dfy
+// Command-line arguments: run specs/dafny-fast/DocsTreapSmoke.dfy --no-verify --allow-warnings -o /bench/smoke
 // DocsTreapSmoke.dfy
 
 
@@ -94,7 +94,7 @@ module FastDocsTreapSmoke {
     root.left := left;
     root.owned := root.localOwned + left.owned;
     tree.Pull(root);
-    var result := tree.InsertAt(root, 11, 3, 0, Unbounded, Unbounded, {});
+    var result := tree.InsertAt(root, 11, 3, 0, Unbounded, Unbounded);
     expect result.left != null && result.left.priority > result.priority, ""expectation violation"";
   }
 
@@ -196,6 +196,16 @@ module FastDocsTreap {
       |ids| + ViewSize(left) + ViewSize(right)
   }
 
+  ghost function ViewNodeCount(view: TreeView): nat
+    decreases view
+  {
+    match view
+    case EmptyView() =>
+      0
+    case ViewNode(_ /* _v3 */, _ /* _v4 */, _ /* _v5 */, _ /* _v6 */, left, right) =>
+      1 + ViewNodeCount(left) + ViewNodeCount(right)
+  }
+
   ghost predicate ViewIdsSorted(ids: seq<int>)
     decreases ids
   {
@@ -204,13 +214,230 @@ module FastDocsTreap {
         ids[left] < ids[right]
   }
 
+  ghost predicate ViewAllLess(view: TreeView, bound: int)
+    decreases view
+  {
+    match view
+    case EmptyView() =>
+      true
+    case ViewNode(score, _ /* _v7 */, _ /* _v8 */, _ /* _v9 */, left, right) =>
+      score < bound &&
+      ViewAllLess(left, bound) &&
+      ViewAllLess(right, bound)
+  }
+
+  ghost predicate ViewAllGreater(view: TreeView, bound: int)
+    decreases view
+  {
+    match view
+    case EmptyView() =>
+      true
+    case ViewNode(score, _ /* _v10 */, _ /* _v11 */, _ /* _v12 */, left, right) =>
+      bound < score &&
+      ViewAllGreater(left, bound) &&
+      ViewAllGreater(right, bound)
+  }
+
+  lemma /*{:_inductionTrigger ViewAllLess(view, bound)}*/ /*{:_induction view, bound}*/ ViewAllLessChildren(view: TreeView, bound: int)
+    requires ViewAllLess(view, bound)
+    ensures match view case EmptyView() => true case ViewNode(score, _ /* _v13 */, _ /* _v14 */, _ /* _v15 */, left, right) => ViewAllLess(left, bound) && ViewAllLess(right, bound)
+    decreases view
+  {
+    match view
+    case {:split false} EmptyView() =>
+    case {:split false} ViewNode(score, priority, ids, size, left, right) =>
+      reveal ViewAllLess();
+      assert ViewAllLess(left, bound) && ViewAllLess(right, bound);
+      ViewAllLessChildren(left, bound);
+      ViewAllLessChildren(right, bound);
+  }
+
+  lemma /*{:_inductionTrigger ViewAllGreater(view, bound)}*/ /*{:_induction view, bound}*/ ViewAllGreaterChildren(view: TreeView, bound: int)
+    requires ViewAllGreater(view, bound)
+    ensures match view case EmptyView() => true case ViewNode(score, _ /* _v16 */, _ /* _v17 */, _ /* _v18 */, left, right) => ViewAllGreater(left, bound) && ViewAllGreater(right, bound)
+    decreases view
+  {
+    match view
+    case {:split false} EmptyView() =>
+    case {:split false} ViewNode(score, priority, ids, size, left, right) =>
+      reveal ViewAllGreater();
+      assert ViewAllGreater(left, bound) && ViewAllGreater(right, bound);
+      ViewAllGreaterChildren(left, bound);
+      ViewAllGreaterChildren(right, bound);
+  }
+
+  ghost predicate ViewBST(view: TreeView)
+    decreases view
+  {
+    match view
+    case EmptyView() =>
+      true
+    case ViewNode(score, _ /* _v19 */, _ /* _v20 */, _ /* _v21 */, left, right) =>
+      ViewBST(left) &&
+      ViewBST(right) &&
+      ViewAllLess(left, score) &&
+      ViewAllGreater(right, score)
+  }
+
+  lemma /*{:_inductionTrigger ViewShape(view, lower, ScoreLimit.Bounded(bound))}*/ /*{:_induction view, lower, bound}*/ ViewShapeImpliesAllLess(view: TreeView, lower: ScoreLimit, upper: ScoreLimit, bound: int)
+    requires ViewShape(view, lower, Bounded(bound))
+    ensures ViewAllLess(view, bound)
+    decreases view
+  {
+    match view
+    case {:split false} EmptyView() =>
+    case {:split false} ViewNode(score, priority, ids, size, left, right) =>
+      assert score < bound;
+      ViewShapeImpliesAllLess(left, lower, Bounded(score), bound);
+      ViewShapeImpliesAllLess(right, Bounded(score), Bounded(bound), bound);
+  }
+
+  lemma /*{:_inductionTrigger ViewShape(view, ScoreLimit.Bounded(lower), upper)}*/ /*{:_induction view, lower, upper}*/ ViewShapeImpliesAllGreater(view: TreeView, lower: int, lowerLimit: ScoreLimit, upper: ScoreLimit)
+    requires ViewShape(view, Bounded(lower), upper)
+    ensures ViewAllGreater(view, lower)
+    decreases view
+  {
+    match view
+    case {:split false} EmptyView() =>
+    case {:split false} ViewNode(score, priority, ids, size, left, right) =>
+      assert lower < score;
+      ViewShapeImpliesAllGreater(left, lower, Bounded(lower), Bounded(score));
+      ViewShapeImpliesAllGreater(right, score, Bounded(score), upper);
+  }
+
+  lemma /*{:_inductionTrigger ViewShape(view, lower, upper)}*/ /*{:_induction view, lower, upper}*/ ViewShapeImpliesBST(view: TreeView, lower: ScoreLimit, upper: ScoreLimit)
+    requires ViewShape(view, lower, upper)
+    ensures ViewBST(view)
+    decreases view
+  {
+    match view
+    case {:split false} EmptyView() =>
+    case {:split false} ViewNode(score, priority, ids, size, left, right) =>
+      ViewShapeChildren(view, lower, upper);
+      ViewShapeImpliesBST(left, lower, Bounded(score));
+      ViewShapeImpliesBST(right, Bounded(score), upper);
+      ViewShapeImpliesAllLess(left, lower, Bounded(score), score);
+      ViewShapeImpliesAllGreater(right, score, Bounded(score), upper);
+  }
+
+  lemma /*{:_inductionTrigger ViewBST(view)}*/ /*{:_induction view}*/ ViewBSTChildren(view: TreeView)
+    requires ViewBST(view)
+    ensures match view case EmptyView() => true case ViewNode(score, _ /* _v22 */, _ /* _v23 */, _ /* _v24 */, left, right) => ViewBST(left) && ViewBST(right) && ViewAllLess(left, score) && ViewAllGreater(right, score)
+    decreases view
+  {
+    match view
+    case {:split false} EmptyView() =>
+    case {:split false} ViewNode(score, priority, ids, size, left, right) =>
+      reveal ViewBST();
+      assert ViewBST(left) && ViewBST(right);
+      ViewBSTChildren(left);
+      ViewBSTChildren(right);
+  }
+
+  lemma /*{:_inductionTrigger ViewAllGreater(right, score), ViewAllLess(left, score)}*/ /*{:_inductionTrigger TreeView.ViewNode(score, priority, ids, size, left, right)}*/ /*{:_induction score, left, right}*/ ViewBSTNodeChildren(score: int, priority: int, ids: seq<int>, size: nat, left: TreeView, right: TreeView)
+    requires ViewBST(ViewNode(score, priority, ids, size, left, right))
+    ensures ViewBST(left) && ViewBST(right)
+    ensures ViewAllLess(left, score) && ViewAllGreater(right, score)
+    decreases score, priority, ids, size, left, right
+  {
+    reveal ViewBST();
+    assert ViewBST(left) && ViewBST(right);
+    assert ViewAllLess(left, score) && ViewAllGreater(right, score);
+  }
+
+  lemma /*{:_inductionTrigger ViewAllGreater(view, newBound), ViewAllGreater(view, oldBound)}*/ /*{:_induction view, oldBound, newBound}*/ ViewAllGreaterRelax(view: TreeView, oldBound: int, newBound: int)
+    requires ViewAllGreater(view, oldBound)
+    requires newBound <= oldBound
+    ensures ViewAllGreater(view, newBound)
+    decreases view
+  {
+    match view
+    case {:split false} EmptyView() =>
+    case {:split false} ViewNode(score, priority, ids, size, left, right) =>
+      assert newBound < score;
+      ViewAllGreaterRelax(left, oldBound, newBound);
+      ViewAllGreaterRelax(right, oldBound, newBound);
+  }
+
+  lemma /*{:_inductionTrigger ViewAllLess(view, newBound), ViewAllLess(view, oldBound)}*/ /*{:_induction view, oldBound, newBound}*/ ViewAllLessRelax(view: TreeView, oldBound: int, newBound: int)
+    requires ViewAllLess(view, oldBound)
+    requires oldBound <= newBound
+    ensures ViewAllLess(view, newBound)
+    decreases view
+  {
+    match view
+    case {:split false} EmptyView() =>
+    case {:split false} ViewNode(score, priority, ids, size, left, right) =>
+      assert score < newBound;
+      ViewAllLessRelax(left, oldBound, newBound);
+      ViewAllLessRelax(right, oldBound, newBound);
+  }
+
+  ghost predicate LowerRelaxed(original: ScoreLimit, relaxed: ScoreLimit)
+    decreases original, relaxed
+  {
+    match original
+    case Unbounded() =>
+      relaxed.Unbounded?
+    case Bounded(bound) =>
+      relaxed.Unbounded? || (relaxed.Bounded? && relaxed.score <= bound)
+  }
+
+  ghost predicate UpperRelaxed(original: ScoreLimit, relaxed: ScoreLimit)
+    decreases original, relaxed
+  {
+    match original
+    case Unbounded() =>
+      relaxed.Unbounded?
+    case Bounded(bound) =>
+      relaxed.Unbounded? || (relaxed.Bounded? && bound <= relaxed.score)
+  }
+
+  lemma SplitLowerRelaxed(lower: ScoreLimit, split: int)
+    requires AboveLower(split, lower)
+    ensures LowerRelaxed(Bounded(split), lower)
+    decreases lower, split
+  {
+    match lower
+    case {:split false} Unbounded() =>
+    case {:split false} Bounded(bound) =>
+      assert bound <= split;
+  }
+
+  lemma SplitUpperRelaxed(split: int, upper: ScoreLimit)
+    requires BelowUpper(split, upper)
+    ensures UpperRelaxed(Bounded(split), upper)
+    decreases split, upper
+  {
+    match upper
+    case {:split false} Unbounded() =>
+    case {:split false} Bounded(bound) =>
+      assert split <= bound;
+  }
+
+  lemma ScoreLowerRelaxed(smaller: int, larger: int)
+    requires smaller < larger
+    ensures LowerRelaxed(Bounded(larger), Bounded(smaller))
+    decreases smaller, larger
+  {
+    assert smaller <= larger;
+  }
+
+  lemma ScoreUpperRelaxed(smaller: int, larger: int)
+    requires smaller < larger
+    ensures UpperRelaxed(Bounded(smaller), Bounded(larger))
+    decreases smaller, larger
+  {
+    assert smaller <= larger;
+  }
+
   ghost predicate ViewShape(view: TreeView, lower: ScoreLimit, upper: ScoreLimit)
     decreases view
   {
     match view
     case EmptyView() =>
       true
-    case ViewNode(score, _ /* _v3 */, ids, size, left, right) =>
+    case ViewNode(score, _ /* _v25 */, ids, size, left, right) =>
       |ids| > 0 &&
       ViewIdsSorted(ids) &&
       size == |ids| + ViewSize(left) + ViewSize(right) &&
@@ -220,17 +447,283 @@ module FastDocsTreap {
       ViewShape(right, Bounded(score), upper)
   }
 
+  lemma /*{:_inductionTrigger ViewShape(view, lower, upper)}*/ /*{:_induction view, lower, upper}*/ ViewShapeChildren(view: TreeView, lower: ScoreLimit, upper: ScoreLimit)
+    requires ViewShape(view, lower, upper)
+    ensures match view case EmptyView() => true case ViewNode(score, _ /* _v26 */, _ /* _v27 */, _ /* _v28 */, left, right) => ViewShape(left, lower, Bounded(score)) && ViewShape(right, Bounded(score), upper)
+    decreases view
+  {
+    match view
+    case {:split false} EmptyView() =>
+    case {:split false} ViewNode(score, priority, ids, size, left, right) =>
+      reveal ViewShape();
+      assert ViewShape(left, lower, Bounded(score));
+      assert ViewShape(right, Bounded(score), upper);
+      ViewShapeChildren(left, lower, Bounded(score));
+      ViewShapeChildren(right, Bounded(score), upper);
+  }
+
+  lemma /*{:_inductionTrigger ViewShape(right, ScoreLimit.Bounded(score), upper), ViewShape(left, lower, ScoreLimit.Bounded(score))}*/ /*{:_inductionTrigger ViewShape(TreeView.ViewNode(score, priority, ids, size, left, right), lower, upper)}*/ /*{:_induction left, right, lower, upper}*/ ViewShapeNodeChildren(score: int, priority: int, ids: seq<int>, size: nat, left: TreeView, right: TreeView, lower: ScoreLimit, upper: ScoreLimit)
+    requires ViewShape(ViewNode(score, priority, ids, size, left, right), lower, upper)
+    ensures ViewShape(left, lower, Bounded(score))
+    ensures ViewShape(right, Bounded(score), upper)
+    decreases score, priority, ids, size, left, right, lower, upper
+  {
+    reveal ViewShape();
+    assert ViewShape(left, lower, Bounded(score));
+    assert ViewShape(right, Bounded(score), upper);
+  }
+
   ghost predicate ViewHeap(view: TreeView)
     decreases view
   {
     match view
     case EmptyView() =>
       true
-    case ViewNode(_ /* _v4 */, priority, _ /* _v5 */, _ /* _v6 */, left, right) =>
-      (match left case EmptyView() => true case ViewNode(_ /* _v7 */, childPriority, _ /* _v8 */, _ /* _v9 */, _ /* _v10 */, _ /* _v11 */) => childPriority <= priority) &&
-      (match right case EmptyView() => true case ViewNode(_ /* _v12 */, childPriority, _ /* _v13 */, _ /* _v14 */, _ /* _v15 */, _ /* _v16 */) => childPriority <= priority) &&
+    case ViewNode(_ /* _v29 */, priority, _ /* _v30 */, _ /* _v31 */, left, right) =>
+      (match left case EmptyView() => true case ViewNode(_ /* _v32 */, childPriority, _ /* _v33 */, _ /* _v34 */, _ /* _v35 */, _ /* _v36 */) => childPriority <= priority) &&
+      (match right case EmptyView() => true case ViewNode(_ /* _v37 */, childPriority, _ /* _v38 */, _ /* _v39 */, _ /* _v40 */, _ /* _v41 */) => childPriority <= priority) &&
       ViewHeap(left) &&
       ViewHeap(right)
+  }
+
+  ghost predicate ViewRootAtMost(view: TreeView, bound: int)
+    decreases view, bound
+  {
+    match view
+    case EmptyView() =>
+      true
+    case ViewNode(_ /* _v42 */, priority, _ /* _v43 */, _ /* _v44 */, _ /* _v45 */, _ /* _v46 */) =>
+      priority <= bound
+  }
+
+  ghost predicate ViewAllPrioritiesAtMost(view: TreeView, bound: int)
+    decreases view
+  {
+    match view
+    case EmptyView() =>
+      true
+    case ViewNode(_ /* _v47 */, priority, _ /* _v48 */, _ /* _v49 */, left, right) =>
+      priority <= bound &&
+      ViewAllPrioritiesAtMost(left, bound) &&
+      ViewAllPrioritiesAtMost(right, bound)
+  }
+
+  lemma /*{:_inductionTrigger ViewAllPrioritiesAtMost(view, bound)}*/ /*{:_inductionTrigger ViewRootAtMost(view, bound)}*/ /*{:_induction view, bound}*/ ViewHeapImpliesPriorityBound(view: TreeView, bound: int)
+    requires ViewHeap(view)
+    requires ViewRootAtMost(view, bound)
+    ensures ViewAllPrioritiesAtMost(view, bound)
+    decreases view
+  {
+    match view
+    case {:split false} EmptyView() =>
+    case {:split false} ViewNode(_ /* _v50 */, priority, _ /* _v51 */, _ /* _v52 */, left, right) =>
+      reveal ViewHeap();
+      assert priority <= bound;
+      if left != EmptyView {
+        assert ViewRootAtMost(left, priority);
+        ViewHeapImpliesPriorityBound(left, bound);
+      }
+      if right != EmptyView {
+        assert ViewRootAtMost(right, priority);
+        ViewHeapImpliesPriorityBound(right, bound);
+      }
+  }
+
+  lemma /*{:_inductionTrigger ViewJoin(leftView, rightView)}*/ /*{:_induction leftView, rightView}*/ ViewJoinPreservesHeap(leftView: TreeView, rightView: TreeView)
+    requires ViewHeap(leftView) && ViewHeap(rightView)
+    ensures ViewHeap(ViewJoin(leftView, rightView))
+    decreases ViewNodeCount(leftView) + ViewNodeCount(rightView)
+  {
+    match leftView
+    case {:split false} EmptyView() =>
+    case {:split false} ViewNode(leftScore, leftPriority, leftIds, leftSize, leftLeft, leftRight) =>
+      match rightView
+      case {:split false} EmptyView() =>
+      case {:split false} ViewNode(rightScore, rightPriority, rightIds, rightSize, rightLeft, rightRight) =>
+        if leftPriority > rightPriority {
+          ViewJoinPreservesHeap(leftRight, rightView);
+          ViewHeapImpliesPriorityBound(leftRight, leftPriority);
+          ViewHeapImpliesPriorityBound(rightView, leftPriority);
+          reveal ViewHeap();
+          assert ViewHeap(ViewJoin(leftRight, rightView));
+        } else {
+          ViewJoinPreservesHeap(leftView, rightLeft);
+          ViewHeapImpliesPriorityBound(leftView, rightPriority);
+          ViewHeapImpliesPriorityBound(rightLeft, rightPriority);
+          reveal ViewHeap();
+          assert ViewHeap(ViewJoin(leftView, rightLeft));
+        }
+  }
+
+  ghost function ViewJoin(leftView: TreeView, rightView: TreeView): TreeView
+    decreases ViewNodeCount(leftView) + ViewNodeCount(rightView)
+  {
+    match leftView
+    case EmptyView() =>
+      rightView
+    case ViewNode(leftScore, leftPriority, leftIds, _ /* _v53 */, leftLeft, leftRight) =>
+      match rightView
+      case EmptyView() =>
+        leftView
+      case ViewNode(rightScore, rightPriority, rightIds, _ /* _v54 */, rightLeft, rightRight) =>
+        if leftPriority > rightPriority then
+          ghost var joinedRight: TreeView := ViewJoin(leftRight, rightView);
+          ViewNode(leftScore, leftPriority, leftIds, |leftIds| + ViewSize(leftLeft) + ViewSize(joinedRight), leftLeft, joinedRight)
+        else
+          ghost var joinedLeft: TreeView := ViewJoin(leftView, rightLeft); ViewNode(rightScore, rightPriority, rightIds, |rightIds| + ViewSize(joinedLeft) + ViewSize(rightRight), joinedLeft, rightRight)
+  }
+
+  lemma /*{:_inductionTrigger ViewAllLess(ViewJoin(leftView, rightView), bound)}*/ /*{:_induction leftView, rightView, bound}*/ ViewJoinPreservesAllLess(leftView: TreeView, rightView: TreeView, bound: int)
+    requires ViewAllLess(leftView, bound) && ViewAllLess(rightView, bound)
+    ensures ViewAllLess(ViewJoin(leftView, rightView), bound)
+    decreases ViewNodeCount(leftView) + ViewNodeCount(rightView)
+  {
+    match leftView
+    case {:split false} EmptyView() =>
+    case {:split false} ViewNode(_ /* _v55 */, leftPriority, _ /* _v56 */, _ /* _v57 */, leftLeft, leftRight) =>
+      match rightView
+      case {:split false} EmptyView() =>
+      case {:split false} ViewNode(_ /* _v58 */, rightPriority, _ /* _v59 */, _ /* _v60 */, rightLeft, rightRight) =>
+        if leftPriority > rightPriority {
+          ViewJoinPreservesAllLess(leftRight, rightView, bound);
+        } else {
+          ViewJoinPreservesAllLess(leftView, rightLeft, bound);
+        }
+  }
+
+  lemma /*{:_inductionTrigger ViewAllGreater(ViewJoin(leftView, rightView), bound)}*/ /*{:_induction leftView, rightView, bound}*/ ViewJoinPreservesAllGreater(leftView: TreeView, rightView: TreeView, bound: int)
+    requires ViewAllGreater(leftView, bound) && ViewAllGreater(rightView, bound)
+    ensures ViewAllGreater(ViewJoin(leftView, rightView), bound)
+    decreases ViewNodeCount(leftView) + ViewNodeCount(rightView)
+  {
+    match leftView
+    case {:split false} EmptyView() =>
+    case {:split false} ViewNode(_ /* _v61 */, leftPriority, _ /* _v62 */, _ /* _v63 */, leftLeft, leftRight) =>
+      match rightView
+      case {:split false} EmptyView() =>
+      case {:split false} ViewNode(_ /* _v64 */, rightPriority, _ /* _v65 */, _ /* _v66 */, rightLeft, rightRight) =>
+        if leftPriority > rightPriority {
+          ViewJoinPreservesAllGreater(leftRight, rightView, bound);
+        } else {
+          ViewJoinPreservesAllGreater(leftView, rightLeft, bound);
+        }
+  }
+
+  lemma /*{:_inductionTrigger ViewJoin(leftView, rightView), ViewAllGreater(rightView, split)}*/ /*{:_inductionTrigger ViewAllGreater(rightView, split), ViewAllLess(leftView, split)}*/ /*{:_induction leftView, rightView, split}*/ ViewJoinPreservesBST(leftView: TreeView, rightView: TreeView, split: int)
+    requires ViewBST(leftView) && ViewBST(rightView)
+    requires ViewAllLess(leftView, split) && ViewAllGreater(rightView, split)
+    ensures ViewBST(ViewJoin(leftView, rightView))
+    decreases ViewNodeCount(leftView) + ViewNodeCount(rightView)
+  {
+    match leftView
+    case {:split false} EmptyView() =>
+      ViewBSTChildren(rightView);
+    case {:split false} ViewNode(leftScore, leftPriority, leftIds, leftSize, leftLeft, leftRight) =>
+      match rightView
+      case {:split false} EmptyView() =>
+        ViewBSTChildren(leftView);
+      case {:split false} ViewNode(rightScore, rightPriority, rightIds, rightSize, rightLeft, rightRight) =>
+        if leftPriority > rightPriority {
+          ViewBSTNodeChildren(leftScore, leftPriority, leftIds, leftSize, leftLeft, leftRight);
+          ViewBSTNodeChildren(rightScore, rightPriority, rightIds, rightSize, rightLeft, rightRight);
+          ViewJoinPreservesBST(leftRight, rightView, split);
+          ViewBSTChildren(leftView);
+          ViewAllGreaterRelax(rightView, split, leftScore);
+          ViewJoinPreservesAllGreater(leftRight, rightView, leftScore);
+        } else {
+          ViewBSTNodeChildren(leftScore, leftPriority, leftIds, leftSize, leftLeft, leftRight);
+          ViewBSTNodeChildren(rightScore, rightPriority, rightIds, rightSize, rightLeft, rightRight);
+          ViewJoinPreservesBST(leftView, rightLeft, split);
+          ViewBSTChildren(rightView);
+          ViewAllLessRelax(leftView, split, rightScore);
+          ViewJoinPreservesAllLess(leftView, rightLeft, rightScore);
+        }
+  }
+
+  lemma /*{:_inductionTrigger ViewShape(view, relaxed, upper), LowerRelaxed(lower, relaxed)}*/ /*{:_inductionTrigger LowerRelaxed(lower, relaxed), ViewShape(view, lower, upper)}*/ /*{:_induction view, lower, upper, relaxed}*/ ViewShapeRelaxLower(view: TreeView, lower: ScoreLimit, upper: ScoreLimit, relaxed: ScoreLimit)
+    requires ViewShape(view, lower, upper)
+    requires LowerRelaxed(lower, relaxed)
+    ensures ViewShape(view, relaxed, upper)
+    decreases view
+  {
+    match view
+    case {:split false} EmptyView() =>
+    case {:split false} ViewNode(score, priority, ids, size, left, right) =>
+      assert AboveLower(score, relaxed);
+      ViewShapeRelaxLower(left, lower, Bounded(score), relaxed);
+      ViewShapeRelaxLower(right, Bounded(score), upper, relaxed);
+  }
+
+  lemma /*{:_inductionTrigger ViewShape(view, lower, relaxed), UpperRelaxed(upper, relaxed)}*/ /*{:_inductionTrigger UpperRelaxed(upper, relaxed), ViewShape(view, lower, upper)}*/ /*{:_induction view, lower, upper, relaxed}*/ ViewShapeRelaxUpper(view: TreeView, lower: ScoreLimit, upper: ScoreLimit, relaxed: ScoreLimit)
+    requires ViewShape(view, lower, upper)
+    requires UpperRelaxed(upper, relaxed)
+    ensures ViewShape(view, lower, relaxed)
+    decreases view
+  {
+    match view
+    case {:split false} EmptyView() =>
+    case {:split false} ViewNode(score, priority, ids, size, left, right) =>
+      assert BelowUpper(score, relaxed);
+      ViewShapeRelaxUpper(left, lower, Bounded(score), relaxed);
+      ViewShapeRelaxUpper(right, Bounded(score), upper, relaxed);
+  }
+
+  lemma /*{:_inductionTrigger ViewJoin(leftView, rightView)}*/ /*{:_induction leftView, rightView}*/ ViewJoinPreservesSize(leftView: TreeView, rightView: TreeView)
+    ensures ViewSize(ViewJoin(leftView, rightView)) == ViewSize(leftView) + ViewSize(rightView)
+    decreases ViewNodeCount(leftView) + ViewNodeCount(rightView)
+  {
+    match leftView
+    case {:split false} EmptyView() =>
+    case {:split false} ViewNode(_ /* _v67 */, leftPriority, _ /* _v68 */, _ /* _v69 */, _ /* _v70 */, leftRight) =>
+      match rightView
+      case {:split false} EmptyView() =>
+      case {:split false} ViewNode(_ /* _v71 */, rightPriority, _ /* _v72 */, _ /* _v73 */, rightLeft, _ /* _v74 */) =>
+        if leftPriority > rightPriority {
+          ViewJoinPreservesSize(leftRight, rightView);
+        } else {
+          ViewJoinPreservesSize(leftView, rightLeft);
+        }
+  }
+
+  lemma /*{:_inductionTrigger TreeView.ViewNode(score, priority, ids, 0, leftView, oldRightView), ViewSize(ViewJoin(oldRightView, rightView))}*/ /*{:_inductionTrigger ViewSize(ViewJoin(oldRightView, rightView)), ViewSize(leftView)}*/ /*{:_induction leftView, oldRightView, rightView}*/ ViewJoinRewireLeft(score: int, priority: int, ids: seq<int>, leftView: TreeView, oldRightView: TreeView, rightView: TreeView)
+    requires oldRightView != EmptyView
+    requires rightView != EmptyView
+    requires priority > match rightView case EmptyView() => 0 case ViewNode(_ /* _v75 */, p, _ /* _v76 */, _ /* _v77 */, _ /* _v78 */, _ /* _v79 */) => p
+    ensures ViewNode(score, priority, ids, |ids| + ViewSize(leftView) + ViewSize(ViewJoin(oldRightView, rightView)), leftView, ViewJoin(oldRightView, rightView)) == ViewJoin(ViewNode(score, priority, ids, 0, leftView, oldRightView), rightView)
+    decreases score, priority, ids, leftView, oldRightView, rightView
+  {
+    reveal ViewJoin();
+  }
+
+  lemma /*{:_inductionTrigger TreeView.ViewNode(score, priority, ids, 0, leftView, TreeView.EmptyView), ViewSize(rightView)}*/ /*{:_inductionTrigger ViewSize(rightView), ViewSize(leftView)}*/ /*{:_induction leftView, rightView}*/ ViewJoinRewireLeftEmpty(score: int, priority: int, ids: seq<int>, leftView: TreeView, rightView: TreeView)
+    requires rightView != EmptyView
+    requires priority > match rightView case EmptyView() => 0 case ViewNode(_ /* _v80 */, p, _ /* _v81 */, _ /* _v82 */, _ /* _v83 */, _ /* _v84 */) => p
+    ensures ViewNode(score, priority, ids, |ids| + ViewSize(leftView) + ViewSize(rightView), leftView, rightView) == ViewJoin(ViewNode(score, priority, ids, 0, leftView, EmptyView), rightView)
+    decreases score, priority, ids, leftView, rightView
+  {
+    reveal ViewJoin();
+  }
+
+  lemma /*{:_inductionTrigger ViewJoin(leftView, TreeView.ViewNode(score, priority, ids, 0, oldRightView, rightView))}*/ /*{:_inductionTrigger ViewSize(rightView), ViewSize(ViewJoin(leftView, oldRightView))}*/ /*{:_induction leftView, oldRightView, rightView}*/ ViewJoinRewireRight(score: int, priority: int, ids: seq<int>, leftView: TreeView, oldRightView: TreeView, rightView: TreeView)
+    requires leftView != EmptyView
+    requires match leftView case EmptyView() => true case ViewNode(_ /* _v85 */, p, _ /* _v86 */, _ /* _v87 */, _ /* _v88 */, _ /* _v89 */) => p <= priority
+    ensures ViewNode(score, priority, ids, |ids| + ViewSize(ViewJoin(leftView, oldRightView)) + ViewSize(rightView), ViewJoin(leftView, oldRightView), rightView) == ViewJoin(leftView, ViewNode(score, priority, ids, 0, oldRightView, rightView))
+    decreases score, priority, ids, leftView, oldRightView, rightView
+  {
+    reveal ViewJoin();
+    match leftView
+    case {:split false} ViewNode(_ /* _v90 */, leftPriority, _ /* _v91 */, _ /* _v92 */, _ /* _v93 */, _ /* _v94 */) =>
+      assert leftPriority <= priority;
+      assert !(leftPriority > priority);
+  }
+
+  lemma /*{:_inductionTrigger TreeView.ViewNode(score, priority, ids, 0, TreeView.EmptyView, rightView), ViewSize(leftView)}*/ /*{:_inductionTrigger ViewSize(rightView), ViewSize(leftView)}*/ /*{:_induction leftView, rightView}*/ ViewJoinRewireRightEmpty(score: int, priority: int, ids: seq<int>, leftView: TreeView, rightView: TreeView)
+    requires leftView != EmptyView
+    requires priority >= match leftView case EmptyView() => 0 case ViewNode(_ /* _v95 */, p, _ /* _v96 */, _ /* _v97 */, _ /* _v98 */, _ /* _v99 */) => p
+    ensures ViewNode(score, priority, ids, |ids| + ViewSize(leftView) + ViewSize(rightView), leftView, rightView) == ViewJoin(leftView, ViewNode(score, priority, ids, 0, EmptyView, rightView))
+    decreases score, priority, ids, leftView, rightView
+  {
+    reveal ViewJoin();
   }
 
   ghost predicate AboveLower(score: int, lower: ScoreLimit)
@@ -495,6 +988,10 @@ module FastDocsTreap {
       ensures id in old(this.ids[..this.count]) ==> this.count + 1 == old(this.count)
       ensures id !in old(this.ids[..this.count]) ==> this.count == old(this.count)
       ensures this.ids == old(this.ids)
+      ensures this.score == old(this.score) && this.priority == old(this.priority)
+      ensures this.left == old(this.left) && this.right == old(this.right)
+      ensures this.size == old(this.size) && this.view == old(this.view)
+      ensures this.owned == old(this.owned) && this.localOwned == old(this.localOwned)
       decreases id
     {
       ghost var before := this.ids[..this.count];
@@ -510,6 +1007,10 @@ module FastDocsTreap {
         invariant position <= index < this.count
         invariant this.count == |before| && this.count <= target.Length
         invariant target == this.ids
+        invariant this.score == old(this.score) && this.priority == old(this.priority)
+        invariant this.left == old(this.left) && this.right == old(this.right)
+        invariant this.size == old(this.size) && this.view == old(this.view)
+        invariant this.owned == old(this.owned) && this.localOwned == old(this.localOwned)
         invariant forall offset: int {:trigger before[offset]} {:trigger target[offset]} :: 0 <= offset < position ==> target[offset] == before[offset]
         invariant forall offset: int {:trigger target[offset]} :: position <= offset < index ==> target[offset] == before[offset + 1]
         invariant forall offset: int {:trigger before[offset]} {:trigger target[offset]} :: index < offset < this.count ==> target[offset] == before[offset]
@@ -598,6 +1099,7 @@ module FastDocsTreap {
       reads node, node.owned + {node.ids}
       decreases node.owned + {node.ids} + {node}, node
     {
+      node.count > 0 &&
       node.count <= node.ids.Length &&
       node.left != node &&
       node.right != node &&
@@ -621,42 +1123,35 @@ module FastDocsTreap {
 
     ghost predicate TreeStructure(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
       reads node, if node == null then {} else node.owned + {node.ids}
-      decreases (if node == null then {} else node.owned + {node.ids}) + {node}, node, lower, upper
+      decreases Size(node)
     {
-      node == null || (LocalOwnership(node) && ViewShape(node.view, lower, upper) && forall obj: DocNode {:trigger obj.view} :: obj in node.owned && obj is DocNode ==> ghost var current: DocNode := obj as DocNode; LocalOwnership(current) && current.owned <= node.owned && forall descendant: DocNode {:trigger descendant in current.owned} :: descendant in current.owned && descendant is DocNode ==> ghost var nested: DocNode := descendant as DocNode; nested.owned <= current.owned)
+      node == null || (LocalOwnership(node) && ViewShape(node.view, lower, upper) && TreeStructure(node.left, lower, Bounded(node.score)) && TreeStructure(node.right, Bounded(node.score), upper))
     }
 
-    lemma OwnedSetMonotone(root: DocNode, child: DocNode, lower: ScoreLimit, upper: ScoreLimit)
+    lemma /*{:_inductionTrigger this.TreeStructure(root, lower, upper)}*/ /*{:_induction this, root, lower, upper}*/ OwnedSetMonotone(root: DocNode, child: DocNode, lower: ScoreLimit, upper: ScoreLimit)
       requires TreeStructure(root, lower, upper)
-      requires child in root.owned
-      requires child.owned <= root.owned
-      ensures forall obj: DocNode {:trigger obj in child.owned} :: obj in child.owned && obj is DocNode ==> LocalOwnership(obj as DocNode)
-      ensures forall obj: DocNode {:trigger obj in child.owned} :: obj in child.owned && obj is DocNode ==> (obj as DocNode).owned <= child.owned
-      ensures forall obj: DocNode {:trigger obj in child.owned} :: obj in child.owned && obj is DocNode ==> forall descendant: DocNode :: descendant in (obj as DocNode).owned && descendant is DocNode ==> (descendant as DocNode).owned <= (obj as DocNode).owned
+      requires child == root.left || child == root.right
+      ensures LocalOwnership(child)
       decreases root, child, lower, upper
     {
       reveal TreeStructure();
       reveal LocalOwnership();
-      assert child in root.owned && child is DocNode;
-      assert child.view == child.view;
-      assert LocalOwnership(child);
-      assert child.view == ViewNode(child.score, child.priority, child.ids[..child.count], child.size, ViewOf(child.left), ViewOf(child.right));
-      forall obj: DocNode | obj in child.owned && obj is DocNode
-        ensures LocalOwnership(obj as DocNode)
-        ensures (obj as DocNode).owned <= child.owned
-        ensures forall descendant: DocNode :: descendant in (obj as DocNode).owned && descendant is DocNode ==> (descendant as DocNode).owned <= (obj as DocNode).owned
-      {
-        assert obj in root.owned;
-        assert obj.view == obj.view;
+      if root.left == child {
+        assert TreeStructure(root.left, lower, Bounded(root.score));
+        assert LocalOwnership(child);
+      } else {
+        assert root.right == child;
+        assert TreeStructure(root.right, Bounded(root.score), upper);
+        assert LocalOwnership(child);
       }
     }
 
     ghost predicate TreeSizes(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
       requires TreeStructure(node, lower, upper)
       reads node
-      decreases {node}, node, lower, upper
+      decreases Size(node)
     {
-      node == null || ViewSize(node.view) == node.size
+      node == null || (ViewSize(node.view) == node.size && TreeSizes(node.left, lower, Bounded(node.score)) && TreeSizes(node.right, Bounded(node.score), upper))
     }
 
     ghost predicate TreeShape(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
@@ -673,6 +1168,108 @@ module FastDocsTreap {
       decreases {node}, node, lower, upper
     {
       node == null || ViewHeap(node.view)
+    }
+
+    ghost predicate GlobalStructure(node: DocNode?)
+      reads node, if node == null then {} else node.owned + {node.ids}
+      decreases Size(node)
+    {
+      node == null || (LocalOwnership(node) && node.view == ViewNode(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right)) && ViewBST(node.view) && GlobalStructure(node.left) && GlobalStructure(node.right))
+    }
+
+    ghost predicate GlobalSizes(node: DocNode?)
+      requires GlobalStructure(node)
+      reads node
+      decreases Size(node)
+    {
+      node == null || (ViewSize(node.view) == node.size && GlobalSizes(node.left) && GlobalSizes(node.right))
+    }
+
+    ghost predicate GlobalHeap(node: DocNode?)
+      requires GlobalStructure(node)
+      reads node
+      decreases Size(node)
+    {
+      node == null || (ViewHeap(node.view) && GlobalHeap(node.left) && GlobalHeap(node.right))
+    }
+
+    ghost predicate GlobalInvariant(node: DocNode?)
+      reads node, if node == null then {} else node.owned + {node.ids}
+      decreases (if node == null then {} else node.owned + {node.ids}) + {node}, node
+    {
+      GlobalStructure(node) &&
+      GlobalSizes(node) &&
+      GlobalHeap(node)
+    }
+
+    ghost function GlobalFootprint(node: DocNode?): set<object>
+      requires GlobalInvariant(node)
+      reads node
+      decreases {node}, node
+    {
+      if node == null then
+        {}
+      else
+        node.owned
+    }
+
+    lemma GlobalChildren(node: DocNode?)
+      requires GlobalInvariant(node)
+      ensures node != null ==> GlobalInvariant(node.left) && GlobalInvariant(node.right)
+      decreases node
+    {
+      if node != null {
+        reveal GlobalInvariant();
+        reveal GlobalStructure();
+        reveal GlobalSizes();
+        reveal GlobalHeap();
+        assert GlobalInvariant(node.left);
+        assert GlobalInvariant(node.right);
+      }
+    }
+
+    lemma GlobalSizeView(node: DocNode?)
+      requires GlobalInvariant(node)
+      ensures ViewSize(ViewOf(node)) == Size(node)
+      decreases node
+    {
+      if node != null {
+        reveal GlobalInvariant();
+        reveal GlobalStructure();
+        reveal GlobalSizes();
+        assert ViewSize(ViewOf(node)) == Size(node);
+      }
+    }
+
+    lemma GlobalChildrenDisjoint(node: DocNode?)
+      requires GlobalInvariant(node)
+      ensures node != null ==> GlobalFootprint(node.left) * GlobalFootprint(node.right) == {}
+      decreases node
+    {
+      if node != null {
+        reveal GlobalInvariant();
+        reveal GlobalStructure();
+        reveal LocalOwnership();
+        assert GlobalFootprint(node.left) * GlobalFootprint(node.right) == {};
+      }
+    }
+
+    ghost predicate GlobalSorted(node: DocNode?)
+      requires GlobalInvariant(node)
+      reads node, if node == null then {} else node.owned + {node.ids}
+      decreases Size(node)
+    {
+      node == null || (node.SortedIds() && GlobalSorted(node.left) && GlobalSorted(node.right))
+    }
+
+    lemma /*{:_inductionTrigger this.GlobalSorted(node.right)}*/ /*{:_inductionTrigger this.GlobalSorted(node.left)}*/ /*{:_inductionTrigger this.GlobalInvariant(node)}*/ /*{:_induction this, node}*/ GlobalSortedChildren(node: DocNode?)
+      requires GlobalInvariant(node) && GlobalSorted(node)
+      ensures node != null ==> GlobalSorted(node.left) && GlobalSorted(node.right)
+      decreases node
+    {
+      if node != null {
+        reveal GlobalSorted();
+      }
     }
 
     ghost predicate TreeInvariant(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit)
@@ -730,10 +1327,32 @@ module FastDocsTreap {
       ensures node.left == old(node.left) && node.right == old(node.right)
       ensures node.size == node.count + Size(node.left) + Size(node.right)
       ensures node.view == ViewNode(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right))
+      ensures old(node.left != node && node.right != node && ViewSize(ViewOf(node.left)) == Size(node.left) && ViewSize(ViewOf(node.right)) == Size(node.right)) ==> node.size == ViewSize(node.view)
       decreases node
     {
       node.size := node.count + Size(node.left) + Size(node.right);
       node.view := ViewNode(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
+    }
+
+    method PullSynced(node: DocNode)
+      requires node.left != node && node.right != node
+      requires node.count <= node.ids.Length
+      requires ViewSize(ViewOf(node.left)) == Size(node.left)
+      requires ViewSize(ViewOf(node.right)) == Size(node.right)
+      modifies node
+      ensures node.count <= node.ids.Length
+      ensures node.score == old(node.score) && node.priority == old(node.priority)
+      ensures node.ids == old(node.ids) && node.count == old(node.count)
+      ensures node.left == old(node.left) && node.right == old(node.right)
+      ensures ViewOf(node.left) == old(ViewOf(node.left)) && ViewOf(node.right) == old(ViewOf(node.right))
+      ensures node.owned == old(node.owned) && node.localOwned == old(node.localOwned) && node.created == old(node.created)
+      ensures node.size == ViewSize(node.view)
+      ensures node.view == ViewNode(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right))
+      decreases node
+    {
+      this.Pull(node);
+      reveal ViewSize();
+      assert node.size == ViewSize(node.view);
     }
 
     method RotateRight(node: DocNode, lower: ScoreLimit, upper: ScoreLimit)
@@ -744,6 +1363,9 @@ module FastDocsTreap {
       requires TreeShape(node.right, Bounded(node.score), upper)
       requires TreeSizes(node.left, lower, Bounded(node.score))
       requires TreeSizes(node.right, Bounded(node.score), upper)
+      requires ViewHeap(ViewOf(node.left))
+      requires ViewHeap(ViewOf(node.right))
+      requires ViewHeap(ViewOf(node.left.right))
       requires node.left != node && node.left.right != node && node.right != node
       requires node.left.left != node.left
       requires node.left.right != node.left && node.right != node.left
@@ -756,6 +1378,7 @@ module FastDocsTreap {
       ensures node.size == node.count + Size(node.left) + Size(node.right)
       ensures root.size == root.count + Size(root.left) + Size(root.right)
       ensures TreeShape(root, lower, upper)
+      ensures ViewHeap(root.view)
       ensures root.owned == old(node.owned)
       decreases node, lower, upper
     {
@@ -841,6 +1464,9 @@ module FastDocsTreap {
       requires TreeShape(node.right, Bounded(node.score), upper)
       requires TreeSizes(node.left, lower, Bounded(node.score))
       requires TreeSizes(node.right, Bounded(node.score), upper)
+      requires ViewHeap(ViewOf(node.left))
+      requires ViewHeap(ViewOf(node.right))
+      requires ViewHeap(ViewOf(node.right.left))
       requires node.right != node && node.right.left != node && node.left != node
       requires node.right.right != node.right
       requires node.right.left != node.right && node.left != node.right
@@ -853,6 +1479,7 @@ module FastDocsTreap {
       ensures node.size == node.count + Size(node.left) + Size(node.right)
       ensures root.size == root.count + Size(root.left) + Size(root.right)
       ensures TreeShape(root, lower, upper)
+      ensures ViewHeap(root.view)
       ensures root.owned == old(node.owned)
       decreases node, lower, upper
     {
@@ -918,14 +1545,14 @@ module FastDocsTreap {
       assert TreeSizes(root, lower, upper);
     }
 
-    method {:isolate_assertions} InsertAt(node: DocNode?, score: int, id: int, priority: int, lower: ScoreLimit, upper: ScoreLimit, ghost protected: set<object>)
+    method {:isolate_assertions} InsertAt(node: DocNode?, score: int, id: int, priority: int, lower: ScoreLimit, upper: ScoreLimit)
         returns (result: DocNode)
       requires TreeShape(node, lower, upper)
+      requires TreeHeap(node, lower, upper)
       requires AboveLower(score, lower) && BelowUpper(score, upper)
-      requires protected * TreeFootprint(node, lower, upper) == {}
-      modifies TreeFootprint(node, lower, upper) - protected
-      ensures unchanged(protected)
+      modifies TreeFootprint(node, lower, upper)
       ensures TreeShape(result, lower, upper)
+      ensures TreeHeap(result, lower, upper)
       ensures forall obj: object {:trigger obj in result.created} :: obj in result.created ==> fresh(obj)
       ensures result.owned == old(TreeFootprint(node, lower, upper)) + result.created
       decreases Size(node)
@@ -937,16 +1564,44 @@ module FastDocsTreap {
         assert result.score == score;
         assert AboveLower(result.score, lower) && BelowUpper(result.score, upper);
         assert result.left == null && result.right == null;
-        assert TreeStructure(result, lower, upper);
-        assert result.size == result.count + Size(result.left) + Size(result.right);
-        assert TreeSizes(result.left, lower, Bounded(result.score));
-        assert TreeSizes(result.right, Bounded(result.score), upper);
-        assert result.left == null && result.right == null;
-        assert TreeSizes(result, lower, upper);
-        assert TreeShape(result, lower, upper);
-        assert TreeShape(result.left, lower, Bounded(result.score));
-        assert TreeShape(result.right, Bounded(result.score), upper);
-        assert result.owned == result.created;
+        reveal LocalOwnership();
+        reveal ViewShape();
+        reveal ViewIdsSorted();
+        reveal ViewSize();
+        assert LocalOwnership(result);
+        match result.view
+        case {:split false} EmptyView() =>
+          assert false;
+        case {:split false} ViewNode(viewScore, viewPriority, viewIds, viewSize, leftView, rightView) =>
+          assert viewScore == result.score;
+          assert viewIds == [id];
+          assert viewSize == 1;
+          assert leftView == EmptyView && rightView == EmptyView;
+          assert ViewIdsSorted(viewIds);
+          assert viewSize == |viewIds| + ViewSize(leftView) + ViewSize(rightView);
+          assert AboveLower(viewScore, lower);
+          assert BelowUpper(viewScore, upper);
+          assert ViewShape(EmptyView, lower, Bounded(viewScore));
+          assert ViewShape(EmptyView, Bounded(viewScore), upper);
+          assert ViewShape(ViewNode(viewScore, viewPriority, viewIds, viewSize, leftView, rightView), lower, upper);
+          reveal ViewHeap();
+          assert ViewHeap(result.view);
+          assert ViewShape(result.view, lower, upper);
+          assert result.count == 1;
+          assert result.size == 1;
+          assert Size(result.left) == 0 && Size(result.right) == 0;
+          reveal TreeStructure();
+          reveal TreeSizes();
+          assert TreeStructure(result, lower, upper);
+          assert result.size == result.count + Size(result.left) + Size(result.right);
+          assert TreeSizes(result.left, lower, Bounded(result.score));
+          assert TreeSizes(result.right, Bounded(result.score), upper);
+          assert result.left == null && result.right == null;
+          assert TreeSizes(result, lower, upper);
+          assert TreeShape(result, lower, upper);
+          assert TreeShape(result.left, lower, Bounded(result.score));
+          assert TreeShape(result.right, Bounded(result.score), upper);
+          assert result.owned == result.created;
       } else {
         result := node;
         if score == node.score {
@@ -982,9 +1637,20 @@ module FastDocsTreap {
           assert node.left != node;
           assert node.right != node;
           assert node.left == oldLeftNode && node.right == oldRightNode;
+          if oldLeftNode != null {
+            assert ViewHeap(oldLeftNode.view);
+          }
+          if oldRightNode != null {
+            assert ViewHeap(oldRightNode.view);
+          }
+          reveal ViewHeap();
+          assert ViewHeap(node.view);
+          reveal ViewHeap();
+          assert ViewHeap(result.view);
           assert TreeShape(result, lower, upper);
           assert result.owned == oldNodeOwned + result.created;
         } else if score < node.score {
+          TreeShapeChildren(node, lower, upper);
           assert node !in TreeFootprint(node.left, lower, Bounded(node.score));
           assert node.ids !in TreeFootprint(node.left, lower, Bounded(node.score));
           assert TreeShape(node.right, Bounded(node.score), upper);
@@ -1010,7 +1676,7 @@ module FastDocsTreap {
           }
           assert oldNodeOwned == oldLocalOwned + oldLeftOwned + oldRightOwned;
           TreeShapeChildren(node, lower, upper);
-          var insertedLeft := this.InsertAt(oldLeftNode, score, id, priority, lower, Bounded(node.score), protected + oldRightOwned);
+          var insertedLeft := this.InsertAt(oldLeftNode, score, id, priority, lower, Bounded(node.score));
           ghost var childCreated := insertedLeft.created;
           assert insertedLeft.owned == oldLeftOwned + childCreated;
           assert node.localOwned == oldLocalOwned;
@@ -1025,9 +1691,15 @@ module FastDocsTreap {
           assert node.owned == old(node.owned);
           assert node.owned == oldNodeOwned;
           assert TreeShape(insertedLeft, lower, Bounded(node.score));
+          reveal ViewHeap();
+          assert ViewHeap(insertedLeft.view);
           assert node.right == oldRightNode;
           assert Owned(oldRightNode) == oldRightOwned;
           assert TreeShape(oldRightNode, Bounded(node.score), upper);
+          if oldRightNode != null {
+            reveal ViewHeap();
+            assert ViewHeap(oldRightNode.view);
+          }
           node.left := insertedLeft;
           node.owned := node.localOwned + Owned(node.left) + Owned(node.right);
           assert Owned(node.left) == insertedLeft.owned;
@@ -1046,6 +1718,7 @@ module FastDocsTreap {
           assert AboveLower(node.score, lower) && BelowUpper(node.score, upper);
           assert node.left != node && node.right != node;
           this.Pull(node);
+          reveal ViewHeap();
           assert TreeStructure(node.left, lower, Bounded(node.score));
           assert TreeStructure(node.right, Bounded(node.score), upper);
           assert TreeStructure(node, lower, upper);
@@ -1055,13 +1728,31 @@ module FastDocsTreap {
           assert node.left.left != node.left;
           assert node.left.right != node.left;
           assert node.right != node.left;
+          reveal ViewHeap();
+          if node.left != null {
+            assert ViewHeap(node.left.view);
+          }
+          if node.right != null {
+            assert ViewHeap(node.right.view);
+          }
           if node.left.priority > node.priority {
+            reveal ViewHeap();
+            assert ViewHeap(node.left.view);
+            if node.left.right != null {
+              assert ViewHeap(node.left.right.view);
+            }
+            assert node.right == null || ViewHeap(node.right.view);
             result := this.RotateRight(node, lower, upper);
+          } else {
+            assert ViewHeap(node.view);
           }
           result.created := childCreated;
+          reveal ViewHeap();
+          assert ViewHeap(result.view);
           assert TreeShape(result, lower, upper);
           assert result.owned == initialFootprint + result.created;
         } else {
+          TreeShapeChildren(node, lower, upper);
           assert node !in TreeFootprint(node.right, Bounded(node.score), upper);
           assert node.ids !in TreeFootprint(node.right, Bounded(node.score), upper);
           assert TreeShape(node.left, lower, Bounded(node.score));
@@ -1076,7 +1767,7 @@ module FastDocsTreap {
           assert node !in oldRightOwned && node.ids !in oldRightOwned;
           assert oldNodeOwned == oldLocalOwned + oldLeftOwned + oldRightOwned;
           TreeShapeChildren(node, lower, upper);
-          var insertedRight := this.InsertAt(oldRightNode, score, id, priority, Bounded(node.score), upper, protected + oldLeftOwned);
+          var insertedRight := this.InsertAt(oldRightNode, score, id, priority, Bounded(node.score), upper);
           ghost var childCreated := insertedRight.created;
           assert insertedRight.owned == oldRightFootprint + childCreated;
           assert node.localOwned == oldLocalOwned;
@@ -1091,6 +1782,8 @@ module FastDocsTreap {
           assert node.owned == old(node.owned);
           assert node.owned == oldNodeOwned;
           assert TreeShape(insertedRight, Bounded(node.score), upper);
+          reveal ViewHeap();
+          assert ViewHeap(insertedRight.view);
           assert node.left == oldLeftNode;
           assert TreeShape(oldLeftNode, lower, Bounded(node.score));
           node.right := insertedRight;
@@ -1111,6 +1804,7 @@ module FastDocsTreap {
           assert AboveLower(node.score, lower) && BelowUpper(node.score, upper);
           assert node.left != node && node.right != node;
           this.Pull(node);
+          reveal ViewHeap();
           assert TreeStructure(node.left, lower, Bounded(node.score));
           assert TreeStructure(node.right, Bounded(node.score), upper);
           assert TreeStructure(node, lower, upper);
@@ -1120,10 +1814,25 @@ module FastDocsTreap {
           assert node.right.right != node.right;
           assert node.right.left != node.right;
           assert node.left != node.right;
+          reveal ViewHeap();
+          if node.left != null {
+            assert ViewHeap(node.left.view);
+          }
+          if node.right != null {
+            assert ViewHeap(node.right.view);
+          }
           if node.right.priority > node.priority {
+            reveal ViewHeap();
+            assert ViewHeap(ViewOf(node.left));
+            assert ViewHeap(ViewOf(node.right));
+            assert ViewHeap(ViewOf(node.right.left));
             result := this.RotateLeft(node, lower, upper);
+          } else {
+            assert ViewHeap(node.view);
           }
           result.created := childCreated;
+          reveal ViewHeap();
+          assert ViewHeap(result.view);
           assert TreeShape(result, lower, upper);
           assert result.owned == initialFootprint + result.created;
         }
@@ -1134,47 +1843,342 @@ module FastDocsTreap {
       decreases score, id
     {
       var priority := ((score + 1) * 1103515245 + (id + 1) * 12345) % 2147483647;
-      this.root := this.InsertAt(this.root, score, id, priority, Unbounded, Unbounded, {});
+      this.root := this.InsertAt(this.root, score, id, priority, Unbounded, Unbounded);
     }
 
-    method {:verify false} Merge(left: DocNode?, right: DocNode?) returns (result: DocNode?)
-      decreases left, right
+    method {:isolate_assertions} Merge(left: DocNode?, right: DocNode?, ghost split: int)
+        returns (result: DocNode?)
+      requires GlobalInvariant(left) && GlobalInvariant(right)
+      requires ViewAllLess(ViewOf(left), split) && ViewAllGreater(ViewOf(right), split)
+      requires GlobalFootprint(left) * GlobalFootprint(right) == {}
+      modifies GlobalFootprint(left) + GlobalFootprint(right)
+      ensures left != null || right != null ==> result != null
+      ensures ViewOf(result) == ViewJoin(old(ViewOf(left)), old(ViewOf(right)))
+      ensures result == null || result.size == ViewSize(result.view)
+      ensures ViewBST(ViewOf(result)) && ViewHeap(ViewOf(result))
+      ensures GlobalInvariant(result)
+      ensures GlobalFootprint(result) == old(GlobalFootprint(left) + GlobalFootprint(right))
+      ensures old(GlobalSorted(left) && GlobalSorted(right)) ==> GlobalSorted(result)
+      ensures forall bound: int {:trigger ViewAllLess(ViewOf(result), bound)} {:trigger old(ViewAllLess(ViewOf(right), bound))} {:trigger old(ViewAllLess(ViewOf(left), bound))} :: old(ViewAllLess(ViewOf(left), bound) && ViewAllLess(ViewOf(right), bound)) ==> ViewAllLess(ViewOf(result), bound)
+      ensures forall bound: int {:trigger ViewAllGreater(ViewOf(result), bound)} {:trigger old(ViewAllGreater(ViewOf(right), bound))} {:trigger old(ViewAllGreater(ViewOf(left), bound))} :: old(ViewAllGreater(ViewOf(left), bound) && ViewAllGreater(ViewOf(right), bound)) ==> ViewAllGreater(ViewOf(result), bound)
+      decreases Size(left) + Size(right)
     {
+      ghost var oldLeftView := ViewOf(left);
+      ghost var oldRightView := ViewOf(right);
+      ghost var initialFootprint := GlobalFootprint(left) + GlobalFootprint(right);
+      ghost var inputsSorted := GlobalSorted(left) && GlobalSorted(right);
+      assert ViewBST(oldLeftView) && ViewBST(oldRightView);
+      assert ViewHeap(oldLeftView) && ViewHeap(oldRightView);
+      ViewJoinPreservesBST(oldLeftView, oldRightView, split);
+      ViewJoinPreservesHeap(oldLeftView, oldRightView);
+      forall bound: int | ViewAllLess(oldLeftView, bound) && ViewAllLess(oldRightView, bound)
+        ensures ViewAllLess(ViewJoin(oldLeftView, oldRightView), bound)
+      {
+        ViewJoinPreservesAllLess(oldLeftView, oldRightView, bound);
+      }
+      forall bound: int | ViewAllGreater(oldLeftView, bound) && ViewAllGreater(oldRightView, bound)
+        ensures ViewAllGreater(ViewJoin(oldLeftView, oldRightView), bound)
+      {
+        ViewJoinPreservesAllGreater(oldLeftView, oldRightView, bound);
+      }
       if left == null {
         result := right;
+        reveal ViewJoin();
+        assert result == null || result.view == ViewJoin(oldLeftView, oldRightView);
+        GlobalSizeView(result);
+        assert result == null || result.size == ViewSize(result.view);
       } else if right == null {
         result := left;
+        reveal ViewJoin();
+        assert result == null || result.view == ViewJoin(oldLeftView, oldRightView);
+        GlobalSizeView(result);
+        assert result == null || result.size == ViewSize(result.view);
       } else if left.priority > right.priority {
-        left.right := this.Merge(left.right, right);
+        GlobalChildren(left);
+        GlobalChildrenDisjoint(left);
+        if inputsSorted {
+          GlobalSortedChildren(left);
+        }
+        assert left.count <= left.ids.Length;
+        assert left in GlobalFootprint(left);
+        assert left !in GlobalFootprint(left.right);
+        DisjointSetExcludes(GlobalFootprint(left), GlobalFootprint(right), left);
+        ViewAllLessChildren(ViewOf(left), split);
+        ViewAllGreaterChildren(ViewOf(right), split);
+        assert ViewAllLess(ViewOf(left.right), split);
+        reveal GlobalSizes();
+        assert GlobalFootprint(left.right) * GlobalFootprint(right) == {};
+        ghost var oldMiddleView := ViewOf(left.right);
+        ghost var oldFarChild := left.left;
+        ghost var oldFarView := ViewOf(left.left);
+        ghost var oldFarSize := Size(left.left);
+        assert GlobalFootprint(left.left) * (GlobalFootprint(left.right) + GlobalFootprint(right)) == {};
+        assert GlobalInvariant(oldFarChild);
+        if oldFarChild != null {
+          assert oldFarChild in GlobalFootprint(oldFarChild);
+          assert oldFarChild.ids in GlobalFootprint(oldFarChild);
+          DisjointSetExcludes(GlobalFootprint(oldFarChild), GlobalFootprint(left.right) + GlobalFootprint(right), oldFarChild);
+          DisjointSetExcludes(GlobalFootprint(oldFarChild), GlobalFootprint(left.right) + GlobalFootprint(right), oldFarChild.ids);
+        }
+        GlobalSizeView(left.left);
+        left.right := this.Merge(left.right, right, split);
+        assert left.right != null;
+        assert left.right.view == ViewJoin(oldMiddleView, oldRightView);
+        assert left.left == oldFarChild;
+        assert ViewOf(left.left) == oldFarView;
+        assert Size(left.left) == oldFarSize;
+        assert GlobalInvariant(left.left) && GlobalInvariant(left.right);
+        left.owned := left.localOwned + Owned(left.left) + Owned(left.right);
+        assert left.count <= left.ids.Length;
         this.Pull(left);
+        assert left.view == ViewNode(left.score, left.priority, left.ids[..left.count], left.size, ViewOf(left.left), ViewOf(left.right));
+        if oldMiddleView != EmptyView {
+          assert oldLeftView != EmptyView;
+          assert oldRightView != EmptyView;
+          match oldLeftView
+          case {:split false} ViewNode(parentScore, parentPriority, parentIds, _ /* _v100 */, parentLeft, parentRight) =>
+            assert parentRight == oldMiddleView;
+            reveal ViewOf();
+            assert oldMiddleView != EmptyView;
+            match oldRightView
+            case {:split false} ViewNode(_ /* _v101 */, rightPriority, _ /* _v102 */, _ /* _v103 */, _ /* _v104 */, _ /* _v105 */) =>
+              assert parentPriority > rightPriority;
+              ViewJoinRewireLeft(parentScore, parentPriority, parentIds, parentLeft, oldMiddleView, oldRightView);
+        } else {
+          assert oldRightView != EmptyView;
+          match oldLeftView
+          case {:split false} ViewNode(parentScore, parentPriority, parentIds, _ /* _v106 */, parentLeft, parentRight) =>
+            assert oldMiddleView == EmptyView;
+            match oldRightView
+            case {:split false} ViewNode(_ /* _v107 */, rightPriority, _ /* _v108 */, _ /* _v109 */, _ /* _v110 */, _ /* _v111 */) =>
+              assert parentPriority > rightPriority;
+              ViewJoinRewireLeftEmpty(parentScore, parentPriority, parentIds, parentLeft, oldRightView);
+        }
+        reveal ViewJoin();
+        if oldMiddleView != EmptyView {
+          match oldLeftView
+          case {:split false} ViewNode(parentScore, parentPriority, parentIds, _ /* _v112 */, parentLeft, parentRight) =>
+            ViewJoinRewireLeft(parentScore, parentPriority, parentIds, parentLeft, oldMiddleView, oldRightView);
+        } else {
+          match oldLeftView
+          case {:split false} ViewNode(parentScore, parentPriority, parentIds, _ /* _v113 */, parentLeft, parentRight) =>
+            ViewJoinRewireLeftEmpty(parentScore, parentPriority, parentIds, parentLeft, oldRightView);
+        }
+        assert left.view == ViewNode(left.score, left.priority, left.ids[..left.count], left.size, ViewOf(left.left), ViewOf(left.right));
+        assert ViewOf(left) == ViewJoin(oldLeftView, oldRightView);
+        reveal GlobalInvariant();
+        reveal GlobalStructure();
+        reveal GlobalSizes();
+        reveal GlobalHeap();
+        reveal LocalOwnership();
+        assert GlobalInvariant(left);
+        assert GlobalFootprint(left) == initialFootprint;
+        assert inputsSorted ==> GlobalSorted(left);
         result := left;
       } else {
-        right.left := this.Merge(left, right.left);
+        GlobalChildren(right);
+        GlobalChildrenDisjoint(right);
+        if inputsSorted {
+          GlobalSortedChildren(right);
+        }
+        assert right.count <= right.ids.Length;
+        assert right in GlobalFootprint(right);
+        DisjointSetExcludes(GlobalFootprint(right), GlobalFootprint(left), right);
+        assert left != null;
+        ViewAllLessChildren(ViewOf(left), split);
+        ViewAllGreaterChildren(ViewOf(right), split);
+        assert ViewAllGreater(ViewOf(right.left), split);
+        reveal GlobalSizes();
+        assert right !in Owned(left) && right !in Owned(right.left);
+        assert GlobalFootprint(left) * GlobalFootprint(right.left) == {};
+        ghost var oldMiddleView := ViewOf(right.left);
+        ghost var oldFarChild := right.right;
+        ghost var oldFarView := ViewOf(right.right);
+        ghost var oldFarSize := Size(right.right);
+        assert GlobalFootprint(right.right) * (GlobalFootprint(left) + GlobalFootprint(right.left)) == {};
+        assert GlobalInvariant(oldFarChild);
+        if oldFarChild != null {
+          assert oldFarChild in GlobalFootprint(oldFarChild);
+          assert oldFarChild.ids in GlobalFootprint(oldFarChild);
+          DisjointSetExcludes(GlobalFootprint(oldFarChild), GlobalFootprint(left) + GlobalFootprint(right.left), oldFarChild);
+          DisjointSetExcludes(GlobalFootprint(oldFarChild), GlobalFootprint(left) + GlobalFootprint(right.left), oldFarChild.ids);
+        }
+        GlobalSizeView(right.right);
+        right.left := this.Merge(left, right.left, split);
+        assert right.left != null;
+        assert right.left.view == ViewJoin(oldLeftView, oldMiddleView);
+        assert right.right == oldFarChild;
+        assert ViewOf(right.right) == oldFarView;
+        assert Size(right.right) == oldFarSize;
+        assert GlobalInvariant(right.left) && GlobalInvariant(right.right);
+        right.owned := right.localOwned + Owned(right.left) + Owned(right.right);
+        assert right.count <= right.ids.Length;
         this.Pull(right);
+        assert right.view == ViewNode(right.score, right.priority, right.ids[..right.count], right.size, ViewOf(right.left), ViewOf(right.right));
+        if oldMiddleView != EmptyView {
+          assert oldLeftView != EmptyView;
+          match oldRightView
+          case {:split false} ViewNode(parentScore, parentPriority, parentIds, _ /* _v114 */, parentLeft, parentRight) =>
+            reveal ViewOf();
+            assert parentLeft == oldMiddleView;
+            assert oldMiddleView != EmptyView;
+            match oldLeftView
+            case {:split false} ViewNode(_ /* _v115 */, leftPriority, _ /* _v116 */, _ /* _v117 */, _ /* _v118 */, _ /* _v119 */) =>
+              assert leftPriority <= parentPriority;
+        } else {
+          assert oldLeftView != EmptyView;
+          match oldRightView
+          case {:split false} ViewNode(parentScore, parentPriority, parentIds, _ /* _v120 */, parentLeft, parentRight) =>
+            assert oldMiddleView == EmptyView;
+            match oldLeftView
+            case {:split false} ViewNode(_ /* _v121 */, leftPriority, _ /* _v122 */, _ /* _v123 */, _ /* _v124 */, _ /* _v125 */) =>
+              assert leftPriority <= parentPriority;
+        }
+        reveal ViewJoin();
+        if oldMiddleView != EmptyView {
+          match oldRightView
+          case {:split false} ViewNode(parentScore, parentPriority, parentIds, _ /* _v126 */, parentLeft, parentRight) =>
+            ViewJoinRewireRight(parentScore, parentPriority, parentIds, oldLeftView, oldMiddleView, parentRight);
+        } else {
+          match oldRightView
+          case {:split false} ViewNode(parentScore, parentPriority, parentIds, _ /* _v127 */, parentLeft, parentRight) =>
+            ViewJoinRewireRightEmpty(parentScore, parentPriority, parentIds, oldLeftView, parentRight);
+        }
+        assert ViewOf(right) == ViewJoin(oldLeftView, oldRightView);
+        reveal GlobalInvariant();
+        reveal GlobalStructure();
+        reveal GlobalSizes();
+        reveal GlobalHeap();
+        reveal LocalOwnership();
+        assert GlobalInvariant(right);
+        assert GlobalFootprint(right) == initialFootprint;
+        assert inputsSorted ==> GlobalSorted(right);
         result := right;
       }
     }
 
-    method {:verify false} RemoveAt(node: DocNode?, score: int, id: int)
+    method {:isolate_assertions} RemoveAt(node: DocNode?, score: int, id: int)
         returns (result: DocNode?)
-      decreases node, score, id
+      requires GlobalInvariant(node) && GlobalSorted(node)
+      modifies GlobalFootprint(node)
+      ensures GlobalInvariant(result) && GlobalSorted(result)
+      ensures GlobalFootprint(result) <= old(GlobalFootprint(node))
+      ensures ViewBST(ViewOf(result)) && ViewHeap(ViewOf(result))
+      ensures result == null || result.size == ViewSize(result.view)
+      ensures node != null ==> ViewRootAtMost(ViewOf(result), old(node.priority))
+      ensures forall bound: int {:trigger ViewAllLess(ViewOf(result), bound)} {:trigger old(ViewAllLess(ViewOf(node), bound))} :: old(ViewAllLess(ViewOf(node), bound)) ==> ViewAllLess(ViewOf(result), bound)
+      ensures forall bound: int {:trigger ViewAllGreater(ViewOf(result), bound)} {:trigger old(ViewAllGreater(ViewOf(node), bound))} :: old(ViewAllGreater(ViewOf(node), bound)) ==> ViewAllGreater(ViewOf(result), bound)
+      decreases Size(node)
     {
       if node == null {
         result := null;
         return;
       }
+      ghost var initialView := ViewOf(node);
+      ghost var initialFootprint := GlobalFootprint(node);
+      ghost var initialLocalOwned := node.localOwned;
+      ghost var initialLeftOwned := Owned(node.left);
+      ghost var initialRightOwned := Owned(node.right);
+      GlobalChildren(node);
+      GlobalSortedChildren(node);
+      GlobalChildrenDisjoint(node);
+      ViewBSTNodeChildren(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
       if score < node.score {
+        ghost var oldChildView := ViewOf(node.left);
+        ghost var farChild := node.right;
+        ghost var farFootprint := GlobalFootprint(farChild);
+        assert GlobalInvariant(farChild) && GlobalSorted(farChild);
+        assert node !in GlobalFootprint(node.left);
+        assert GlobalFootprint(farChild) * GlobalFootprint(node.left) == {};
+        if farChild != null {
+          assert farChild in GlobalFootprint(farChild) && farChild.ids in GlobalFootprint(farChild);
+          DisjointSetExcludes(GlobalFootprint(farChild), GlobalFootprint(node.left), farChild);
+          DisjointSetExcludes(GlobalFootprint(farChild), GlobalFootprint(node.left), farChild.ids);
+        }
+        assert ViewAllLess(oldChildView, node.score);
         node.left := this.RemoveAt(node.left, score, id);
+        assert node.right == farChild;
+        assert GlobalInvariant(farChild) && GlobalSorted(farChild);
+        assert ViewAllLess(ViewOf(node.left), node.score);
+        assert GlobalInvariant(node.left) && GlobalInvariant(node.right);
+        assert GlobalSorted(node.left) && GlobalSorted(node.right);
+        forall bound: int | ViewAllLess(initialView, bound)
+          ensures ViewAllLess(ViewOf(node.left), bound)
+        {
+          ViewAllLessChildren(initialView, bound);
+          assert ViewAllLess(oldChildView, bound);
+        }
+        node.owned := node.localOwned + Owned(node.left) + Owned(node.right);
       } else if score > node.score {
+        ghost var oldChildView := ViewOf(node.right);
+        ghost var farChild := node.left;
+        ghost var farFootprint := GlobalFootprint(farChild);
+        assert GlobalInvariant(farChild) && GlobalSorted(farChild);
+        assert node !in GlobalFootprint(node.right);
+        assert GlobalFootprint(farChild) * GlobalFootprint(node.right) == {};
+        if farChild != null {
+          assert farChild in GlobalFootprint(farChild) && farChild.ids in GlobalFootprint(farChild);
+          DisjointSetExcludes(GlobalFootprint(farChild), GlobalFootprint(node.right), farChild);
+          DisjointSetExcludes(GlobalFootprint(farChild), GlobalFootprint(node.right), farChild.ids);
+        }
+        assert ViewAllGreater(oldChildView, node.score);
         node.right := this.RemoveAt(node.right, score, id);
+        assert node.left == farChild;
+        assert GlobalInvariant(farChild) && GlobalSorted(farChild);
+        assert ViewAllGreater(ViewOf(node.right), node.score);
+        assert GlobalInvariant(node.left) && GlobalInvariant(node.right);
+        assert GlobalSorted(node.left) && GlobalSorted(node.right);
+        forall bound: int | ViewAllLess(initialView, bound)
+          ensures ViewAllLess(ViewOf(node.right), bound)
+        {
+          ViewAllLessChildren(initialView, bound);
+          assert ViewAllLess(oldChildView, bound);
+        }
+        node.owned := node.localOwned + Owned(node.left) + Owned(node.right);
       } else {
         node.RemoveId(id);
         if node.count == 0 {
-          result := this.Merge(node.left, node.right);
+          result := this.Merge(node.left, node.right, node.score);
           return;
         }
+        assert GlobalInvariant(node.left) && GlobalInvariant(node.right);
+        assert GlobalSorted(node.left) && GlobalSorted(node.right);
       }
+      assert node.localOwned == initialLocalOwned;
+      assert Owned(node.left) <= initialLeftOwned;
+      assert Owned(node.right) <= initialRightOwned;
+      assert node !in Owned(node.left) && node !in Owned(node.right);
+      assert node.left != node && node.right != node;
+      ghost var beforePullLeft := ViewOf(node.left);
+      ghost var beforePullRight := ViewOf(node.right);
+      assert GlobalInvariant(node.left) && GlobalInvariant(node.right);
+      GlobalSizeView(node.left);
+      GlobalSizeView(node.right);
+      assert ViewAllLess(ViewOf(node.left), node.score);
+      assert ViewAllGreater(ViewOf(node.right), node.score);
+      assert node.SortedIds();
+      assert GlobalSorted(node.left) && GlobalSorted(node.right);
       this.Pull(node);
+      assert ViewOf(node.left) == beforePullLeft && ViewOf(node.right) == beforePullRight;
+      assert node.owned <= initialFootprint;
+      assert LocalOwnership(node);
+      assert GlobalStructure(node.left) && GlobalStructure(node.right);
+      assert ViewBST(ViewOf(node.left)) && ViewBST(ViewOf(node.right));
+      assert ViewAllLess(ViewOf(node.left), node.score);
+      assert ViewAllGreater(ViewOf(node.right), node.score);
+      assert ViewBST(node.view);
+      forall bound: int | ViewAllLess(initialView, bound)
+        ensures ViewAllLess(ViewOf(node), bound)
+      {
+        ViewAllLessChildren(initialView, bound);
+        reveal ViewAllLess();
+        assert ViewAllLess(ViewOf(node.left), bound);
+        assert ViewAllLess(ViewOf(node.right), bound);
+      }
+      assert GlobalStructure(node);
+      assert GlobalSizes(node);
+      assert GlobalHeap(node);
+      assert GlobalSorted(node);
       result := node;
     }
 
@@ -7315,6 +8319,10 @@ namespace FastDocsTreap {
     {
       (node).size = ((node.count) + ((this).Size(node.left))) + ((this).Size(node.right));
     }
+    public void PullSynced(FastDocsTreap.DocNode node)
+    {
+      (this).Pull(node);
+    }
     public FastDocsTreap.DocNode RotateRight(FastDocsTreap.DocNode node, FastDocsTreap._IScoreLimit lower, FastDocsTreap._IScoreLimit upper)
     {
       FastDocsTreap.DocNode root = default(FastDocsTreap.DocNode);
@@ -7382,6 +8390,7 @@ namespace FastDocsTreap {
             FastDocsTreap.DocNode _out1;
             _out1 = (this).RotateRight(node, lower, upper);
             result = _out1;
+          } else {
           }
         } else {
           FastDocsTreap.DocNode _5_oldLeftNode;
@@ -7398,6 +8407,7 @@ namespace FastDocsTreap {
             FastDocsTreap.DocNode _out3;
             _out3 = (this).RotateLeft(node, lower, upper);
             result = _out3;
+          } else {
           }
         }
       }

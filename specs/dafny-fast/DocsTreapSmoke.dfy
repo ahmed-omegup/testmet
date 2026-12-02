@@ -36,6 +36,17 @@ module FastDocsTreapSmoke {
     assert bucket.count == 4 && bucket.SortedIds();
   }
 
+  method VerifyRemovalComposition(tree: DocsTreap, node: DocNode?, score: int, id: int) returns (result: DocNode?)
+    requires tree.GlobalInvariant(node) && tree.GlobalSorted(node)
+    modifies tree.GlobalFootprint(node)
+    ensures tree.GlobalInvariant(result) && tree.GlobalSorted(result)
+  {
+    var first := tree.RemoveAt(node, score, id);
+    assert tree.GlobalInvariant(first) && tree.GlobalSorted(first);
+    result := tree.RemoveAt(first, score, id);
+    assert tree.GlobalInvariant(result) && tree.GlobalSorted(result);
+  }
+
   method {:verify false} CheckTree(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit, depth: nat) {
     expect depth < 64;
     if node != null {

@@ -1007,6 +1007,7 @@ module FastDocsTreap {
     }
 
     ghost predicate GlobalSorted(node: DocNode?)
+      requires GlobalInvariant(node)
       reads node, if node == null then {} else node.owned + {node.ids}
       decreases Size(node)
     {
@@ -1066,7 +1067,7 @@ module FastDocsTreap {
     }
 
     method Pull(node: DocNode)
-      
+      requires node.left != node && node.right != node
       requires node.count <= node.ids.Length
       modifies node
       ensures node.score == old(node.score) && node.priority == old(node.priority)
@@ -1838,12 +1839,26 @@ module FastDocsTreap {
       ghost var initialRightOwned := Owned(node.right);
       GlobalChildren(node);
       GlobalSortedChildren(node);
+      GlobalChildrenDisjoint(node);
       ViewBSTNodeChildren(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
       if score < node.score {
         ghost var oldChildView := ViewOf(node.left);
+        ghost var farChild := node.right;
+        ghost var farFootprint := GlobalFootprint(farChild);
+        assert GlobalInvariant(farChild) && GlobalSorted(farChild);
+        assert node !in GlobalFootprint(node.left);
+        assert GlobalFootprint(farChild) * GlobalFootprint(node.left) == {};
+        if farChild != null {
+          assert farChild in GlobalFootprint(farChild) && farChild.ids in GlobalFootprint(farChild);
+          DisjointSetExcludes(GlobalFootprint(farChild), GlobalFootprint(node.left), farChild);
+          DisjointSetExcludes(GlobalFootprint(farChild), GlobalFootprint(node.left), farChild.ids);
+        }
         assert ViewAllLess(oldChildView, node.score);
         node.left := this.RemoveAt(node.left, score, id);
+        assert node.right == farChild;
+        assert GlobalInvariant(farChild) && GlobalSorted(farChild);
         assert ViewAllLess(ViewOf(node.left), node.score);
+        assert GlobalInvariant(node.left) && GlobalInvariant(node.right);
         assert GlobalSorted(node.left) && GlobalSorted(node.right);
         forall bound: int | ViewAllLess(initialView, bound)
           ensures ViewAllLess(ViewOf(node.left), bound)
@@ -1854,9 +1869,22 @@ module FastDocsTreap {
         node.owned := node.localOwned + Owned(node.left) + Owned(node.right);
       } else if score > node.score {
         ghost var oldChildView := ViewOf(node.right);
+        ghost var farChild := node.left;
+        ghost var farFootprint := GlobalFootprint(farChild);
+        assert GlobalInvariant(farChild) && GlobalSorted(farChild);
+        assert node !in GlobalFootprint(node.right);
+        assert GlobalFootprint(farChild) * GlobalFootprint(node.right) == {};
+        if farChild != null {
+          assert farChild in GlobalFootprint(farChild) && farChild.ids in GlobalFootprint(farChild);
+          DisjointSetExcludes(GlobalFootprint(farChild), GlobalFootprint(node.right), farChild);
+          DisjointSetExcludes(GlobalFootprint(farChild), GlobalFootprint(node.right), farChild.ids);
+        }
         assert ViewAllGreater(oldChildView, node.score);
         node.right := this.RemoveAt(node.right, score, id);
+        assert node.left == farChild;
+        assert GlobalInvariant(farChild) && GlobalSorted(farChild);
         assert ViewAllGreater(ViewOf(node.right), node.score);
+        assert GlobalInvariant(node.left) && GlobalInvariant(node.right);
         assert GlobalSorted(node.left) && GlobalSorted(node.right);
         forall bound: int | ViewAllLess(initialView, bound)
           ensures ViewAllLess(ViewOf(node.right), bound)
@@ -1868,6 +1896,7 @@ module FastDocsTreap {
       } else {
         node.RemoveId(id);
         if node.count == 0 { result := this.Merge(node.left, node.right, node.score); return; }
+        assert GlobalInvariant(node.left) && GlobalInvariant(node.right);
         assert GlobalSorted(node.left) && GlobalSorted(node.right);
       }
       assert node.localOwned == initialLocalOwned;
