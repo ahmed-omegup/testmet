@@ -16,6 +16,15 @@ module FastDocsTreap {
     case ViewNode(_, _, ids, _, left, right) => |ids| + ViewSize(left) + ViewSize(right)
   }
 
+  ghost function ViewPairs(view: TreeView): set<(int, int)>
+    decreases view
+  {
+    match view
+    case EmptyView => {}
+    case ViewNode(score, _, ids, _, left, right) =>
+      (set id: int | id in ids :: (score, id)) + ViewPairs(left) + ViewPairs(right)
+  }
+
   ghost function ViewNodeCount(view: TreeView): nat
     decreases view
   {
@@ -44,6 +53,30 @@ module FastDocsTreap {
     case EmptyView => true
     case ViewNode(score, _, _, _, left, right) =>
       bound < score && ViewAllGreater(left, bound) && ViewAllGreater(right, bound)
+  }
+
+  lemma ViewLessExcludes(view: TreeView, bound: int, score: int, id: int)
+    requires ViewAllLess(view, bound) && score >= bound
+    ensures (score, id) !in ViewPairs(view)
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(_, _, _, _, left, right) =>
+      ViewLessExcludes(left, bound, score, id);
+      ViewLessExcludes(right, bound, score, id);
+  }
+
+  lemma ViewGreaterExcludes(view: TreeView, bound: int, score: int, id: int)
+    requires ViewAllGreater(view, bound) && score <= bound
+    ensures (score, id) !in ViewPairs(view)
+    decreases view
+  {
+    match view
+    case EmptyView =>
+    case ViewNode(_, _, _, _, left, right) =>
+      ViewGreaterExcludes(left, bound, score, id);
+      ViewGreaterExcludes(right, bound, score, id);
   }
 
   lemma ViewAllLessChildren(view: TreeView, bound: int)
@@ -373,6 +406,23 @@ module FastDocsTreap {
             joinedLeft, rightRight)
   }
 
+  lemma ViewJoinPreservesPairs(leftView: TreeView, rightView: TreeView)
+    ensures ViewPairs(ViewJoin(leftView, rightView)) == ViewPairs(leftView) + ViewPairs(rightView)
+    decreases ViewNodeCount(leftView) + ViewNodeCount(rightView)
+  {
+    match leftView
+    case EmptyView =>
+    case ViewNode(_, leftPriority, _, _, _, leftRight) =>
+      match rightView
+      case EmptyView =>
+      case ViewNode(_, rightPriority, _, _, rightLeft, _) =>
+        if leftPriority > rightPriority {
+          ViewJoinPreservesPairs(leftRight, rightView);
+        } else {
+          ViewJoinPreservesPairs(leftView, rightLeft);
+        }
+  }
+
   lemma ViewJoinPreservesAllLess(leftView: TreeView, rightView: TreeView, bound: int)
     requires ViewAllLess(leftView, bound) && ViewAllLess(rightView, bound)
     ensures ViewAllLess(ViewJoin(leftView, rightView), bound)
@@ -629,6 +679,8 @@ module FastDocsTreap {
       modifies this`ids, this`count, this`owned, this`localOwned, this`created, this.ids
       ensures this.SortedIds()
       ensures id in this.ids[..this.count]
+      ensures forall existing: int :: existing in this.ids[..this.count] <==>
+        existing == id || existing in old(this.ids[..this.count])
       ensures this.count == old(this.count) || this.count == old(this.count) + 1
       ensures forall existing :: existing in old(this.ids[..this.count]) ==> existing in this.ids[..this.count]
       ensures id in old(this.ids[..this.count]) ==> this.count == old(this.count)
@@ -763,6 +815,8 @@ module FastDocsTreap {
       ensures this.SortedIds()
       ensures this.count == old(this.count) || this.count + 1 == old(this.count)
       ensures id !in this.ids[..this.count]
+      ensures forall existing: int :: existing in this.ids[..this.count] <==>
+        existing != id && existing in old(this.ids[..this.count])
       ensures forall existing :: existing in old(this.ids[..this.count]) && existing != id ==> existing in this.ids[..this.count]
       ensures id in old(this.ids[..this.count]) ==> this.count + 1 == old(this.count)
       ensures id !in old(this.ids[..this.count]) ==> this.count == old(this.count)
@@ -1136,6 +1190,7 @@ module FastDocsTreap {
       ensures TreeShape(root, lower, upper)
       ensures ViewHeap(root.view)
       ensures root.owned == old(node.owned)
+      ensures ViewPairs(root.view) == old(ViewPairs(node.view))
     {
       var pivot: DocNode := node.left;
       assert pivot != null;
@@ -1239,6 +1294,7 @@ module FastDocsTreap {
       ensures TreeShape(root, lower, upper)
       ensures ViewHeap(root.view)
       ensures root.owned == old(node.owned)
+      ensures ViewPairs(root.view) == old(ViewPairs(node.view))
     {
       var pivot: DocNode := node.right;
       ghost var nodeScore := node.score;
@@ -1311,6 +1367,7 @@ module FastDocsTreap {
       ensures TreeHeap(result, lower, upper)
       ensures (forall obj :: obj in result.created ==> fresh(obj))
       ensures result.owned == old(TreeFootprint(node, lower, upper)) + result.created
+      ensures ViewPairs(ViewOf(result)) == old(ViewPairs(ViewOf(node))) + {(score, id)}
       ensures node == null ==> result.left == null && result.right == null
       ensures node != null && result.priority > old(node.priority) ==>
         (result.left == null || result.left.priority <= old(node.priority)) &&
@@ -1600,6 +1657,7 @@ module FastDocsTreap {
       decreases Size(left) + Size(right)
       ensures left != null || right != null ==> result != null
       ensures ViewOf(result) == ViewJoin(old(ViewOf(left)), old(ViewOf(right)))
+      ensures ViewPairs(ViewOf(result)) == old(ViewPairs(ViewOf(left))) + old(ViewPairs(ViewOf(right)))
       ensures result == null || result.size == ViewSize(result.view)
       ensures ViewBST(ViewOf(result)) && ViewHeap(ViewOf(result))
       ensures GlobalInvariant(result)
@@ -1614,6 +1672,7 @@ module FastDocsTreap {
     {
       ghost var oldLeftView := ViewOf(left);
       ghost var oldRightView := ViewOf(right);
+      ViewJoinPreservesPairs(oldLeftView, oldRightView);
       ghost var initialFootprint := GlobalFootprint(left) + GlobalFootprint(right);
       ghost var inputsSorted := GlobalSorted(left) && GlobalSorted(right);
       assert ViewBST(oldLeftView) && ViewBST(oldRightView);
@@ -1858,6 +1917,7 @@ module FastDocsTreap {
       ensures node != null ==> ViewRootAtMost(ViewOf(result), old(node.priority))
       ensures forall bound: int :: old(ViewAllLess(ViewOf(node), bound)) ==> ViewAllLess(ViewOf(result), bound)
       ensures forall bound: int :: old(ViewAllGreater(ViewOf(node), bound)) ==> ViewAllGreater(ViewOf(result), bound)
+      ensures ViewPairs(ViewOf(result)) == old(ViewPairs(ViewOf(node))) - {(score, id)}
     {
       if node == null { result := null; return; }
       ghost var initialView := ViewOf(node);
@@ -1869,6 +1929,11 @@ module FastDocsTreap {
       GlobalSortedChildren(node);
       GlobalChildrenDisjoint(node);
       ViewBSTNodeChildren(node.score, node.priority, node.ids[..node.count], node.size, ViewOf(node.left), ViewOf(node.right));
+      ghost var originalLeft := ViewOf(node.left);
+      ghost var originalRight := ViewOf(node.right);
+      ghost var originalIds := node.ids[..node.count];
+      if score <= node.score { ViewGreaterExcludes(originalRight, node.score, score, id); }
+      if score >= node.score { ViewLessExcludes(originalLeft, node.score, score, id); }
       if score < node.score {
         ghost var oldChildView := ViewOf(node.left);
         ghost var farChild := node.right;
@@ -1927,7 +1992,10 @@ module FastDocsTreap {
         node.owned := node.localOwned + Owned(node.left) + Owned(node.right);
       } else {
         node.RemoveId(id);
-        if node.count == 0 { result := this.Merge(node.left, node.right, node.score); return; }
+        if node.count == 0 {
+          result := this.Merge(node.left, node.right, node.score);
+          return;
+        }
         assert GlobalInvariant(node.left) && GlobalInvariant(node.right);
         assert GlobalSorted(node.left) && GlobalSorted(node.right);
       }

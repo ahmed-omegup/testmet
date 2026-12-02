@@ -68,13 +68,16 @@ implementation is claimed. No percentage is inferred from verifier counts.
 4. **Document index - In progress.** `DocNode.SortedIds` captures active-ID
   bounds and strict ordering. The constructor, `LowerBound` partition contract,
   and `InsertId` sortedness, duplicate/capacity-growth behavior, and
-  preservation of existing IDs verify in focused checks. `RemoveId` proves
-  sortedness, absence of the removed ID, and preservation of all other IDs.
+  exact ID-set insertion verify. `RemoveId` proves sortedness and exact ID-set
+  removal. `InsertAt` and `RemoveAt` now prove exact score/ID pair-set insertion
+  and removal, including preservation of all other pairs. Rotation and merge
+  contracts prove pair-set preservation.
   The doc-treap smoke builds with included verification and passes at runtime.
   `Pull` proves cached-size recomputation when the node has no direct self
-  child. Both rotations prove local pointer rewiring and cached sizes under
-  explicit aliasing preconditions. Global treap ordering/priority/acyclic
-  ownership, rank, selection, and range behavior remain unproved. Gate: all exported
+  child. Rotations, insertion, merge and removal also preserve their stated
+  shape, heap and ownership invariants under their respective preconditions.
+  Public wrappers, root-level invariant composition, rank, selection, and range
+  behavior remain unproved. Gate: all exported
   index operations refine their contracts,
   including ties, duplicates, empty trees and absent removals.
 
@@ -225,6 +228,14 @@ implementation is claimed. No percentage is inferred from verifier counts.
   proves the additional promoted-root priority property needed by rotations.
   Whole-file verification reports 2,615 verified, 0 errors for enabled
   obligations; methods marked `{:verify false}` remain outside the proof.
+- Exact membership uses `ViewPairs`, a ghost set of score/ID pairs.
+  `InsertAt` proves union with the inserted pair, `RemoveAt` proves set
+  difference, and rotations and merge preserve pair membership.
+  The complete `DocsTreap.dfy` check reports 2,670 verified and 0 errors
+  with one CPU, 1 GiB and a 30-second per-obligation limit. Separate verified
+  callers exercise insertion and repeated removal; runtime smoke passes with
+  `--no-verify`. Generated treap runtime is unchanged. The proof does not yet
+  cover the public `Add` and `Remove` wrappers or ranking and range retrieval.
 - 2026-12-02: `Engine.ChangeCore` and synchronous `Engine.Change` now verify
   propagation of the source ID and before/after scores into the result
   and empty matched-query sequences for absent old/new states (53 verified,

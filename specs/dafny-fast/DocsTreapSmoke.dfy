@@ -41,11 +41,22 @@ module FastDocsTreapSmoke {
     requires tree.GlobalInvariant(node) && tree.GlobalSorted(node)
     modifies tree.GlobalFootprint(node)
     ensures tree.GlobalInvariant(result) && tree.GlobalSorted(result)
+    ensures ViewPairs(ViewOf(result)) == old(ViewPairs(ViewOf(node))) - {(score, id)}
   {
     var first := tree.RemoveAt(node, score, id);
     assert tree.GlobalInvariant(first) && tree.GlobalSorted(first);
     result := tree.RemoveAt(first, score, id);
     assert tree.GlobalInvariant(result) && tree.GlobalSorted(result);
+  }
+
+  method VerifyInsertPairs(tree: DocsTreap, node: DocNode?, score: int, id: int, priority: int) returns (result: DocNode)
+    requires tree.TreeShape(node, Unbounded, Unbounded)
+    requires tree.TreeHeap(node, Unbounded, Unbounded)
+    modifies tree.TreeFootprint(node, Unbounded, Unbounded)
+    ensures ViewPairs(ViewOf(result)) == old(ViewPairs(ViewOf(node))) + {(score, id)}
+    ensures (score, id) in ViewPairs(ViewOf(result))
+  {
+    result := tree.InsertAt(node, score, id, priority, Unbounded, Unbounded);
   }
 
   method {:verify false} CheckTree(node: DocNode?, lower: ScoreLimit, upper: ScoreLimit, depth: nat) {
