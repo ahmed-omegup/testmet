@@ -1665,6 +1665,7 @@ module FastDocsTreap {
         ghost var oldFarChild := left.left;
         ghost var oldFarView := ViewOf(left.left);
         ghost var oldFarSize := Size(left.left);
+        ghost var oldFarFootprint := GlobalFootprint(oldFarChild);
         assert GlobalFootprint(left.left) * (GlobalFootprint(left.right) + GlobalFootprint(right)) == {};
         assert GlobalInvariant(oldFarChild);
         if oldFarChild != null {
@@ -1674,7 +1675,9 @@ module FastDocsTreap {
           DisjointSetExcludes(GlobalFootprint(oldFarChild), GlobalFootprint(left.right) + GlobalFootprint(right), oldFarChild.ids);
         }
         GlobalSizeView(left.left);
+        label BeforeLeftMerge:
         left.right := this.Merge(left.right, right, split);
+        assert unchanged@BeforeLeftMerge(oldFarFootprint);
         assert left.right != null;
         assert left.right.view == ViewJoin(oldMiddleView, oldRightView);
         assert left.left == oldFarChild;
@@ -1761,6 +1764,7 @@ module FastDocsTreap {
         ghost var oldFarChild := right.right;
         ghost var oldFarView := ViewOf(right.right);
         ghost var oldFarSize := Size(right.right);
+        ghost var oldFarFootprint := GlobalFootprint(oldFarChild);
         assert GlobalFootprint(right.right) * (GlobalFootprint(left) + GlobalFootprint(right.left)) == {};
         assert GlobalInvariant(oldFarChild);
         if oldFarChild != null {
@@ -1771,7 +1775,9 @@ module FastDocsTreap {
         }
         
         GlobalSizeView(right.right);
+        label BeforeRightMerge:
         right.left := this.Merge(left, right.left, split);
+        assert unchanged@BeforeRightMerge(oldFarFootprint);
         assert right.left != null;
         assert right.left.view == ViewJoin(oldLeftView, oldMiddleView);
         assert right.right == oldFarChild;

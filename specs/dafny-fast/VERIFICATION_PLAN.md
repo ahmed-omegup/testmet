@@ -189,9 +189,15 @@ implementation is claimed. No percentage is inferred from verifier counts.
   of existing outer score bounds. A verified caller composes two removals.
   These are invariant-preservation contracts, not yet a proof that exactly the
   requested score/ID pair is removed or all other pairs are preserved.
+- The recursive structure, size, heap, and sortedness predicates now verify
+  their read frames and termination using owned-object descent. Rotation heap
+  contracts include the necessary priority preconditions, and `InsertAt`
+  proves the additional promoted-root priority property needed by rotations.
+  Whole-file verification reports 2,615 verified, 0 errors for enabled
+  obligations; methods marked `{:verify false}` remain outside the proof.
 - An isolated removal benchmark (200,000 inserts and four full
   delete/reinsert rounds, one CPU, three paired runs) measured median elapsed
-  times of 2.433 s before and 2.454 s after the proof changes. This small
+  times of 2.493 s before and 2.496 s after the proof changes. This small
   sample does not establish a performance regression threshold.
 - Earlier full LMDB shared-trace comparison covered 360,098 steps with zero
   normalized match/query or retrieval-association mismatches; it does not prove
