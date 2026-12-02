@@ -3,7 +3,52 @@ include "QueriesTreap.dfy"
 module FastQueriesTreapSmoke {
   import opened FastQueriesTreap
 
+  method {:isolate_assertions} VerifyBucketGrowth(node: QueryNode)
+    requires node.BucketValid() && node.count == node.items.Length
+    modifies node, node.items
+  {
+    ghost var before := node.items[..node.count];
+    ghost var size := node.count;
+    node.Insert(4, -10, 6);
+    assert node.count == size + 1 && node.items[..size] == before;
+    assert node.items[size].id == 4 && node.items[size].baseScore == -10;
+    assert node.BucketValid();
+  }
+
+  method {:isolate_assertions} VerifyDuplicateRemoval(node: QueryNode)
+    requires node.BucketValid() && node.count == 2
+    requires node.items[0].id == 1 && node.items[1].id == 1
+    modifies node, node.items
+  {
+    ghost var second := node.items[1];
+    node.Delete(1);
+    assert node.count == 1 && node.items[0] == second;
+    assert node.localMax == second.baseScore && node.localCap == second.maxCap;
+    node.Delete(99);
+    assert node.count == 1 && node.items[0] == second;
+    node.Delete(1);
+    assert node.count == 0 && node.BucketValid();
+  }
+
   method {:verify false} Main() {
+    var bucket := new QueryNode(10, 1, -3, 5);
+    bucket.Insert(2, 8, 1);
+    bucket.Insert(1, 4, 20);
+    bucket.Insert(3, 7, 9);
+    bucket.Insert(4, -10, 6);
+    expect bucket.count == 5 && bucket.items.Length > 4;
+    expect bucket.localMax == 8 && bucket.localCap == 20;
+    bucket.Delete(99);
+    bucket.Delete(1);
+    expect bucket.count == 4 && bucket.items[1].id == 1;
+    bucket.Delete(2);
+    expect bucket.localMax == 7 && bucket.localCap == 20;
+    bucket.Delete(1);
+    expect bucket.localMax == 7 && bucket.localCap == 9;
+    bucket.Delete(3);
+    bucket.Delete(4);
+    bucket.Delete(4);
+    expect bucket.count == 0;
     var tree := new QueriesTreap(8);
     tree.Add(10, 1, 5, 20);
     tree.Add(20, 2, 8, 30);

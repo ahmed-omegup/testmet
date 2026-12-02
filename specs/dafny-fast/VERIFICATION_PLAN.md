@@ -89,9 +89,15 @@ implementation is claimed. No percentage is inferred from verifier counts.
   index operations refine their contracts,
   including ties, duplicates, empty trees and absent removals.
 
-5. **Query index - Not started.** Prove query-node buckets and ownership,
-   ordering, cached maxima/caps, lazy range updates, split/merge and scratch
-   growth. Prove coverage and pruning cannot miss or invent matching queries.
+5. **Query index - In progress.** Query-node bucket construction, insertion
+   and deletion preserve active-entry bounds and exact local maxima/caps.
+   Insertion preserves the active prefix and appends the new entry, including
+   on growth. Deletion removes the first matching ID, preserves the remaining
+   order, and leaves an absent ID unchanged; the empty-bucket invariant does
+   not constrain stale maxima. Callers must establish bucket preconditions.
+   Prove tree ownership and ordering, subtree maxima/caps, lazy range updates,
+   split/merge and scratch growth. Prove coverage and pruning cannot miss or
+   invent matching queries.
    Gate: operations refine an unoptimized query model for every valid state.
 
 6. **Range queries and top-k - In progress.** `SeedDocument` preserves document
@@ -174,6 +180,18 @@ implementation is claimed. No percentage is inferred from verifier counts.
 
 ## Evidence and current progress
 
+- `QueriesTreap.dfy` verifies its enabled declarations (212 obligations, 0
+  errors), including bucket construction, `Insert`, and `Delete`. Insert
+  requires a nonempty valid bucket; Delete permits the empty bucket. Focused
+  callers verify growth, first-of-duplicate deletion, missing deletion and
+  removal of the final item (108 obligations combined), assuming their stated
+  initial bucket conditions. Runtime query-treap smoke passes with
+  `--no-verify`. Query-tree mutation, establishing bucket preconditions at
+  tree callers, and search pruning remain unproved. Three paired full deferred
+  replays against the prior build had medians 5725 ms before and 5690 ms after,
+  approximately 1.697 GB allocated in both, and identical aggregate counts.
+  The workload does not exercise query removals and timing variation prevents
+  a conclusion about deletion performance.
 - `RangeQueries.dfy` verifies all enabled declarations (10 verified, 0
   errors), excluding methods marked `{:verify false}` and included dependency
   implementations. `RangeIdsCount` bridges rank and count calculations to

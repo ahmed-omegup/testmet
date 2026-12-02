@@ -4,7 +4,9 @@ module FastQueriesTreap {
     var baseScore: int
     var maxCap: int
 
-    constructor(id: int, baseScore: int, maxCap: int) {
+    constructor(id: int, baseScore: int, maxCap: int)
+      ensures this.id == id && this.baseScore == baseScore && this.maxCap == maxCap
+    {
       this.id, this.baseScore, this.maxCap := id, baseScore, maxCap;
     }
   }
@@ -23,7 +25,25 @@ module FastQueriesTreap {
     var left: QueryNode?
     var right: QueryNode?
 
-    constructor(key: int, id: int, baseScore: int, maxCap: int) {
+    ghost predicate BucketValid()
+      reads this, this.items, this.items[..]
+    {
+      0 < this.items.Length && this.count <= this.items.Length &&
+      (forall i: nat :: i < this.count ==> this.items[i] != null) &&
+      (this.count > 0 ==>
+        (forall i: nat :: i < this.count ==>
+          this.items[i].baseScore <= this.localMax && this.items[i].maxCap <= this.localCap) &&
+        (exists i: nat :: i < this.count && this.items[i].baseScore == this.localMax) &&
+        (exists i: nat :: i < this.count && this.items[i].maxCap == this.localCap))
+    }
+
+    constructor(key: int, id: int, baseScore: int, maxCap: int)
+      ensures this.BucketValid()
+      ensures this.count == 1 && this.items[0] != null
+      ensures this.items[0].id == id && this.items[0].baseScore == baseScore
+      ensures this.items[0].maxCap == maxCap
+      ensures fresh(this.items) && fresh(this.items[0])
+    {
       this.key := key;
       this.priority := ((key + 1) * 1103515245 + 12345) % 2147483647;
       this.add, this.localAdd := 0, 0;
@@ -36,11 +56,34 @@ module FastQueriesTreap {
       this.left, this.right := null, null;
     }
 
-    method {:verify false} Insert(id: int, baseScore: int, maxCap: int) {
+    method Insert(id: int, baseScore: int, maxCap: int)
+      requires this.BucketValid() && this.count > 0
+      modifies this, this.items
+      ensures this.BucketValid()
+      ensures this.count == old(this.count) + 1
+      ensures this.items[..old(this.count)] == old(this.items[..this.count])
+      ensures this.items[old(this.count)] != null && fresh(this.items[old(this.count)])
+      ensures this.items[old(this.count)].id == id
+      ensures this.items[old(this.count)].baseScore == baseScore
+      ensures this.items[old(this.count)].maxCap == maxCap
+      ensures this.items == old(this.items) || fresh(this.items)
+      ensures this.key == old(this.key) && this.priority == old(this.priority)
+      ensures this.left == old(this.left) && this.right == old(this.right)
+      ensures this.add == old(this.add) && this.localAdd == old(this.localAdd)
+      ensures this.subtreeMax == old(this.subtreeMax) && this.subtreeCap == old(this.subtreeCap)
+    {
+      ghost var maxIndex: nat :| maxIndex < this.count && this.items[maxIndex].baseScore == this.localMax;
+      ghost var capIndex: nat :| capIndex < this.count && this.items[capIndex].maxCap == this.localCap;
+      ghost var previousCount := this.count;
       if this.count == this.items.Length {
         var expanded := new QueryEntry?[2 * this.items.Length];
         var index := 0;
-        while index < this.count {
+        while index < this.count
+          modifies expanded
+          invariant 0 <= index <= this.count
+          invariant expanded.Length == 2 * this.items.Length
+          invariant forall i: nat :: i < index ==> expanded[i] == this.items[i]
+        {
           expanded[index] := this.items[index];
           index := index + 1;
         }
@@ -50,28 +93,78 @@ module FastQueriesTreap {
       this.count := this.count + 1;
       if baseScore > this.localMax { this.localMax := baseScore; }
       if maxCap > this.localCap { this.localCap := maxCap; }
+      if baseScore <= old(this.localMax) {
+        assert this.items[maxIndex].baseScore == this.localMax;
+      } else {
+        assert this.items[previousCount].baseScore == this.localMax;
+      }
+      if maxCap <= old(this.localCap) {
+        assert this.items[capIndex].maxCap == this.localCap;
+      } else {
+        assert this.items[previousCount].maxCap == this.localCap;
+      }
     }
 
-    method {:verify false} Delete(id: int) {
+    method {:isolate_assertions} Delete(id: int)
+      requires this.BucketValid()
+      modifies this, this.items
+      ensures this.BucketValid()
+      ensures this.items == old(this.items)
+      ensures (forall i: nat :: i < old(this.count) ==> old(this.items[i].id) != id) ==>
+        this.items[..this.count] == old(this.items[..this.count]) && this.count == old(this.count)
+      ensures (exists i: nat :: i < old(this.count) && old(this.items[i].id) == id) ==>
+        (exists i: nat :: i < old(this.count) && old(this.items[i].id) == id &&
+          (forall j: nat :: j < i ==> old(this.items[j].id) != id) &&
+          this.count + 1 == old(this.count) &&
+          this.items[..this.count] == old(this.items[..i]) + old(this.items[i + 1..this.count]))
+      ensures this.key == old(this.key) && this.priority == old(this.priority)
+      ensures this.left == old(this.left) && this.right == old(this.right)
+      ensures this.add == old(this.add) && this.localAdd == old(this.localAdd)
+      ensures this.subtreeMax == old(this.subtreeMax) && this.subtreeCap == old(this.subtreeCap)
+    {
+      ghost var before := this.items[..this.count];
       var index := 0;
-      while index < this.count && this.items[index].id != id { index := index + 1; }
+      while index < this.count && this.items[index].id != id
+        modifies {}
+        invariant 0 <= index <= this.count
+        invariant forall i: nat :: i < index ==> this.items[i].id != id
+      { index := index + 1; }
       if index == this.count { return; }
-      while index + 1 < this.count {
+      ghost var removed := index;
+      while index + 1 < this.count
+        modifies this.items
+        invariant removed <= index < this.count
+        invariant forall i: nat :: i < removed ==> this.items[i] == before[i]
+        invariant forall i: nat :: removed <= i < index ==> this.items[i] == before[i + 1]
+        invariant forall i: nat :: index < i < this.count ==> this.items[i] == before[i]
+        invariant before[removed].id == id
+        invariant forall i: nat :: i < removed ==> before[i].id != id
+      {
         this.items[index] := this.items[index + 1];
         index := index + 1;
       }
       this.count := this.count - 1;
       this.items[this.count] := null;
+      assert this.items[..this.count] == before[..removed] + before[removed + 1..];
+      assert forall i: nat :: i < this.count ==> this.items[i] != null;
       if this.count > 0 {
-        this.localMax := this.items[0].baseScore;
-        this.localCap := this.items[0].maxCap;
+        var maximum := this.items[0].baseScore;
+        var cap := this.items[0].maxCap;
         index := 1;
-        while index < this.count {
+        while index < this.count
+          modifies {}
+          invariant 1 <= index <= this.count
+          invariant forall i: nat :: i < index ==>
+            this.items[i].baseScore <= maximum && this.items[i].maxCap <= cap
+          invariant exists i: nat :: i < index && this.items[i].baseScore == maximum
+          invariant exists i: nat :: i < index && this.items[i].maxCap == cap
+        {
           var entry := this.items[index];
-          if entry.baseScore > this.localMax { this.localMax := entry.baseScore; }
-          if entry.maxCap > this.localCap { this.localCap := entry.maxCap; }
+          if entry.baseScore > maximum { maximum := entry.baseScore; }
+          if entry.maxCap > cap { cap := entry.maxCap; }
           index := index + 1;
         }
+        this.localMax, this.localCap := maximum, cap;
       }
     }
   }
