@@ -1089,6 +1089,8 @@ module FastDocsTreap {
         node.owned
     }
 
+
+
     method Pull(node: DocNode)
       
       requires node.count <= node.ids.Length
