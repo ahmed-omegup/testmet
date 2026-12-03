@@ -3,6 +3,25 @@ module FastQueriesTreap {
     if a >= b then a else b
   }
 
+  ghost function QueryAccumulated(node: QueryNode?, key: int): int
+    reads node
+    decreases node
+  {
+    if node == null then 0
+    else if key == node.key then node.add + node.localAdd
+    else if key < node.key then node.add + QueryAccumulated(node.left, key)
+    else node.add + QueryAccumulated(node.right, key)
+  }
+
+  ghost function QueryDepth(node: QueryNode?): nat
+    reads node
+    decreases node
+  {
+    if node == null then 0
+    else 1 + (if QueryDepth(node.left) >= QueryDepth(node.right)
+      then QueryDepth(node.left) else QueryDepth(node.right))
+  }
+
   datatype QueryShape = QueryEmpty | QueryBranch(node: QueryNode, left: QueryShape, right: QueryShape)
 
   ghost function ShapeNodes(shape: QueryShape): set<QueryNode>
@@ -573,13 +592,21 @@ module FastQueriesTreap {
       this.root := this.Merge(low, high);
     }
 
-    method {:verify false} AccumulatedAddAtKey(key: int) returns (accumulated: int) {
+    method AccumulatedAddAtKey(key: int) returns (accumulated: int)
+      ensures accumulated == QueryAccumulated(this.root, key)
+    {
+      ghost var original := this.root;
       var node := this.root;
       accumulated := 0;
-      while node != null {
+      while node != null
+        decreases QueryDepth(node)
+        invariant accumulated + QueryAccumulated(node, key) == QueryAccumulated(original, key)
+      {
         accumulated := accumulated + node.add;
         if key == node.key {
           accumulated := accumulated + node.localAdd;
+          reveal QueryAccumulated();
+          assert accumulated == QueryAccumulated(original, key);
           return;
         } else if key < node.key {
           node := node.left;

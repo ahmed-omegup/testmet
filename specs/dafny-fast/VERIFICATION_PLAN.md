@@ -377,6 +377,12 @@ implementation is claimed. No percentage is inferred from verifier counts.
   preallocated array. Six paired query-focused runs showed a 1.1% higher median
   elapsed time with substantial spread, and approximately 5.3% more allocation;
   timings do not establish a clear runtime regression.
+- `AccumulatedAddAtKey` now verifies the exact lazy-offset result against
+  `QueryAccumulated`, following pending and local offsets along the selected
+  root-to-key path (1 focused obligation, 0 errors). Its implementation and
+  contract are ghost-independent; runtime behavior is unchanged. This does not
+  yet establish or preserve a mutable query-tree shape witness, and
+  `CollectInto` remains unverified.
 - 2026-12-02: `Engine.ChangeCore` and synchronous `Engine.Change` now verify
   propagation of the source ID and before/after scores into the result
   and empty matched-query sequences for absent old/new states (53 verified,
