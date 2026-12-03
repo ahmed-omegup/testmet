@@ -440,7 +440,10 @@ module FastQueriesTreapSmoke {
   method {:isolate_assertions} VerifyOwnedLeftLeafShapeUpdate(tree: QueriesTreap,
       root: QueryNode, ghost shape: QueryShape)
     requires ShapeRoot(shape) == root && ShapeValid(shape)
+    requires ShapeOrdered(shape)
     requires ShapeValid(shape.right)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==>
+      n.count > 0 && n.BucketValid() && allocated(n)
     requires root.key == 10
     requires root.left == null && root.right != root
     requires root.BucketValid() && root.CacheValid() && root.count > 0
@@ -510,6 +513,55 @@ module FastQueriesTreapSmoke {
     assert root.BucketValid() && root.CacheValid();
   }
 
+  method {:isolate_assertions} VerifyOwnedRecursiveNewKeyNoRotation(tree: QueriesTreap,
+      root: QueryNode, right: QueryNode, target: QueryNode,
+      ghost shape: QueryShape)
+    requires tree.root == root && ShapeRoot(shape) == root
+    requires root.right == right && right.right == target
+    requires root.key == 10 && right.key == 20 && target.key == 30
+    requires root.add == 3 && right.add == 4 && target.add == 5
+    requires root.BucketValid() && right.BucketValid() && target.BucketValid()
+    requires root.CacheValid() && right.CacheValid() && target.CacheValid()
+    requires root.priority == 2100000000 && right.priority == 1900000000 &&
+      target.priority == 1700000000
+    requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeBucketsValid(shape)
+    requires shape == QueryBranch(root, QueryEmpty,
+      QueryBranch(right, QueryEmpty, QueryBranch(target, QueryEmpty, QueryEmpty)))
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==>
+      n.count > 0 && allocated(n) && n.key != 25
+    requires forall n: QueryNode :: n in ShapePathNodes(shape, 25) ==>
+      ((25 + 1) * 1103515245 + 12345) % 2147483647 <= n.priority
+    requires ShapePathNodes(shape, 25) <= {root, right, target}
+    modifies tree, root, right, target
+  {
+    var resultRoot, inserted, resultShape, scoreOffset :=
+      tree.AddNewKeyNoRotationOwned(root, 25, 53, 100, 18, 0, shape);
+    assert resultRoot == root && tree.root == root;
+    assert inserted.key == 25 && inserted.items[0].id == 53;
+    assert inserted.items[0].baseScore + scoreOffset == 100;
+    reveal ShapeInsertAt();
+    assert ShapeInsertAt(shape, 25, inserted) ==
+      QueryBranch(root, QueryEmpty, ShapeInsertAt(shape.right, 25, inserted));
+    assert ShapeInsertAt(shape.right, 25, inserted) ==
+      QueryBranch(right, QueryEmpty, ShapeInsertAt(shape.right.right, 25, inserted));
+    assert ShapeInsertAt(shape.right.right, 25, inserted) ==
+      QueryBranch(target, ShapeInsertAt(shape.right.right.left, 25, inserted), QueryEmpty);
+    assert ShapeInsertAt(shape.right.right.left, 25, inserted) ==
+      QueryBranch(inserted, QueryEmpty, QueryEmpty);
+    assert resultShape == QueryBranch(root, QueryEmpty,
+      QueryBranch(right, QueryEmpty,
+        QueryBranch(target, QueryBranch(inserted, QueryEmpty, QueryEmpty), QueryEmpty)));
+    assert ShapeValid(resultShape) && ShapeOrdered(resultShape);
+    reveal ShapeValid();
+    assert ShapeValid(resultShape.right);
+    reveal ShapeValid();
+    assert ShapeValid(resultShape.right.right);
+    reveal ShapeValid();
+    assert target.left == inserted && right.right == target && root.right == right;
+    assert root.CacheValid() && right.CacheValid() && target.CacheValid();
+    assert inserted.BucketValid() && inserted.CacheValid();
+  }
+
   method {:verify false} Main() {
     VerifySameKeyInsertion();
     VerifyNewLeftInsertionWithoutRotation();
@@ -517,6 +569,26 @@ module FastQueriesTreapSmoke {
     VerifyTwoLevelNoRotationInsertion();
     VerifyOwnedTwoLevelNoRotationInsertion();
     VerifyOwnedRightLeafShapeUpdate();
+    var ownedRecursiveTree := new QueriesTreap(0);
+    var recursiveRoot := new QueryNode(10, 50, 20, 30);
+    var recursiveRight := new QueryNode(20, 51, 15, 25);
+    var recursiveTarget := new QueryNode(30, 52, 10, 20);
+    recursiveRoot.right := recursiveRight;
+    recursiveRight.right := recursiveTarget;
+    recursiveRoot.priority := 2100000000;
+    recursiveRight.priority := 1900000000;
+    recursiveTarget.priority := 1700000000;
+    recursiveRoot.add := 3;
+    recursiveRight.add := 4;
+    recursiveTarget.add := 5;
+    ownedRecursiveTree.Pull(recursiveRight);
+    ownedRecursiveTree.Pull(recursiveRoot);
+    ownedRecursiveTree.root := recursiveRoot;
+    ghost var recursiveShape := QueryBranch(recursiveRoot, QueryEmpty,
+      QueryBranch(recursiveRight, QueryEmpty,
+        QueryBranch(recursiveTarget, QueryEmpty, QueryEmpty)));
+    VerifyOwnedRecursiveNewKeyNoRotation(ownedRecursiveTree,
+      recursiveRoot, recursiveRight, recursiveTarget, recursiveShape);
     var ownedTree := new QueriesTreap(0);
     var ownedRoot := new QueryNode(10, 1, 4, 30);
     var ownedRight := new QueryNode(20, 3, 10, 25);

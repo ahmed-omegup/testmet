@@ -20,6 +20,18 @@ module FastQueriesTreap {
     case QueryBranch(node, _, _) => node
   }
 
+  ghost function ShapeInsertAt(shape: QueryShape, key: int,
+      inserted: QueryNode): QueryShape
+    decreases shape
+  {
+    match shape
+    case QueryEmpty => QueryBranch(inserted, QueryEmpty, QueryEmpty)
+    case QueryBranch(node, left, right) =>
+      if key < node.key then QueryBranch(node, ShapeInsertAt(left, key, inserted), right)
+      else if key > node.key then QueryBranch(node, left, ShapeInsertAt(right, key, inserted))
+      else shape
+  }
+
   ghost function ShapeArrays(shape: QueryShape): set<array<QueryEntry?>>
     reads ShapeNodes(shape)
   {
@@ -968,8 +980,10 @@ module FastQueriesTreap {
         ghost shape: QueryShape)
         returns (inserted: QueryNode, ghost resultShape: QueryShape)
       requires ShapeRoot(shape) == node
-      requires ShapeValid(shape)
+      requires ShapeValid(shape) && ShapeOrdered(shape)
       requires ShapeValid(shape.right)
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==>
+        n.count > 0 && n.BucketValid() && allocated(n)
       requires node.BucketValid() && node.CacheValid() && node.count > 0
       requires node.left == null && node.right != node
       requires forall n: QueryNode :: n in ShapeNodes(shape.right) ==> allocated(n)
@@ -987,6 +1001,10 @@ module FastQueriesTreap {
       ensures ShapeRoot(resultShape) == node
       ensures resultShape == QueryBranch(node,
         QueryBranch(inserted, QueryEmpty, QueryEmpty), shape.right)
+      ensures ShapeNodes(resultShape) == ShapeNodes(shape) + {inserted}
+      ensures ShapeValid(resultShape) && ShapeOrdered(resultShape)
+      ensures forall n: QueryNode :: n in ShapeNodes(resultShape) ==>
+        n.count > 0 && n.BucketValid() && allocated(n)
       ensures node.left == inserted && node.right == old(node.right)
       ensures node.BucketValid() && node.CacheValid()
       ensures node.add == old(node.add)
@@ -1008,8 +1026,10 @@ module FastQueriesTreap {
         ghost shape: QueryShape)
         returns (inserted: QueryNode, ghost resultShape: QueryShape)
       requires ShapeRoot(shape) == node
-      requires ShapeValid(shape)
+      requires ShapeValid(shape) && ShapeOrdered(shape)
       requires ShapeValid(shape.left)
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==>
+        n.count > 0 && n.BucketValid() && allocated(n)
       requires node.BucketValid() && node.CacheValid() && node.count > 0
       requires node.right == null && node.left != node
       requires forall n: QueryNode :: n in ShapeNodes(shape.left) ==> allocated(n)
@@ -1027,6 +1047,10 @@ module FastQueriesTreap {
       ensures ShapeRoot(resultShape) == node
       ensures resultShape == QueryBranch(node, shape.left,
         QueryBranch(inserted, QueryEmpty, QueryEmpty))
+      ensures ShapeNodes(resultShape) == ShapeNodes(shape) + {inserted}
+      ensures ShapeValid(resultShape) && ShapeOrdered(resultShape)
+      ensures forall n: QueryNode :: n in ShapeNodes(resultShape) ==>
+        n.count > 0 && n.BucketValid() && allocated(n)
       ensures node.right == inserted && node.left == old(node.left)
       ensures node.BucketValid() && node.CacheValid()
       ensures node.add == old(node.add)
@@ -1048,12 +1072,14 @@ module FastQueriesTreap {
         ghost shape: QueryShape)
         returns (inserted: QueryNode, ghost resultShape: QueryShape,
           ghost pathOffset: int)
-      requires ShapeRoot(shape) == node && ShapeValid(shape)
+      requires ShapeRoot(shape) == node && ShapeValid(shape) && ShapeOrdered(shape)
       requires node.right != null && node.right != node
       requires node.right.left == null
       requires node.BucketValid() && node.CacheValid()
       requires node.right.BucketValid() && node.right.CacheValid()
       requires node.right.count > 0
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==>
+        n.count > 0 && n.BucketValid() && allocated(n)
       requires ShapeValid(shape.right)
       requires forall n: QueryNode :: n in ShapeNodes(shape.right.right) ==> allocated(n)
       requires key < node.right.key && node.key < node.right.key
@@ -1098,6 +1124,146 @@ module FastQueriesTreap {
       assert node.add == old(node.add);
       assert child.add == old(child.add);
       resultShape := QueryBranch(node, shape.left, rightShape);
+    }
+
+    method {:isolate_assertions} AddNewKeyNoRotationOwned(node: QueryNode?,
+        key: int, id: int, effective: int, maxCap: int, accumulated: int,
+        ghost shape: QueryShape)
+        returns (resultRoot: QueryNode, inserted: QueryNode,
+          ghost resultShape: QueryShape, ghost scoreOffset: int)
+      requires ShapeRoot(shape) == node
+      requires ShapeValid(shape) && ShapeOrdered(shape)
+      requires ShapeBucketsValid(shape)
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==>
+        n.count > 0 && allocated(n)
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.key != key
+      requires forall n: QueryNode :: n in ShapePathNodes(shape, key) ==>
+        ((key + 1) * 1103515245 + 12345) % 2147483647 <= n.priority
+      modifies ShapePathNodes(shape, key)
+      ensures ShapeRoot(resultShape) == resultRoot
+      ensures resultShape == ShapeInsertAt(shape, key, inserted)
+      ensures ShapeNodes(resultShape) == ShapeNodes(shape) + {inserted}
+      ensures ShapeValid(resultShape) && ShapeOrdered(resultShape)
+      ensures forall n: QueryNode :: n in ShapeNodes(resultShape) ==>
+        n.count > 0 && n.BucketValid() && allocated(n)
+      ensures fresh(inserted)
+      ensures inserted.CacheValid()
+      ensures inserted.key == key && inserted.count == 1
+      ensures inserted.left == null && inserted.right == null
+      ensures inserted.items.Length > 0 && inserted.items[0] != null
+      ensures inserted.items[0].id == id && inserted.items[0].maxCap == maxCap
+      ensures inserted.items[0].baseScore + scoreOffset == effective
+      ensures scoreOffset == accumulated + old(ShapeAccumulatedAdd(shape, key))
+      ensures node != null ==> resultRoot == node
+      ensures node == null ==> resultRoot == inserted
+      decreases shape
+    {
+      if node == null {
+        ShapeRootNullIsEmpty(shape);
+        inserted := new QueryNode(key, id, effective - accumulated, maxCap);
+        resultRoot := inserted;
+        resultShape := QueryBranch(inserted, QueryEmpty, QueryEmpty);
+        scoreOffset := accumulated;
+        assert ShapeNodes(resultShape) == {inserted};
+        assert ShapeValid(resultShape);
+        assert ShapeOrdered(resultShape);
+      } else {
+        assert shape.QueryBranch?;
+        assert shape.node == node;
+        if key == node.key {
+          assert false;
+        } else if key < node.key {
+          assert node.key != key;
+          ghost var childShape := shape.left;
+          if node.left == null {
+            ShapeRootNullIsEmpty(childShape);
+            assert node.left == null;
+            assert node in ShapePathNodes(shape, key);
+            var leaf, updated := this.AddNewLeftLeafOwned(
+              node, key, id, effective, maxCap, accumulated, shape);
+            inserted := leaf;
+            resultRoot := node;
+            scoreOffset := accumulated + node.add;
+            resultShape := updated;
+          } else {
+            assert childShape.QueryBranch?;
+            var childNode := node.left;
+            assert ShapeRoot(childShape) == childNode;
+            ghost var childNodes := ShapeNodes(childShape);
+            ghost var siblingNodes := ShapeNodes(shape.right);
+            assert node !in childNodes;
+            assert node !in siblingNodes;
+            assert childNodes * siblingNodes == {};
+            ShapePathWithinShape(childShape, key);
+            assert ShapePathNodes(childShape, key) <= childNodes;
+            ShapePathLeftSubset(node, childShape, shape.right, key);
+            assert ShapePathNodes(childShape, key) <= ShapePathNodes(shape, key);
+            assert node !in ShapePathNodes(childShape, key);
+            assert node.left != node && node.right != node;
+            var childRoot, childInserted, updatedChild, childOffset :=
+              this.AddNewKeyNoRotationOwned(
+              childNode, key, id, effective, maxCap, accumulated + node.add,
+              childShape);
+            assert childRoot == childNode;
+            assert node.left == childNode;
+            assert childInserted != node;
+            assert childInserted.CacheValid();
+            assert ShapeNodes(updatedChild) == childNodes + {childInserted};
+            assert childInserted !in siblingNodes;
+            this.Pull(node);
+            assert childInserted.CacheValid();
+            resultRoot := node;
+            inserted := childInserted;
+            scoreOffset := childOffset;
+            resultShape := QueryBranch(node, updatedChild, shape.right);
+          }
+        } else {
+          assert node.key != key;
+          ghost var childShape := shape.right;
+          if node.right == null {
+            ShapeRootNullIsEmpty(childShape);
+            assert node.right == null;
+            assert node in ShapePathNodes(shape, key);
+            var leaf, updated := this.AddNewRightLeafOwned(
+              node, key, id, effective, maxCap, accumulated, shape);
+            inserted := leaf;
+            resultRoot := node;
+            scoreOffset := accumulated + node.add;
+            resultShape := updated;
+          } else {
+            assert childShape.QueryBranch?;
+            var childNode := node.right;
+            assert ShapeRoot(childShape) == childNode;
+            ghost var siblingNodes := ShapeNodes(shape.left);
+            ghost var childNodes := ShapeNodes(childShape);
+            assert node !in childNodes;
+            assert node !in siblingNodes;
+            assert siblingNodes * childNodes == {};
+            ShapePathWithinShape(childShape, key);
+            assert ShapePathNodes(childShape, key) <= childNodes;
+            ShapePathRightSubset(node, shape.left, childShape, key);
+            assert ShapePathNodes(childShape, key) <= ShapePathNodes(shape, key);
+            assert node !in ShapePathNodes(childShape, key);
+            assert node.left != node && node.right != node;
+            var childRoot, childInserted, updatedChild, childOffset :=
+              this.AddNewKeyNoRotationOwned(
+              childNode, key, id, effective, maxCap, accumulated + node.add,
+              childShape);
+            assert childRoot == childNode;
+            assert node.right == childNode;
+            assert childInserted != node;
+            assert childInserted.CacheValid();
+            assert ShapeNodes(updatedChild) == childNodes + {childInserted};
+            assert childInserted !in siblingNodes;
+            this.Pull(node);
+            assert childInserted.CacheValid();
+            resultRoot := node;
+            inserted := childInserted;
+            scoreOffset := childOffset;
+            resultShape := QueryBranch(node, shape.left, updatedChild);
+          }
+        }
+      }
     }
 
     method {:verify false} AddAt(node: QueryNode?, key: int, id: int, effective: int, maxCap: int, accumulated: int) returns (result: QueryNode) {

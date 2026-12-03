@@ -115,19 +115,28 @@ implementation is claimed. No percentage is inferred from verifier counts.
    exact caches at both levels. `AddAtLeaf` composes same-key and left/right
    leaf insertion in a verified leaf-only entry method. Shape-witness leaf
    adapters return explicit updated `QueryShape` values for both left and right
-   no-rotation attachments. A depth-two adapter composes insertion of a fresh
-   left leaf under a root's right child and proves local link, bucket/cache,
-   freshness and accumulated lazy-offset facts through a verified caller. These
-   adapters do not establish `ShapeValid` for the resulting whole shape or prove
-   arbitrary recursive insertion. General recursive descent and its path/shape
-   framing remain unproved. The executable `AddAt` now delegates equal-key and
+   no-rotation attachments and establish whole-shape validity, ordering, bucket
+   validity, and node-set growth. A depth-two adapter composes insertion of a
+   fresh left leaf under a root's right child and proves local link, bucket/cache,
+   freshness and accumulated lazy-offset facts through a verified caller.
+   `AddNewKeyNoRotationOwned` now proves recursive insertion at arbitrary depth
+   when the new key is absent and its deterministic priority does not exceed
+   every node on the search path. It preserves shape/link/cache invariants,
+   proves exact node-set growth, and returns the inserted node and lazy-offset
+   score equation. A three-level caller verifies the recursive path and checks
+   the concrete links and caches. This restricted helper does not handle any
+   rotation and is not wired into executable `AddAt`. General recursive
+   insertion with rotations, and production `AddAt` framing, remain unproved.
+   The executable `AddAt` now delegates equal-key and
    empty-child/no-rotation cases to these verified helpers. `RotateLeft` and
    `RotateRight` now verify as local rewiring operations after lazy offsets are
    pushed; they prove both affected nodes retain valid buckets/caches and exact
    links even when their incoming caches are stale. `AddAt` still lacks proved
    recursive framing, termination, and descendant invariants. Its unverified
    declaration has an empty default modifies frame although its body mutates
-   descendants, so that frame must not be trusted. The public `Add` verification
+   descendants, so that frame must not be trusted. A direct attempt to verify
+   `AddAt` without the suppression exposes missing node-validity preconditions
+   and a recursive modifies footprint. The public `Add` verification
    precondition excludes every path that delegates to `AddAt`, preventing
    verified callers from relying on this incorrect frame. Under that restricted
    precondition, `Add` proves empty-root insertion, same-key root insertion,
@@ -289,12 +298,16 @@ implementation is claimed. No percentage is inferred from verifier counts.
   its focused caller verifies with 69 obligations. Runtime query-treap smoke
   passes with `--no-verify`. The concrete two-level no-rotation caller verifies
   with 102 obligations and checks effective score offsets and recomputed caches
-  at the inserted node, its parent and the root. This is a fixed-depth example,
-  not a general recursive descent proof. The executable `AddAt` now calls the
-  verified same-key and no-rotation leaf helpers; runtime smoke exercises this
-  delegation. Removing `{:verify false}` from `AddAt` timed out at the current
-  verifier budget. Both local rotations verify independently (2 obligations
-  each). Runtime smoke exercises left/right rewiring. Recursive descent,
+  at the inserted node, its parent and the root. A verified recursive
+  no-rotation insertion helper and three-level caller additionally prove shape,
+  link, cache, node-set, freshness, and lazy-offset results (focused helper:
+  314 verified, 0 errors; caller: 139 verified, 0 errors). Public `Add` also
+  verifies its stated restricted contract (2 verified, 0 errors). Removing
+  `{:verify false}` from general `AddAt` currently fails because node-validity
+  preconditions and a recursive modifies footprint are not specified. Both
+  local rotations verify independently (2 obligations each). Runtime smoke
+  exercises left/right rewiring. The current full included-file verification
+  passes with 3,130 verified, 0 errors. General rotated recursive insertion,
   general query-tree mutation, establishing bucket preconditions at tree callers,
   and search pruning remain
   unproved. Three paired full deferred
