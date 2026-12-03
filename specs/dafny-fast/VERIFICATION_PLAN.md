@@ -130,10 +130,18 @@ implementation is claimed. No percentage is inferred from verifier counts.
    callers do not establish this restriction; general insertion is not proved.
    The restricted public precondition must be replaced with a tree-wide
    ownership invariant and a verified recursive contract. An isolated
-   shape-witness experiment for existing-key descent remains incomplete:
-   recursive preservation of subtree validity, bucket-array disjointness and
-   ordering has not verified, and its key-preservation postcondition still
-   needs an explicit old-state allocation justification.
+   initial broad shape-witness experiment for existing-key descent remains
+   incomplete; the path-footprint helper described below supersedes it.
+   The separate `AddExistingKeyOwned` path verifies recursive updates when the
+   key already exists and the caller supplies a valid, ordered shape with
+   disjoint bucket-array ownership. It preserves ordering and bucket-array
+   ownership, proves root bucket/cache validity and target bucket validity,
+   and returns the updated node, append index and inherited lazy offset with
+   an exact score equation. It does not currently establish the full recursive
+   `ShapeValid` postcondition: that predicate has a broad heap read footprint,
+   which prevents framing it across the path-only modifies set. The helper is
+   not wired into general `AddAt`; production tree operations do not yet
+   establish or preserve its tree-wide shape and ownership preconditions.
    `AccumulatedAddAtKey` now verifies termination and its exact sum of lazy
    offsets along the searched path, including the matching node's local offset
    only when the key is found. Its precondition requires a finite linked shape;

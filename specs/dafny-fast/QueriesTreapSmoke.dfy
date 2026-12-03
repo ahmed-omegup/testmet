@@ -386,6 +386,29 @@ module FastQueriesTreapSmoke {
     VerifyNewLeftInsertionWithoutRotation();
     VerifyNewRightInsertionWithoutRotation();
     VerifyTwoLevelNoRotationInsertion();
+    var ownedTree := new QueriesTreap(0);
+    var ownedRoot := new QueryNode(10, 1, 4, 30);
+    var ownedLeft := new QueryNode(5, 2, 8, 20);
+    var ownedRight := new QueryNode(20, 3, 10, 25);
+    ownedRoot.left, ownedRoot.right := ownedLeft, ownedRight;
+    ownedRoot.add := 3;
+    ownedRight.add, ownedRight.localAdd := 4, -2;
+    ownedTree.Pull(ownedRight);
+    ownedTree.Pull(ownedRoot);
+    ownedTree.root := ownedRoot;
+    ghost var ownedShape := QueryBranch(ownedRoot,
+      QueryBranch(ownedLeft, QueryEmpty, QueryEmpty),
+      QueryBranch(ownedRight, QueryEmpty, QueryEmpty));
+    var insertedTarget, insertedIndex, insertedAccumulated := ownedTree.AddExistingKeyOwned(
+      ownedRoot, 20, 9, 30, 40, 0, ownedShape);
+    expect ownedTree.root == ownedRoot && ownedRoot.left == ownedLeft &&
+      ownedRoot.right == ownedRight;
+    expect insertedTarget == ownedRight && insertedIndex == 1;
+    expect ownedRight.count == 2 && ownedRight.items[insertedIndex].id == 9 &&
+      ownedRight.items[insertedIndex].maxCap == 40;
+    expect ownedRight.items[insertedIndex].baseScore + ownedRoot.add +
+      ownedRight.add + ownedRight.localAdd == 30;
+    expect insertedAccumulated == ownedRoot.add;
     var publicAdd := new QueriesTreap(0);
     VerifyPublicAddEmpty(publicAdd);
     var leafRoot := new QueryNode(3, 10, 4, 8);

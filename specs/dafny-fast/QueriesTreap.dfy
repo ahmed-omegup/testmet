@@ -20,6 +20,78 @@ module FastQueriesTreap {
     case QueryBranch(node, _, _) => node
   }
 
+  ghost function ShapeArrays(shape: QueryShape): set<array<QueryEntry?>>
+    reads ShapeNodes(shape)
+  {
+    set node: QueryNode | node in ShapeNodes(shape) :: node.items
+  }
+
+  ghost function ShapePathNodes(shape: QueryShape, key: int): set<QueryNode>
+    decreases shape
+  {
+    match shape
+    case QueryEmpty => {}
+    case QueryBranch(node, left, right) =>
+      {node} + (if key < node.key then ShapePathNodes(left, key)
+        else if key > node.key then ShapePathNodes(right, key) else {})
+  }
+
+  ghost function ShapePathArrays(shape: QueryShape, key: int): set<array<QueryEntry?>>
+    reads ShapePathNodes(shape, key)
+  {
+    set node: QueryNode | node in ShapePathNodes(shape, key) :: node.items
+  }
+
+  lemma ShapePathWithinShape(shape: QueryShape, key: int)
+    ensures ShapePathNodes(shape, key) <= ShapeNodes(shape)
+    decreases shape
+  {
+    match shape
+    case QueryEmpty =>
+    case QueryBranch(node, left, right) =>
+      if key < node.key {
+        ShapePathWithinShape(left, key);
+      } else if key > node.key {
+        ShapePathWithinShape(right, key);
+      }
+  }
+
+  lemma ShapePathLeftSubset(node: QueryNode, left: QueryShape,
+        right: QueryShape, key: int)
+      requires key < node.key
+      ensures ShapePathNodes(left, key) <=
+        ShapePathNodes(QueryBranch(node, left, right), key)
+  {
+      forall child: QueryNode | child in ShapePathNodes(left, key)
+        ensures child in ShapePathNodes(QueryBranch(node, left, right), key)
+      {
+      }
+  }
+
+  lemma ShapePathRightSubset(node: QueryNode, left: QueryShape,
+        right: QueryShape, key: int)
+      requires key > node.key
+      ensures ShapePathNodes(right, key) <=
+        ShapePathNodes(QueryBranch(node, left, right), key)
+  {
+      forall child: QueryNode | child in ShapePathNodes(right, key)
+        ensures child in ShapePathNodes(QueryBranch(node, left, right), key)
+      {
+      }
+  }
+
+  ghost predicate ShapeOwned(shape: QueryShape)
+    reads ShapeNodes(shape), ShapeArrays(shape)
+    decreases shape
+  {
+    match shape
+    case QueryEmpty => true
+    case QueryBranch(node, left, right) =>
+      node.items !in ShapeArrays(left) && node.items !in ShapeArrays(right) &&
+      ShapeArrays(left) * ShapeArrays(right) == {} &&
+      ShapeOwned(left) && ShapeOwned(right)
+  }
+
   ghost predicate ShapeLinked(shape: QueryShape)
     reads *
     decreases shape
@@ -103,7 +175,7 @@ module FastQueriesTreap {
   }
 
   ghost predicate ShapeOrdered(shape: QueryShape)
-    reads *
+    reads ShapeNodes(shape)
     decreases shape
   {
     match shape
@@ -200,9 +272,9 @@ module FastQueriesTreap {
   }
 
   class QueryEntry {
-    var id: int
-    var baseScore: int
-    var maxCap: int
+    const id: int
+    const baseScore: int
+    const maxCap: int
 
     constructor(id: int, baseScore: int, maxCap: int)
       ensures this.id == id && this.baseScore == baseScore && this.maxCap == maxCap
@@ -212,7 +284,7 @@ module FastQueriesTreap {
   }
 
   class QueryNode {
-    var key: int
+    const key: int
     var priority: int
     var add: int
     var localAdd: int
@@ -755,6 +827,70 @@ module FastQueriesTreap {
         var inserted := this.InsertNewRightWithoutRotation(
           node, key, id, effective, maxCap, accumulated + node.add);
         root := node;
+      }
+    }
+
+    method {:isolate_assertions} AddExistingKeyOwned(node: QueryNode, key: int, id: int,
+        effective: int, maxCap: int, accumulated: int, ghost shape: QueryShape)
+        returns (target: QueryNode, oldCount: nat, targetAccumulated: int)
+      requires ShapeValid(shape) && ShapeOwned(shape) && ShapeRoot(shape) == node
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0
+      requires exists n: QueryNode :: n in ShapeNodes(shape) && n.key == key
+      requires ShapeOrdered(shape)
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+      modifies ShapePathNodes(shape, key), ShapePathArrays(shape, key)
+      ensures ShapeOwned(shape)
+      ensures ShapeOrdered(shape)
+      ensures node.BucketValid() && node.CacheValid()
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) ==>
+        n.items == old(n.items) || fresh(n.items)
+      ensures target in ShapeNodes(shape) && target.key == key
+      ensures target.BucketValid()
+      ensures target.count == oldCount + 1
+      ensures oldCount < target.items.Length
+      ensures target.items[oldCount] != null && fresh(target.items[oldCount])
+      ensures target.items[oldCount].id == id && target.items[oldCount].maxCap == maxCap
+      ensures target.items[oldCount].baseScore +
+        target.localAdd + target.add + targetAccumulated == effective
+      decreases shape
+    {
+      ghost var leftShape := shape.left;
+      ghost var rightShape := shape.right;
+      assert shape.QueryBranch?;
+      assert shape.node == node;
+      if key == node.key {
+        oldCount := node.count;
+        targetAccumulated := accumulated;
+        this.InsertAtExistingKey(node, id, effective, maxCap, accumulated);
+        target := node;
+      } else if key < node.key {
+        ShapePathWithinShape(leftShape, key);
+        ShapePathLeftSubset(node, leftShape, rightShape, key);
+        assert shape == QueryBranch(node, leftShape, rightShape);
+        assert ShapePathNodes(leftShape, key) <= ShapePathNodes(shape, key);
+        assert ShapePathArrays(leftShape, key) <= ShapePathArrays(shape, key);
+        assert ShapeNodes(leftShape) * ShapeNodes(rightShape) == {};
+        assert ShapeArrays(leftShape) * ShapeArrays(rightShape) == {};
+        assert node !in ShapePathNodes(leftShape, key);
+        target, oldCount, targetAccumulated := this.AddExistingKeyOwned(node.left, key, id, effective, maxCap,
+          accumulated + node.add, leftShape);
+        assert target.key == key && key < node.key;
+        assert target != node;
+        this.Pull(node);
+      } else {
+        ShapePathWithinShape(rightShape, key);
+        ShapePathRightSubset(node, leftShape, rightShape, key);
+        assert shape == QueryBranch(node, leftShape, rightShape);
+        assert ShapePathNodes(rightShape, key) <= ShapePathNodes(shape, key);
+        assert ShapePathArrays(rightShape, key) <= ShapePathArrays(shape, key);
+        assert ShapeNodes(leftShape) * ShapeNodes(rightShape) == {};
+        assert ShapeArrays(leftShape) * ShapeArrays(rightShape) == {};
+        assert node !in ShapePathNodes(rightShape, key);
+        target, oldCount, targetAccumulated := this.AddExistingKeyOwned(node.right, key, id, effective, maxCap,
+          accumulated + node.add, rightShape);
+        assert target.key == key && key > node.key;
+        assert target != node;
+        this.Pull(node);
       }
     }
 
