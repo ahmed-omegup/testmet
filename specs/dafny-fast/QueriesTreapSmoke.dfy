@@ -437,11 +437,86 @@ module FastQueriesTreapSmoke {
     assert forall n: QueryNode :: n in ShapeNodes(ownedShape) ==> n.BucketValid();
   }
 
+  method {:isolate_assertions} VerifyOwnedLeftLeafShapeUpdate(tree: QueriesTreap,
+      root: QueryNode, ghost shape: QueryShape)
+    requires ShapeRoot(shape) == root && ShapeValid(shape)
+    requires ShapeValid(shape.right)
+    requires root.key == 10
+    requires root.left == null && root.right != root
+    requires root.BucketValid() && root.CacheValid() && root.count > 0
+    requires forall n: QueryNode :: n in ShapeNodes(shape.right) ==> allocated(n)
+    requires ((5 + 1) * 1103515245 + 12345) % 2147483647 <= root.priority
+    modifies root
+  {
+    var inserted, resultShape := tree.AddNewLeftLeafOwned(
+      root, 5, 20, 30, 18, 0, shape);
+    assert inserted.key == 5 && inserted.items[0].id == 20;
+    assert inserted.items[0].baseScore + root.add == 30;
+    assert resultShape == QueryBranch(root,
+      QueryBranch(inserted, QueryEmpty, QueryEmpty), shape.right);
+    assert root.left == inserted && root.right == ShapeRoot(shape.right);
+    assert root.BucketValid() && root.CacheValid();
+    assert inserted.BucketValid() && inserted.CacheValid();
+  }
+
+  method {:isolate_assertions} VerifyOwnedTwoLevelNoRotationInsertion()
+  {
+    var tree := new QueriesTreap(0);
+    var root := new QueryNode(10, 30, 8, 24);
+    var child := new QueryNode(20, 31, 12, 16);
+    root.right := child;
+    root.add := 3;
+    child.add := 4;
+    tree.Pull(child);
+    tree.Pull(root);
+    tree.root := root;
+    ghost var shape := QueryBranch(root, QueryEmpty,
+      QueryBranch(child, QueryEmpty, QueryEmpty));
+
+    var inserted, resultShape, pathOffset :=
+      tree.AddNewKeyRightLeftOwned(root, 15, 32, 30, 18, shape);
+    assert inserted.key == 15 && inserted.items[0].id == 32;
+    assert pathOffset == root.add + child.add;
+    assert inserted.items[0].baseScore + pathOffset == 30;
+    assert child.left == inserted && root.right == child;
+    assert resultShape == QueryBranch(root, QueryEmpty,
+      QueryBranch(child, QueryBranch(inserted, QueryEmpty, QueryEmpty), QueryEmpty));
+    assert inserted.BucketValid() && inserted.CacheValid();
+    assert child.BucketValid() && child.CacheValid();
+    assert root.BucketValid() && root.CacheValid();
+  }
+
+  method {:isolate_assertions} VerifyOwnedRightLeafShapeUpdate()
+  {
+    var tree := new QueriesTreap(0);
+    var root := new QueryNode(10, 40, 8, 24);
+    var left := new QueryNode(5, 41, 12, 16);
+    root.left := left;
+    root.add := 3;
+    tree.Pull(root);
+    tree.root := root;
+    ghost var shape := QueryBranch(root,
+      QueryBranch(left, QueryEmpty, QueryEmpty), QueryEmpty);
+
+    var inserted, resultShape :=
+      tree.AddNewRightLeafOwned(root, 15, 42, 30, 18, 0, shape);
+    assert inserted.key == 15 && inserted.items[0].id == 42;
+    assert inserted.items[0].baseScore + root.add == 30;
+    assert resultShape == QueryBranch(root,
+      QueryBranch(left, QueryEmpty, QueryEmpty),
+      QueryBranch(inserted, QueryEmpty, QueryEmpty));
+    assert root.right == inserted && root.left == left;
+    assert inserted.BucketValid() && inserted.CacheValid();
+    assert root.BucketValid() && root.CacheValid();
+  }
+
   method {:verify false} Main() {
     VerifySameKeyInsertion();
     VerifyNewLeftInsertionWithoutRotation();
     VerifyNewRightInsertionWithoutRotation();
     VerifyTwoLevelNoRotationInsertion();
+    VerifyOwnedTwoLevelNoRotationInsertion();
+    VerifyOwnedRightLeafShapeUpdate();
     var ownedTree := new QueriesTreap(0);
     var ownedRoot := new QueryNode(10, 1, 4, 30);
     var ownedRight := new QueryNode(20, 3, 10, 25);
@@ -461,6 +536,15 @@ module FastQueriesTreapSmoke {
         QueryBranch(ownedTarget, QueryEmpty, QueryEmpty),
         QueryEmpty));
     VerifyOwnedRecursiveInsertion(ownedTree, ownedRoot, ownedRight, ownedTarget, ownedShape);
+    var leafShapeTree := new QueriesTreap(0);
+    var leafShapeRoot := new QueryNode(10, 30, 8, 24);
+    var leafShapeRight := new QueryNode(20, 31, 12, 16);
+    leafShapeRoot.right := leafShapeRight;
+    leafShapeTree.Pull(leafShapeRoot);
+    leafShapeTree.root := leafShapeRoot;
+    ghost var leafShape := QueryBranch(leafShapeRoot, QueryEmpty,
+      QueryBranch(leafShapeRight, QueryEmpty, QueryEmpty));
+    VerifyOwnedLeftLeafShapeUpdate(leafShapeTree, leafShapeRoot, leafShape);
     var publicAdd := new QueriesTreap(0);
     VerifyPublicAddEmpty(publicAdd);
     var leafRoot := new QueryNode(3, 10, 4, 8);

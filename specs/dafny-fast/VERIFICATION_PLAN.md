@@ -113,7 +113,13 @@ implementation is claimed. No percentage is inferred from verifier counts.
    conditions. A concrete two-level path caller composes a left-leaf insertion
    under a right child with a parent `Pull`, proving lazy-offset accounting and
    exact caches at both levels. `AddAtLeaf` composes same-key and left/right
-   leaf insertion in a verified leaf-only entry method. General recursive descent and its path/shape
+   leaf insertion in a verified leaf-only entry method. Shape-witness leaf
+   adapters return explicit updated `QueryShape` values for both left and right
+   no-rotation attachments. A depth-two adapter composes insertion of a fresh
+   left leaf under a root's right child and proves local link, bucket/cache,
+   freshness and accumulated lazy-offset facts through a verified caller. These
+   adapters do not establish `ShapeValid` for the resulting whole shape or prove
+   arbitrary recursive insertion. General recursive descent and its path/shape
    framing remain unproved. The executable `AddAt` now delegates equal-key and
    empty-child/no-rotation cases to these verified helpers. `RotateLeft` and
    `RotateRight` now verify as local rewiring operations after lazy offsets are

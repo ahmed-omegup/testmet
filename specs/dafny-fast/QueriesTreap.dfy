@@ -221,6 +221,16 @@ module FastQueriesTreap {
     case QueryBranch(_, _, _) =>
   }
 
+  lemma ShapeRootNullIsEmpty(shape: QueryShape)
+    requires ShapeRoot(shape) == null
+    ensures shape.QueryEmpty?
+  {
+    match shape
+    case QueryEmpty =>
+    case QueryBranch(_, _, _) =>
+      assert ShapeRoot(shape) != null;
+  }
+
   lemma ShapePushPreconditions(shape: QueryShape)
     requires ShapeValid(shape) && ShapeRoot(shape) != null
     ensures ShapeRoot(shape).left != ShapeRoot(shape) && ShapeRoot(shape).right != ShapeRoot(shape)
@@ -584,6 +594,7 @@ module FastQueriesTreap {
       modifies node
       ensures fresh(inserted)
       ensures inserted.key == key && inserted.priority <= node.priority
+      ensures inserted.left == null && inserted.right == null
       ensures inserted.BucketValid() && inserted.CacheValid()
       ensures inserted.count == 1 && inserted.items[0].id == id
       ensures inserted.items[0].baseScore + accumulated == effective
@@ -614,6 +625,7 @@ module FastQueriesTreap {
       modifies node
       ensures fresh(inserted)
       ensures inserted.key == key && inserted.priority <= node.priority
+      ensures inserted.left == null && inserted.right == null
       ensures inserted.BucketValid() && inserted.CacheValid()
       ensures inserted.count == 1 && inserted.items[0].id == id
       ensures inserted.items[0].baseScore + accumulated == effective
@@ -949,6 +961,143 @@ module FastQueriesTreap {
     {
       target, oldCount, targetAccumulated := this.AddExistingKeyOwned(
         this.root, key, id, effective, maxCap, 0, shape);
+    }
+
+    method {:isolate_assertions} AddNewLeftLeafOwned(node: QueryNode, key: int,
+        id: int, effective: int, maxCap: int, accumulated: int,
+        ghost shape: QueryShape)
+        returns (inserted: QueryNode, ghost resultShape: QueryShape)
+      requires ShapeRoot(shape) == node
+      requires ShapeValid(shape)
+      requires ShapeValid(shape.right)
+      requires node.BucketValid() && node.CacheValid() && node.count > 0
+      requires node.left == null && node.right != node
+      requires forall n: QueryNode :: n in ShapeNodes(shape.right) ==> allocated(n)
+      requires key < node.key
+      requires ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority
+      modifies node
+      ensures inserted.key == key && inserted.count == 1
+      ensures fresh(inserted)
+      ensures inserted != node
+      ensures inserted.left == null && inserted.right == null
+      ensures inserted.items.Length > 0
+      ensures inserted.items[0] != null && inserted.items[0].id == id
+      ensures inserted.items[0].maxCap == maxCap
+      ensures inserted.items[0].baseScore + accumulated + node.add == effective
+      ensures ShapeRoot(resultShape) == node
+      ensures resultShape == QueryBranch(node,
+        QueryBranch(inserted, QueryEmpty, QueryEmpty), shape.right)
+      ensures node.left == inserted && node.right == old(node.right)
+      ensures node.BucketValid() && node.CacheValid()
+      ensures node.add == old(node.add)
+      ensures inserted.BucketValid() && inserted.CacheValid()
+    {
+      ShapeRootNullIsEmpty(shape.left);
+      assert shape.QueryBranch?;
+      assert shape.node == node;
+      assert shape.left.QueryEmpty?;
+      inserted := this.InsertNewLeftWithoutRotation(
+        node, key, id, effective, maxCap, accumulated + node.add);
+      assert inserted != node;
+      resultShape := QueryBranch(node,
+        QueryBranch(inserted, QueryEmpty, QueryEmpty), shape.right);
+    }
+
+    method {:isolate_assertions} AddNewRightLeafOwned(node: QueryNode, key: int,
+        id: int, effective: int, maxCap: int, accumulated: int,
+        ghost shape: QueryShape)
+        returns (inserted: QueryNode, ghost resultShape: QueryShape)
+      requires ShapeRoot(shape) == node
+      requires ShapeValid(shape)
+      requires ShapeValid(shape.left)
+      requires node.BucketValid() && node.CacheValid() && node.count > 0
+      requires node.right == null && node.left != node
+      requires forall n: QueryNode :: n in ShapeNodes(shape.left) ==> allocated(n)
+      requires key > node.key
+      requires ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority
+      modifies node
+      ensures inserted.key == key && inserted.count == 1
+      ensures fresh(inserted)
+      ensures inserted != node
+      ensures inserted.left == null && inserted.right == null
+      ensures inserted.items.Length > 0
+      ensures inserted.items[0] != null && inserted.items[0].id == id
+      ensures inserted.items[0].maxCap == maxCap
+      ensures inserted.items[0].baseScore + accumulated + node.add == effective
+      ensures ShapeRoot(resultShape) == node
+      ensures resultShape == QueryBranch(node, shape.left,
+        QueryBranch(inserted, QueryEmpty, QueryEmpty))
+      ensures node.right == inserted && node.left == old(node.left)
+      ensures node.BucketValid() && node.CacheValid()
+      ensures node.add == old(node.add)
+      ensures inserted.BucketValid() && inserted.CacheValid()
+    {
+      ShapeRootNullIsEmpty(shape.right);
+      assert shape.QueryBranch?;
+      assert shape.node == node;
+      assert shape.right.QueryEmpty?;
+      inserted := this.InsertNewRightWithoutRotation(
+        node, key, id, effective, maxCap, accumulated + node.add);
+      assert inserted != node;
+      resultShape := QueryBranch(node,
+        shape.left, QueryBranch(inserted, QueryEmpty, QueryEmpty));
+    }
+
+    method {:isolate_assertions} AddNewKeyRightLeftOwned(node: QueryNode,
+        key: int, id: int, effective: int, maxCap: int,
+        ghost shape: QueryShape)
+        returns (inserted: QueryNode, ghost resultShape: QueryShape,
+          ghost pathOffset: int)
+      requires ShapeRoot(shape) == node && ShapeValid(shape)
+      requires node.right != null && node.right != node
+      requires node.right.left == null
+      requires node.BucketValid() && node.CacheValid()
+      requires node.right.BucketValid() && node.right.CacheValid()
+      requires node.right.count > 0
+      requires ShapeValid(shape.right)
+      requires forall n: QueryNode :: n in ShapeNodes(shape.right.right) ==> allocated(n)
+      requires key < node.right.key && node.key < node.right.key
+      requires ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority
+      requires ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.right.priority
+      modifies node, node.right
+      ensures ShapeRoot(resultShape) == node
+      ensures resultShape == QueryBranch(node, shape.left,
+        QueryBranch(old(node.right), QueryBranch(inserted, QueryEmpty, QueryEmpty),
+          shape.right.right))
+      ensures node.right != null && node.right == old(node.right) &&
+        node.right.add == old(node.right.add)
+      ensures node.right.left == inserted
+      ensures inserted.key == key && inserted.count == 1
+      ensures inserted.CacheValid() && inserted.BucketValid()
+      ensures inserted.items[0] != null && inserted.items[0].id == id
+      ensures inserted.items[0].maxCap == maxCap
+      ensures pathOffset == node.add + node.right.add
+      ensures inserted.items[0].baseScore + pathOffset == effective
+      ensures node.BucketValid() && node.CacheValid()
+      ensures node.right.BucketValid() && node.right.CacheValid()
+    {
+      assert shape.QueryBranch?;
+      assert shape.node == node;
+      assert shape.right.QueryBranch?;
+      assert shape.right.node == node.right;
+      ShapeRootNullIsEmpty(shape.right.left);
+      var child := node.right;
+      assert child != null;
+      var rightShape := shape.right;
+      pathOffset := node.add + child.add;
+      inserted, rightShape := this.AddNewLeftLeafOwned(
+        child, key, id, effective, maxCap, node.add, rightShape);
+      assert pathOffset == node.add + child.add;
+      assert inserted.items[0].baseScore + node.add + child.add == effective;
+      assert inserted != child;
+      assert inserted.CacheValid() && inserted.BucketValid();
+      assert inserted != node;
+      assert inserted.left == null && inserted.right == null;
+      this.Pull(node);
+      assert inserted.CacheValid() && inserted.BucketValid();
+      assert node.add == old(node.add);
+      assert child.add == old(child.add);
+      resultShape := QueryBranch(node, shape.left, rightShape);
     }
 
     method {:verify false} AddAt(node: QueryNode?, key: int, id: int, effective: int, maxCap: int, accumulated: int) returns (result: QueryNode) {
