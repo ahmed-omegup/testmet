@@ -774,7 +774,6 @@ module FastQueriesTreap {
             this.root.left == old(this.root.left))
       ensures (old(this.root) != null && old(this.root.BucketValid()) &&
         old(this.root.CacheValid()) && old(this.root.count) > 0 &&
-        old(this.root.left) == null && old(this.root.right) == null &&
         key == old(this.root.key)) ==>
         this.root == old(this.root) &&
         this.root.BucketValid() && this.root.CacheValid() &&
@@ -793,8 +792,7 @@ module FastQueriesTreap {
     {
       if this.root == null {
         this.root := new QueryNode(key, id, effective, maxCap);
-      } else if this.root.left == null && this.root.right == null &&
-          key == this.root.key {
+      } else if key == this.root.key {
         this.InsertAtExistingKey(
           this.root, id, effective, maxCap, 0);
       } else if this.root.left == null && this.root.right == null &&

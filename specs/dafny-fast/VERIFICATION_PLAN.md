@@ -118,9 +118,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
    links. Direct verification of `AddAt` still times out, and recursive descent
    is not proved. The public `Add` entry point verifies the empty-root case and
    the distinct-key insertion into a valid one-node root when the new priority
-   does not exceed the root priority. Focused callers establish the resulting
-   node and effective score. Other cases still delegate to unverified `AddAt`;
-   the public method's root-local precondition is not a tree-wide invariant.
+   does not exceed the root priority, and same-key bucket insertion at the
+   existing root whether or not it has children. Focused callers establish the
+   resulting bucket, effective score and unchanged child links. Other
+   non-root-key insertions still delegate to unverified `AddAt`; the public
+   method's root-local precondition is not a tree-wide invariant.
    `QueryShape` describes an acyclic, disjoint node tree with recursive bucket
    and cache validity; `ShapePrunes` proves either cached bound excludes every
    match throughout such a tree. `ShapeSkipRight` also proves the key-based
@@ -263,11 +265,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
   a conclusion about deletion performance.
 - The public `QueriesTreap.Add` now verifies (4 obligations) for its explicit
   contract, with verified callers for insertion into an empty tree and the
-  guarded distinct-key, no-rotation insertion and same-key bucket insertion
-  for a valid leaf root. The full
-  `QueriesTreapSmoke.dfy` file verifies with included code (1007 obligations,
+  guarded distinct-key no-rotation insertion for a valid leaf root and same-key
+  bucket insertion at a valid root with or without children. The full
+  `QueriesTreapSmoke.dfy` file verifies with included code (1131 obligations,
   0 errors), and its runtime smoke passes with `--no-verify --allow-warnings`.
-  This does not verify general insertion: duplicate-key handling, recursive
+  This does not verify general insertion: duplicates below the root, recursive
   descent, and rotation cases still reach the `{:verify false}` `AddAt`.
 - `RangeQueries.dfy` verifies all enabled declarations (10 verified, 0
   errors), excluding methods marked `{:verify false}` and included dependency

@@ -198,6 +198,24 @@ module FastQueriesTreapSmoke {
     assert root.BucketValid() && root.CacheValid();
   }
 
+  method {:isolate_assertions} VerifyPublicAddSameKeyBranch(tree: QueriesTreap, root: QueryNode, child: QueryNode)
+    requires tree.root == root
+    requires root.key == 3 && root.left == child && root.right == null
+    requires root.BucketValid() && root.CacheValid() && root.count == 1
+    requires root.items[0] != null && root.items[0].id == 10
+    requires root.left != root && root.right != root && root.left != root.right
+    requires child.BucketValid() && child.CacheValid()
+    modifies tree, root, root.items
+  {
+    tree.Add(3, 12, 30, 15);
+    assert tree.root == root;
+    assert root.count == 2 && root.key == 3;
+    assert root.items[0].id == 10 && root.items[1].id == 12;
+    assert root.items[1].baseScore + root.localAdd + root.add == 30;
+    assert root.left == child && root.right == null;
+    assert root.BucketValid() && root.CacheValid();
+  }
+
   method {:isolate_assertions} VerifyTreePruning(tree: QueriesTreap, root: QueryNode, ghost shape: QueryShape)
     requires ShapeValid(shape) && ShapeRoot(shape) == root
     requires root.subtreeMax == 18 && root.subtreeCap == 15
@@ -254,6 +272,14 @@ module FastQueriesTreapSmoke {
     var sameKeyTree := new QueriesTreap(0);
     sameKeyTree.root := sameKeyRoot;
     VerifyPublicAddSameKeyLeaf(sameKeyTree, sameKeyRoot);
+    var branchRoot := new QueryNode(3, 10, 4, 8);
+    var branchChild := new QueryNode(1, 13, 9, 7);
+    branchRoot.left := branchChild;
+    branchRoot.add := -3;
+    var branchTree := new QueriesTreap(0);
+    branchTree.root := branchRoot;
+    branchTree.Pull(branchRoot);
+    VerifyPublicAddSameKeyBranch(branchTree, branchRoot, branchChild);
     var delegated := new QueriesTreap(0);
     delegated.Add(3, 10, 4, 8);
     delegated.Add(1, 11, 30, 15);
