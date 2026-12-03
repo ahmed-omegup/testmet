@@ -272,6 +272,8 @@ module FastQueriesTreap {
       ensures this.items[old(this.count)].baseScore == baseScore
       ensures this.items[old(this.count)].maxCap == maxCap
       ensures this.items == old(this.items) || fresh(this.items)
+      ensures old(this.count) == old(this.items.Length) ==> fresh(this.items)
+      ensures old(this.count) < old(this.items.Length) ==> this.items == old(this.items)
       ensures this.key == old(this.key) && this.priority == old(this.priority)
       ensures this.left == old(this.left) && this.right == old(this.right)
       ensures this.add == old(this.add) && this.localAdd == old(this.localAdd)
@@ -422,7 +424,11 @@ module FastQueriesTreap {
       ensures node.BucketValid() && node.CacheValid()
       ensures node.count == old(node.count) + 1
       ensures node.items[..old(node.count)] == old(node.items[..node.count])
+      ensures node.items == old(node.items) || fresh(node.items)
+      ensures old(node.count) == old(node.items.Length) ==> fresh(node.items)
+      ensures old(node.count) < old(node.items.Length) ==> node.items == old(node.items)
       ensures node.items[old(node.count)] != null
+      ensures fresh(node.items[old(node.count)])
       ensures node.items[old(node.count)].id == id
       ensures node.items[old(node.count)].baseScore +
         node.localAdd + node.add + accumulated == effective
@@ -834,7 +840,12 @@ module FastQueriesTreap {
         this.root.priority == old(this.root.priority) &&
         this.root.items[..old(this.root.count)] ==
           old(this.root.items[..this.root.count]) &&
+        (this.root.items == old(this.root.items) || fresh(this.root.items)) &&
+        (old(this.root.count) == old(this.root.items.Length) ==> fresh(this.root.items)) &&
+        (old(this.root.count) < old(this.root.items.Length) ==>
+          this.root.items == old(this.root.items)) &&
         this.root.items[old(this.root.count)] != null &&
+        fresh(this.root.items[old(this.root.count)]) &&
         this.root.items[old(this.root.count)].id == id &&
         this.root.items[old(this.root.count)].baseScore +
           this.root.localAdd + this.root.add + 0 == effective &&

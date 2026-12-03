@@ -92,7 +92,10 @@ implementation is claimed. No percentage is inferred from verifier counts.
 5. **Query index - In progress.** Query-node bucket construction, insertion
    and deletion preserve active-entry bounds and exact local maxima/caps.
    Insertion preserves the active prefix and appends the new entry, including
-   on growth. Deletion removes the first matching ID, preserves the remaining
+   on growth. It proves the appended entry is fresh and the bucket array is
+   fresh exactly when the old array is full; `InsertAtExistingKey` and the
+   restricted same-root-key case of public `Add` expose these ownership facts.
+   Deletion removes the first matching ID, preserves the remaining
    order, and leaves an absent ID unchanged; the empty-bucket invariant does
    not constrain stale maxima. Callers must establish bucket preconditions.
    `InsertAtExistingKey` composes bucket insertion with `Pull`: for an existing
@@ -126,7 +129,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
    insertion into an empty child of a non-leaf root. Existing unverified
    callers do not establish this restriction; general insertion is not proved.
    The restricted public precondition must be replaced with a tree-wide
-   ownership invariant and a verified recursive contract.
+   ownership invariant and a verified recursive contract. An isolated
+   shape-witness experiment for existing-key descent remains incomplete:
+   recursive preservation of subtree validity, bucket-array disjointness and
+   ordering has not verified, and its key-preservation postcondition still
+   needs an explicit old-state allocation justification.
    `QueryShape` describes an acyclic, disjoint node tree with recursive bucket
    and cache validity; `ShapePrunes` proves either cached bound excludes every
    match throughout such a tree. `ShapeSkipRight` also proves the key-based

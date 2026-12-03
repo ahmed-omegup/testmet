@@ -216,6 +216,24 @@ module FastQueriesTreapSmoke {
     assert root.BucketValid() && root.CacheValid();
   }
 
+  method {:isolate_assertions} VerifyPublicAddBucketOwnership(tree: QueriesTreap, root: QueryNode)
+    requires tree.root == root && root.BucketValid() && root.CacheValid()
+    requires root.count > 0 && root.left != root && root.right != root
+    modifies tree, root, root.items
+  {
+    ghost var before := root.items;
+    ghost var size := root.count;
+    ghost var capacity := before.Length;
+    tree.Add(root.key, 42, 30, 15);
+    assert tree.root == root && root.count == size + 1;
+    assert fresh(root.items[size]);
+    if size == capacity {
+      assert fresh(root.items);
+    } else {
+      assert root.items == before;
+    }
+  }
+
   method {:isolate_assertions} VerifyPublicAddLeafRotation(tree: QueriesTreap, root: QueryNode, key: int)
     requires tree.root == root && root.left == null && root.right == null
     requires root.BucketValid() && root.CacheValid() && root.count > 0
