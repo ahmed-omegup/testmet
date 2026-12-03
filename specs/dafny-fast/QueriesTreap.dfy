@@ -245,7 +245,9 @@ module FastQueriesTreap {
       ensures fresh(this.items) && fresh(this.items[0])
       ensures this.left == null && this.right == null && this.add == 0 && this.localAdd == 0
       ensures this.localMax == baseScore && this.localCap == maxCap
+      ensures this.subtreeMax == baseScore && this.subtreeCap == maxCap
       ensures this.key == key
+      ensures this.priority == ((key + 1) * 1103515245 + 12345) % 2147483647
     {
       this.key := key;
       this.priority := ((key + 1) * 1103515245 + 12345) % 2147483647;
@@ -432,6 +434,36 @@ module FastQueriesTreap {
         node.subtreeCap == node.ExpectedCap()
     {
       node.Insert(id, effective - accumulated - node.add - node.localAdd, maxCap);
+      this.Pull(node);
+    }
+
+    method InsertNewLeftWithoutRotation(node: QueryNode, key: int, id: int,
+        effective: int, maxCap: int, accumulated: int)
+        returns (inserted: QueryNode)
+      requires node.BucketValid() && node.CacheValid()
+      requires node.left == null && node.right != node
+      requires key < node.key
+      requires ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority
+      modifies node
+      ensures fresh(inserted)
+      ensures inserted.key == key && inserted.priority <= node.priority
+      ensures inserted.BucketValid() && inserted.CacheValid()
+      ensures inserted.count == 1 && inserted.items[0].id == id
+      ensures inserted.items[0].baseScore + accumulated == effective
+      ensures inserted.items[0].maxCap == maxCap
+      ensures inserted.subtreeMax == effective - accumulated &&
+        inserted.subtreeCap == maxCap
+      ensures node.left == inserted && node.right == old(node.right)
+      ensures node.key == old(node.key) && node.priority == old(node.priority)
+      ensures node.items == old(node.items) && node.count == old(node.count)
+      ensures node.localMax == old(node.localMax) && node.localCap == old(node.localCap)
+      ensures node.localAdd == old(node.localAdd) && node.add == old(node.add)
+      ensures node.BucketValid() && node.CacheValid()
+      ensures node.subtreeMax == node.ExpectedMax() &&
+        node.subtreeCap == node.ExpectedCap()
+    {
+      inserted := new QueryNode(key, id, effective - accumulated, maxCap);
+      node.left := inserted;
       this.Pull(node);
     }
 

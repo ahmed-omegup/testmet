@@ -101,7 +101,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
    exact cache recomputation. `Pull` proves exact local recomputation of
    subtree caches; `Push` proves preservation of the parent and immediate
    children's valid caches and effective bucket scores under explicit
-   non-aliasing conditions.
+   non-aliasing conditions. `InsertNewLeftWithoutRotation` proves attachment
+   of a fresh left leaf when its key is smaller and its deterministic priority
+   does not exceed the parent's; it preserves the parent's bucket and recomputes
+   exact caches while incorporating the inherited lazy offset. It does not yet
+   prove recursive descent or the symmetric right case.
    `QueryShape` describes an acyclic, disjoint node tree with recursive bucket
    and cache validity; `ShapePrunes` proves either cached bound excludes every
    match throughout such a tree. `ShapeSkipRight` also proves the key-based
@@ -222,9 +226,12 @@ implementation is claimed. No percentage is inferred from verifier counts.
   initial bucket conditions. `InsertAtExistingKey` verifies in isolation (2
   obligations); its focused concrete caller verifies with 81 obligations and
   confirms the bucket/cache results while checking child links remain unchanged.
-  Runtime query-treap smoke passes with `--no-verify`. General query-tree
-  mutation, establishing bucket preconditions at tree callers, and search
-  pruning remain unproved. Three paired full deferred
+  `InsertNewLeftWithoutRotation` verifies as an isolated leaf-attachment step;
+  its focused caller verifies with 69 obligations, covering deterministic
+  heap-priority order, inherited offset scoring, and exact parent cache values.
+  Runtime query-treap smoke passes with `--no-verify`. Recursive descent,
+  rotations, general query-tree mutation, establishing bucket preconditions at
+  tree callers, and search pruning remain unproved. Three paired full deferred
   replays against the prior build had medians 5725 ms before and 5690 ms after,
   approximately 1.697 GB allocated in both, and identical aggregate counts.
   The workload does not exercise query removals and timing variation prevents

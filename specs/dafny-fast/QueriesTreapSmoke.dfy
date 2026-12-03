@@ -89,6 +89,23 @@ module FastQueriesTreapSmoke {
     assert root.BucketValid() && root.CacheValid();
   }
 
+  method {:isolate_assertions} VerifyNewLeftInsertionWithoutRotation()
+  {
+    var tree := new QueriesTreap(0);
+    var root := new QueryNode(3, 1, 4, 8);
+    root.add, root.localAdd := -3, 2;
+    tree.Pull(root);
+    assert root.BucketValid() && root.CacheValid();
+    assert ((1 + 1) * 1103515245 + 12345) % 2147483647 <= root.priority;
+    var inserted := tree.InsertNewLeftWithoutRotation(root, 1, 2, 30, 15, -3);
+    assert root.left == inserted && root.right == null;
+    assert inserted.key == 1 && inserted.items[0].baseScore == 33;
+    assert inserted.items[0].baseScore - 3 == 30;
+    assert inserted.priority <= root.priority;
+    assert root.subtreeMax == 30 && root.subtreeCap == 15;
+    assert root.BucketValid() && root.CacheValid();
+  }
+
   method {:isolate_assertions} VerifyTreePruning(tree: QueriesTreap, root: QueryNode, ghost shape: QueryShape)
     requires ShapeValid(shape) && ShapeRoot(shape) == root
     requires root.subtreeMax == 18 && root.subtreeCap == 15
@@ -132,6 +149,7 @@ module FastQueriesTreapSmoke {
 
   method {:verify false} Main() {
     VerifySameKeyInsertion();
+    VerifyNewLeftInsertionWithoutRotation();
     var bucket := new QueryNode(10, 1, -3, 5);
     bucket.Insert(2, 8, 1);
     bucket.Insert(1, 4, 20);
