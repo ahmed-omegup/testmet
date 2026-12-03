@@ -138,8 +138,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
    validity; `ShapeBucketsValid` separately captures bucket validity because
    the latter reads bucket arrays and cannot be framed through the helper's
    path-only modifies set. The helper preserves both predicates, ordering and
-   bucket-array ownership; it returns the updated node, exact old count,
-   append index and inherited lazy offset, with an exact score equation.
+   bucket-array ownership and all node links, priorities and lazy offsets; it
+   preserves the target's old entries and all other buckets exactly. It also
+   proves whether the target array is retained or freshly grown, and returns
+   the updated node, exact old count, append index and inherited lazy offset,
+   with an exact score equation.
    A verified depth-two caller exercises this path and checks the append
    contract. The helper is not wired into general `AddAt`; production tree
    operations do not yet establish or preserve its tree-wide shape and

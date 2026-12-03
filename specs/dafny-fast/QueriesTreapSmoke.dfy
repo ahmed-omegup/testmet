@@ -387,6 +387,8 @@ module FastQueriesTreapSmoke {
       ownedRight: QueryNode, ownedTarget: QueryNode, ghost ownedShape: QueryShape)
     requires ownedTree.root == ownedRoot
     requires ownedRoot.right == ownedRight && ownedRight.left == ownedTarget
+    requires ownedRoot in ShapeNodes(ownedShape) && ownedRight in ShapeNodes(ownedShape)
+    requires ownedRoot != ownedTarget && ownedRight != ownedTarget
     requires ShapeRoot(ownedShape) == ownedRoot
     requires ShapeValid(ownedShape) && ShapeOwned(ownedShape) && ShapeOrdered(ownedShape)
     requires ownedTarget in ShapeNodes(ownedShape) && ownedTarget.key == 15
@@ -400,6 +402,13 @@ module FastQueriesTreapSmoke {
     requires ShapePathArrays(ownedShape, 15) <= ShapeArrays(ownedShape)
     modifies ownedTree, ShapeNodes(ownedShape), ShapeArrays(ownedShape)
   {
+    ghost var oldTargetItems := ownedTarget.items[..ownedTarget.count];
+    ghost var oldRootItems := ownedRoot.items[..ownedRoot.count];
+    ghost var oldRightItems := ownedRight.items[..ownedRight.count];
+    ghost var oldRootAdd := ownedRoot.add;
+    ghost var oldRightAdd := ownedRight.add;
+    ghost var oldTargetAdd := ownedTarget.add;
+    ghost var oldTargetLocalAdd := ownedTarget.localAdd;
     var insertedTarget, insertedIndex, insertedAccumulated := ownedTree.AddExistingKeyOwned(
       ownedRoot, 15, 9, 30, 40, 0, ownedShape);
     assert ownedTree.root == ownedRoot && ownedRoot.right == ownedRight &&
@@ -410,6 +419,11 @@ module FastQueriesTreapSmoke {
       ownedTarget.items[insertedIndex].maxCap == 40;
     assert ownedTarget.items[insertedIndex].baseScore + ownedTarget.localAdd +
       ownedTarget.add + insertedAccumulated == 30;
+    assert ownedTarget.items[..insertedIndex] == oldTargetItems;
+    assert ownedRoot.items[..ownedRoot.count] == oldRootItems;
+    assert ownedRight.items[..ownedRight.count] == oldRightItems;
+    assert ownedRoot.add == oldRootAdd && ownedRight.add == oldRightAdd &&
+      ownedTarget.add == oldTargetAdd && ownedTarget.localAdd == oldTargetLocalAdd;
     assert ShapeValid(ownedShape) && ShapeOwned(ownedShape) &&
       ShapeOrdered(ownedShape);
     assert forall n: QueryNode :: n in ShapeNodes(ownedShape) ==> n.BucketValid();

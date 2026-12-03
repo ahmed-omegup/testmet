@@ -850,13 +850,25 @@ module FastQueriesTreap {
       ensures ShapeOwned(shape)
       ensures ShapeOrdered(shape)
       ensures forall n: QueryNode :: n in ShapeNodes(shape) ==> n.BucketValid()
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) ==>
+        n.left == old(n.left) && n.right == old(n.right) &&
+        n.add == old(n.add) && n.localAdd == old(n.localAdd) &&
+        n.priority == old(n.priority)
       ensures node.BucketValid() && node.CacheValid()
       ensures forall n: QueryNode :: n in ShapeNodes(shape) ==>
         n.items == old(n.items) || fresh(n.items)
       ensures target in ShapeNodes(shape) && target.key == key
-      ensures target.BucketValid()
+      ensures target.BucketValid() && old(target.BucketValid())
       ensures oldCount == old(target.count)
       ensures target.count == oldCount + 1
+      ensures target.items[..oldCount] == old(target.items[..target.count])
+      ensures old(target.count) == old(target.items.Length) ==> fresh(target.items)
+      ensures old(target.count) < old(target.items.Length) ==> target.items == old(target.items)
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) && n != target ==>
+        n.BucketValid() && old(n.BucketValid()) &&
+        n.items == old(n.items) && n.count == old(n.count) &&
+        n.items[..n.count] == old(n.items[..n.count])
       ensures oldCount < target.items.Length
       ensures target.items[oldCount] != null && fresh(target.items[oldCount])
       ensures target.items[oldCount].id == id && target.items[oldCount].maxCap == maxCap
