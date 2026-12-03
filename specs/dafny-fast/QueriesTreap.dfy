@@ -597,8 +597,15 @@ module FastQueriesTreap {
         return;
       }
       if key == node.key {
-        node.Insert(id, effective - accumulated - node.add - node.localAdd, maxCap);
+        this.InsertAtExistingKey(node, id, effective, maxCap, accumulated);
       } else if key < node.key {
+        if node.left == null &&
+            ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority {
+          var inserted := this.InsertNewLeftWithoutRotation(
+            node, key, id, effective, maxCap, accumulated + node.add);
+          result := node;
+          return;
+        }
         node.left := this.AddAt(node.left, key, id, effective, maxCap, accumulated + node.add);
         if node.left.priority > node.priority {
           this.Push(node);
@@ -612,6 +619,13 @@ module FastQueriesTreap {
           return;
         }
       } else {
+        if node.right == null &&
+            ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority {
+          var inserted := this.InsertNewRightWithoutRotation(
+            node, key, id, effective, maxCap, accumulated + node.add);
+          result := node;
+          return;
+        }
         node.right := this.AddAt(node.right, key, id, effective, maxCap, accumulated + node.add);
         if node.right.priority > node.priority {
           this.Push(node);

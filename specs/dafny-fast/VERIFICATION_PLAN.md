@@ -107,7 +107,13 @@ implementation is claimed. No percentage is inferred from verifier counts.
    exact caches while incorporating the inherited lazy offset. It does not yet
    prove recursive descent. `InsertNewRightWithoutRotation` proves the symmetric
    right-leaf attachment under the same key, priority, cache and lazy-offset
-   conditions.
+   conditions. A concrete two-level path caller composes a left-leaf insertion
+   under a right child with a parent `Pull`, proving lazy-offset accounting and
+   exact caches at both levels. General recursive descent and its path/shape
+   framing remain unproved. The executable `AddAt` now delegates equal-key and
+   empty-child/no-rotation cases to these verified helpers; direct verification
+   of `AddAt` still times out, and recursive descent plus rotations are not
+   proved.
    `QueryShape` describes an acyclic, disjoint node tree with recursive bucket
    and cache validity; `ShapePrunes` proves either cached bound excludes every
    match throughout such a tree. `ShapeSkipRight` also proves the key-based
@@ -233,9 +239,15 @@ implementation is claimed. No percentage is inferred from verifier counts.
   heap-priority order, inherited offset scoring, and exact parent cache values.
   `InsertNewRightWithoutRotation` also verifies in isolation (2 obligations);
   its focused caller verifies with 69 obligations. Runtime query-treap smoke
-  passes with `--no-verify`. Recursive descent, rotations, general query-tree
-  mutation, establishing bucket preconditions at tree callers, and search
-  pruning remain unproved. Three paired full deferred
+  passes with `--no-verify`. The concrete two-level no-rotation caller verifies
+  with 102 obligations and checks effective score offsets and recomputed caches
+  at the inserted node, its parent and the root. This is a fixed-depth example,
+  not a general recursive descent proof. The executable `AddAt` now calls the
+  verified same-key and no-rotation leaf helpers; runtime smoke exercises this
+  delegation. Removing `{:verify false}` from `AddAt` timed out at the current
+  verifier budget. Recursive descent, rotations, general query-tree mutation,
+  establishing bucket preconditions at tree callers, and search pruning remain
+  unproved. Three paired full deferred
   replays against the prior build had medians 5725 ms before and 5690 ms after,
   approximately 1.697 GB allocated in both, and identical aggregate counts.
   The workload does not exercise query removals and timing variation prevents

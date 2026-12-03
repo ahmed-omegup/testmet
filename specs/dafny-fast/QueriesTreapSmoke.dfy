@@ -123,6 +123,33 @@ module FastQueriesTreapSmoke {
     assert root.BucketValid() && root.CacheValid();
   }
 
+  method {:isolate_assertions} VerifyTwoLevelNoRotationInsertion()
+  {
+    var tree := new QueriesTreap(0);
+    var root := new QueryNode(-2, 1, 4, 8);
+    var child := new QueryNode(1, 2, 9, 7);
+    assert root != child;
+    root.left := child;
+    root.add := -2;
+    child.add := 5;
+    tree.Pull(child);
+    tree.Pull(root);
+    assert root.BucketValid() && root.CacheValid();
+    assert child.BucketValid() && child.CacheValid();
+    assert 12345 <= child.priority && child.priority <= root.priority;
+
+    var inserted := tree.InsertNewLeftWithoutRotation(
+      child, -1, 3, 30, 15, root.add + child.add);
+    assert inserted.priority <= child.priority && inserted.priority <= root.priority;
+    assert inserted.items[0].baseScore + child.add + root.add == 30;
+    assert child.CacheValid() && child.BucketValid();
+
+    tree.Pull(root);
+    assert root.left == child && child.left == inserted;
+    assert root.subtreeMax == 30 && root.subtreeCap == 15;
+    assert root.CacheValid() && root.BucketValid();
+  }
+
   method {:isolate_assertions} VerifyTreePruning(tree: QueriesTreap, root: QueryNode, ghost shape: QueryShape)
     requires ShapeValid(shape) && ShapeRoot(shape) == root
     requires root.subtreeMax == 18 && root.subtreeCap == 15
@@ -168,6 +195,12 @@ module FastQueriesTreapSmoke {
     VerifySameKeyInsertion();
     VerifyNewLeftInsertionWithoutRotation();
     VerifyNewRightInsertionWithoutRotation();
+    VerifyTwoLevelNoRotationInsertion();
+    var delegated := new QueriesTreap(0);
+    delegated.Add(3, 10, 4, 8);
+    delegated.Add(1, 11, 30, 15);
+    var delegatedIds := delegated.CollectForValue(1, 0);
+    expect delegatedIds == [11];
     var bucket := new QueryNode(10, 1, -3, 5);
     bucket.Insert(2, 8, 1);
     bucket.Insert(1, 4, 20);
