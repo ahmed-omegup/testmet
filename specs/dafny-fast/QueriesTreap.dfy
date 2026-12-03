@@ -573,6 +573,12 @@ module FastQueriesTreap {
       requires node.left.BucketValid() && node.left.CacheValid()
       modifies node, node.left
       ensures root == old(node.left)
+      ensures root.key == old(node.left.key) && root.priority == old(node.left.priority)
+      ensures root.items == old(node.left.items) && root.count == old(node.left.count)
+      ensures root.add == old(node.left.add) && root.localAdd == old(node.left.localAdd)
+      ensures node.key == old(node.key) && node.priority == old(node.priority)
+      ensures node.items == old(node.items) && node.count == old(node.count)
+      ensures node.add == old(node.add) && node.localAdd == old(node.localAdd)
       ensures root.left == old(node.left.left)
       ensures root.right == node
       ensures node.left == old(node.left.right)
@@ -602,6 +608,12 @@ module FastQueriesTreap {
       requires node.right.BucketValid() && node.right.CacheValid()
       modifies node, node.right
       ensures root == old(node.right)
+      ensures root.key == old(node.right.key) && root.priority == old(node.right.priority)
+      ensures root.items == old(node.right.items) && root.count == old(node.right.count)
+      ensures root.add == old(node.right.add) && root.localAdd == old(node.right.localAdd)
+      ensures node.key == old(node.key) && node.priority == old(node.priority)
+      ensures node.items == old(node.items) && node.count == old(node.count)
+      ensures node.add == old(node.add) && node.localAdd == old(node.localAdd)
       ensures root.right == old(node.right.right)
       ensures root.left == node
       ensures node.right == old(node.right.left)
@@ -731,6 +743,42 @@ module FastQueriesTreap {
       result := node;
     }
 
+    method AddAtLeafWithRotation(node: QueryNode, key: int, id: int,
+        effective: int, maxCap: int) returns (root: QueryNode)
+      requires node.left == null && node.right == null
+      requires node.BucketValid() && node.CacheValid() && node.count > 0
+      requires key != node.key
+      requires ((key + 1) * 1103515245 + 12345) % 2147483647 > node.priority
+      modifies node
+      ensures fresh(root)
+      ensures root.key == key && root.priority > node.priority
+      ensures root.BucketValid() && root.CacheValid()
+      ensures root.count == 1 && root.items[0] != null
+      ensures root.items[0].id == id && root.items[0].maxCap == maxCap
+      ensures root.items[0].baseScore + root.localAdd + root.add == effective
+      ensures node.BucketValid() && node.CacheValid()
+      ensures node.key == old(node.key) && node.priority == old(node.priority)
+      ensures node.count == old(node.count) && node.items == old(node.items)
+      ensures node.items[..node.count] == old(node.items[..node.count])
+      ensures node.add == 0 && node.localAdd == old(node.localAdd + node.add)
+      ensures (key < node.key) ==>
+        (root.left == null && root.right == node && node.left == null && node.right == null)
+      ensures (key > node.key) ==>
+        (root.left == node && root.right == null && node.left == null && node.right == null)
+    {
+      this.Push(node);
+      var inserted := new QueryNode(key, id, effective, maxCap);
+      if key < node.key {
+        node.left := inserted;
+        this.Pull(node);
+        root := this.RotateRight(node);
+      } else {
+        node.right := inserted;
+        this.Pull(node);
+        root := this.RotateLeft(node);
+      }
+    }
+
     method Add(key: int, id: int, effective: int, maxCap: int)
       requires this.root == null ||
         (this.root.BucketValid() && this.root.CacheValid() && this.root.count > 0 &&
@@ -789,12 +837,39 @@ module FastQueriesTreap {
         this.root.items[old(this.root.count)].maxCap == maxCap &&
         this.root.left == old(this.root.left) &&
         this.root.right == old(this.root.right)
+      ensures (old(this.root) != null && old(this.root.BucketValid()) &&
+        old(this.root.CacheValid()) && old(this.root.count) > 0 &&
+        old(this.root.left) == null && old(this.root.right) == null &&
+        key != old(this.root.key) &&
+        ((key + 1) * 1103515245 + 12345) % 2147483647 > old(this.root.priority)) ==>
+        this.root != null && fresh(this.root) &&
+        this.root.key == key && this.root.priority > old(this.root.priority) &&
+        this.root.BucketValid() && this.root.CacheValid() &&
+        this.root.count == 1 && this.root.items[0] != null &&
+        this.root.items[0].id == id && this.root.items[0].maxCap == maxCap &&
+        this.root.items[0].baseScore + this.root.localAdd + this.root.add == effective &&
+        old(this.root).BucketValid() && old(this.root).CacheValid() &&
+        old(this.root).key == old(this.root.key) &&
+        old(this.root).items == old(this.root.items) &&
+        old(this.root).count == old(this.root.count) &&
+        old(this.root).items[..old(this.root).count] ==
+          old(this.root.items[..this.root.count]) &&
+        old(this.root).add == 0 &&
+        old(this.root).localAdd == old(this.root.localAdd + this.root.add) &&
+        (if key < old(this.root.key) then
+          this.root.left == null && this.root.right == old(this.root)
+         else
+          this.root.left == old(this.root) && this.root.right == null)
     {
       if this.root == null {
         this.root := new QueryNode(key, id, effective, maxCap);
       } else if key == this.root.key {
         this.InsertAtExistingKey(
           this.root, id, effective, maxCap, 0);
+      } else if this.root.left == null && this.root.right == null &&
+          ((key + 1) * 1103515245 + 12345) % 2147483647 > this.root.priority {
+        this.root := this.AddAtLeafWithRotation(
+          this.root, key, id, effective, maxCap);
       } else if this.root.left == null && this.root.right == null &&
           key != this.root.key &&
             ((key + 1) * 1103515245 + 12345) % 2147483647 <= this.root.priority {

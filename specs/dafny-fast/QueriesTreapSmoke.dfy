@@ -216,6 +216,28 @@ module FastQueriesTreapSmoke {
     assert root.BucketValid() && root.CacheValid();
   }
 
+  method {:isolate_assertions} VerifyPublicAddLeafRotation(tree: QueriesTreap, root: QueryNode, key: int)
+    requires tree.root == root && root.left == null && root.right == null
+    requires root.BucketValid() && root.CacheValid() && root.count > 0
+    requires key != root.key
+    requires ((key + 1) * 1103515245 + 12345) % 2147483647 > root.priority
+    modifies tree, root, root.items
+  {
+    ghost var originalScore := root.items[0].baseScore + root.localAdd + root.add;
+    tree.Add(key, 12, 30, 15);
+    assert tree.root != null && tree.root != root;
+    assert tree.root.key == key && tree.root.items[0].id == 12;
+    assert tree.root.items[0].baseScore + tree.root.localAdd + tree.root.add == 30;
+    assert root.items[0].baseScore + root.localAdd + root.add == originalScore;
+    assert root.BucketValid() && root.CacheValid();
+    assert tree.root.BucketValid() && tree.root.CacheValid();
+    if key < root.key {
+      assert tree.root.right == root && tree.root.left == null;
+    } else {
+      assert tree.root.left == root && tree.root.right == null;
+    }
+  }
+
   method {:isolate_assertions} VerifyTreePruning(tree: QueriesTreap, root: QueryNode, ghost shape: QueryShape)
     requires ShapeValid(shape) && ShapeRoot(shape) == root
     requires root.subtreeMax == 18 && root.subtreeCap == 15
@@ -280,6 +302,26 @@ module FastQueriesTreapSmoke {
     branchTree.root := branchRoot;
     branchTree.Pull(branchRoot);
     VerifyPublicAddSameKeyBranch(branchTree, branchRoot, branchChild);
+    var rotateRightTree := new QueriesTreap(0);
+    var rotateRightRoot := new QueryNode(1, 21, 4, 8);
+    rotateRightRoot.add := 5;
+    rotateRightRoot.localAdd := -2;
+    rotateRightTree.Pull(rotateRightRoot);
+    rotateRightTree.root := rotateRightRoot;
+    VerifyPublicAddLeafRotation(rotateRightTree, rotateRightRoot, 0);
+    expect rotateRightTree.root.key == 0 && rotateRightTree.root.right == rotateRightRoot;
+    expect rotateRightRoot.items[0].baseScore + rotateRightRoot.localAdd + rotateRightRoot.add == 7;
+    expect rotateRightTree.root.items[0].baseScore + rotateRightTree.root.localAdd + rotateRightTree.root.add == 30;
+    var rotateLeftTree := new QueriesTreap(0);
+    var rotateLeftRoot := new QueryNode(1, 22, 4, 8);
+    rotateLeftRoot.add := -5;
+    rotateLeftRoot.localAdd := 2;
+    rotateLeftTree.Pull(rotateLeftRoot);
+    rotateLeftTree.root := rotateLeftRoot;
+    VerifyPublicAddLeafRotation(rotateLeftTree, rotateLeftRoot, 2);
+    expect rotateLeftTree.root.key == 2 && rotateLeftTree.root.left == rotateLeftRoot;
+    expect rotateLeftRoot.items[0].baseScore + rotateLeftRoot.localAdd + rotateLeftRoot.add == 1;
+    expect rotateLeftTree.root.items[0].baseScore + rotateLeftTree.root.localAdd + rotateLeftTree.root.add == 30;
     var delegated := new QueriesTreap(0);
     delegated.Add(3, 10, 4, 8);
     delegated.Add(1, 11, 30, 15);
