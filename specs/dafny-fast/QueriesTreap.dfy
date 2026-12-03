@@ -559,6 +559,64 @@ module FastQueriesTreap {
       }
     }
 
+    method RotateRight(node: QueryNode) returns (root: QueryNode)
+      requires node.BucketValid() && node.CacheValid()
+      requires node.left != null
+      requires node.left != node && node.right != node
+      requires node.left.priority > node.priority
+      requires node.add == 0
+      requires node.left.add == 0
+      requires node.left.left != node.left
+      requires node.left.right == null || node.left.right != node.left
+      requires node.left.right != node
+      requires node.right != node.left
+      requires node.left.BucketValid() && node.left.CacheValid()
+      modifies node, node.left
+      ensures root == old(node.left)
+      ensures root.left == old(node.left.left)
+      ensures root.right == node
+      ensures node.left == old(node.left.right)
+      ensures node.right == old(node.right)
+      ensures node.BucketValid() && node.CacheValid()
+      ensures root.BucketValid() && root.CacheValid()
+    {
+      var pivot := node.left;
+      node.left := pivot.right;
+      pivot.right := node;
+      this.Pull(node);
+      this.Pull(pivot);
+      root := pivot;
+    }
+
+    method RotateLeft(node: QueryNode) returns (root: QueryNode)
+      requires node.BucketValid() && node.CacheValid()
+      requires node.right != null
+      requires node.left != node && node.right != node
+      requires node.right.priority > node.priority
+      requires node.add == 0
+      requires node.right.add == 0
+      requires node.right.right != node.right
+      requires node.right.left == null || node.right.left != node.right
+      requires node.right.left != node
+      requires node.left != node.right
+      requires node.right.BucketValid() && node.right.CacheValid()
+      modifies node, node.right
+      ensures root == old(node.right)
+      ensures root.right == old(node.right.right)
+      ensures root.left == node
+      ensures node.right == old(node.right.left)
+      ensures node.left == old(node.left)
+      ensures node.BucketValid() && node.CacheValid()
+      ensures root.BucketValid() && root.CacheValid()
+    {
+      var pivot := node.right;
+      node.right := pivot.left;
+      pivot.left := node;
+      this.Pull(node);
+      this.Pull(pivot);
+      root := pivot;
+    }
+
     method {:verify false} Split(node: QueryNode?, key: int) returns (low: QueryNode?, high: QueryNode?) {
       if node == null { low, high := null, null; return; }
       this.Push(node);
@@ -611,11 +669,7 @@ module FastQueriesTreap {
           this.Push(node);
           var pivot := node.left;
           this.Push(pivot);
-          node.left := pivot.right;
-          pivot.right := node;
-          this.Pull(node);
-          this.Pull(pivot);
-          result := pivot;
+          result := this.RotateRight(node);
           return;
         }
       } else {
@@ -631,11 +685,7 @@ module FastQueriesTreap {
           this.Push(node);
           var pivot := node.right;
           this.Push(pivot);
-          node.right := pivot.left;
-          pivot.left := node;
-          this.Pull(node);
-          this.Pull(pivot);
-          result := pivot;
+          result := this.RotateLeft(node);
           return;
         }
       }

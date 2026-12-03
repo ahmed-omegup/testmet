@@ -111,9 +111,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
    under a right child with a parent `Pull`, proving lazy-offset accounting and
    exact caches at both levels. General recursive descent and its path/shape
    framing remain unproved. The executable `AddAt` now delegates equal-key and
-   empty-child/no-rotation cases to these verified helpers; direct verification
-   of `AddAt` still times out, and recursive descent plus rotations are not
-   proved.
+   empty-child/no-rotation cases to these verified helpers. `RotateLeft` and
+   `RotateRight` now verify as local rewiring operations after lazy offsets are
+   pushed; they prove both affected nodes retain valid buckets/caches and exact
+   links. Direct verification of `AddAt` still times out, and recursive descent
+   is not proved.
    `QueryShape` describes an acyclic, disjoint node tree with recursive bucket
    and cache validity; `ShapePrunes` proves either cached bound excludes every
    match throughout such a tree. `ShapeSkipRight` also proves the key-based
@@ -245,8 +247,10 @@ implementation is claimed. No percentage is inferred from verifier counts.
   not a general recursive descent proof. The executable `AddAt` now calls the
   verified same-key and no-rotation leaf helpers; runtime smoke exercises this
   delegation. Removing `{:verify false}` from `AddAt` timed out at the current
-  verifier budget. Recursive descent, rotations, general query-tree mutation,
-  establishing bucket preconditions at tree callers, and search pruning remain
+  verifier budget. Both local rotations verify independently (2 obligations
+  each). Runtime smoke exercises left/right rewiring. Recursive descent,
+  general query-tree mutation, establishing bucket preconditions at tree callers,
+  and search pruning remain
   unproved. Three paired full deferred
   replays against the prior build had medians 5725 ms before and 5690 ms after,
   approximately 1.697 GB allocated in both, and identical aggregate counts.
