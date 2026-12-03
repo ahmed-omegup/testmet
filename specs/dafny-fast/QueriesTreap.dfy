@@ -731,13 +731,82 @@ module FastQueriesTreap {
       result := node;
     }
 
-    method {:verify false} Add(key: int, id: int, effective: int, maxCap: int) {
+    method Add(key: int, id: int, effective: int, maxCap: int)
+      requires this.root == null ||
+        (this.root.BucketValid() && this.root.CacheValid() && this.root.count > 0 &&
+         this.root.left != this.root && this.root.right != this.root)
+      modifies this, this.root,
+        set node: QueryNode? | node != null && node == this.root :: node.items
+      ensures old(this.root) == null ==>
+        this.root != null && this.root.BucketValid() && this.root.CacheValid() &&
+        this.root.key == key &&
+        this.root.count == 1 &&
+        this.root.items[0] != null &&
+        this.root.items[0].id == id &&
+        this.root.items[0].baseScore == effective &&
+        this.root.items[0].maxCap == maxCap &&
+        this.root.priority == ((key + 1) * 1103515245 + 12345) % 2147483647
+      ensures (old(this.root) != null && old(this.root.BucketValid()) &&
+        old(this.root.CacheValid()) && old(this.root.count) > 0 &&
+        old(this.root.left) == null && old(this.root.right) == null &&
+        key != old(this.root.key) &&
+        ((key + 1) * 1103515245 + 12345) % 2147483647 <= old(this.root.priority)) ==>
+        this.root == old(this.root) &&
+        this.root.BucketValid() && this.root.CacheValid() &&
+        this.root.key == old(this.root.key) &&
+        this.root.priority == old(this.root.priority) &&
+        this.root.add == old(this.root.add) &&
+        (if key < this.root.key then
+          this.root.left != null && this.root.left.key == key &&
+            this.root.left.count == 1 && this.root.left.BucketValid() &&
+            this.root.left.items[0] != null &&
+            this.root.left.items[0].id == id &&
+            this.root.left.items[0].baseScore + old(this.root.add) == effective &&
+            this.root.left.items[0].maxCap == maxCap &&
+            this.root.right == old(this.root.right)
+         else
+          this.root.right != null && this.root.right.key == key &&
+            this.root.right.count == 1 && this.root.right.BucketValid() &&
+            this.root.right.items[0] != null &&
+            this.root.right.items[0].id == id &&
+            this.root.right.items[0].baseScore + old(this.root.add) == effective &&
+            this.root.right.items[0].maxCap == maxCap &&
+            this.root.left == old(this.root.left))
+      ensures (old(this.root) != null && old(this.root.BucketValid()) &&
+        old(this.root.CacheValid()) && old(this.root.count) > 0 &&
+        old(this.root.left) == null && old(this.root.right) == null &&
+        key == old(this.root.key)) ==>
+        this.root == old(this.root) &&
+        this.root.BucketValid() && this.root.CacheValid() &&
+        this.root.count == old(this.root.count) + 1 &&
+        this.root.key == old(this.root.key) &&
+        this.root.priority == old(this.root.priority) &&
+        this.root.items[..old(this.root.count)] ==
+          old(this.root.items[..this.root.count]) &&
+        this.root.items[old(this.root.count)] != null &&
+        this.root.items[old(this.root.count)].id == id &&
+        this.root.items[old(this.root.count)].baseScore +
+          this.root.localAdd + this.root.add + 0 == effective &&
+        this.root.items[old(this.root.count)].maxCap == maxCap &&
+        this.root.left == old(this.root.left) &&
+        this.root.right == old(this.root.right)
+    {
       if this.root == null {
-        this.root := this.AddAt(this.root, key, id, effective, maxCap, 0);
+        this.root := new QueryNode(key, id, effective, maxCap);
       } else if this.root.left == null && this.root.right == null &&
-          (key == this.root.key ||
-            ((key + 1) * 1103515245 + 12345) % 2147483647 <= this.root.priority) {
-        this.root := this.AddAtLeaf(this.root, key, id, effective, maxCap, 0);
+          key == this.root.key {
+        this.InsertAtExistingKey(
+          this.root, id, effective, maxCap, 0);
+      } else if this.root.left == null && this.root.right == null &&
+          key != this.root.key &&
+            ((key + 1) * 1103515245 + 12345) % 2147483647 <= this.root.priority {
+        if key < this.root.key {
+          var inserted := this.InsertNewLeftWithoutRotation(
+            this.root, key, id, effective, maxCap, this.root.add);
+        } else {
+          var inserted := this.InsertNewRightWithoutRotation(
+            this.root, key, id, effective, maxCap, this.root.add);
+        }
       } else {
         this.root := this.AddAt(this.root, key, id, effective, maxCap, 0);
       }

@@ -150,6 +150,54 @@ module FastQueriesTreapSmoke {
     assert root.CacheValid() && root.BucketValid();
   }
 
+  method {:isolate_assertions} VerifyPublicAddEmpty(tree: QueriesTreap)
+    requires tree.root == null
+    modifies tree
+  {
+    tree.Add(3, 10, 4, 8);
+    assert tree.root != null && tree.root.key == 3;
+    assert tree.root.count == 1 && tree.root.items[0].id == 10;
+    assert tree.root.BucketValid() && tree.root.CacheValid();
+  }
+
+  method {:isolate_assertions} VerifyPublicAddLeaf(tree: QueriesTreap, root: QueryNode)
+    requires tree.root == root
+    requires root.key == 3
+    requires root.BucketValid() && root.CacheValid() && root.count > 0
+    requires root.left == null && root.right == null
+    requires root.left != root && root.right != root
+    requires ((1 + 1) * 1103515245 + 12345) % 2147483647 <= root.priority
+    modifies tree, root, root.items
+  {
+    tree.Add(1, 11, 30, 15);
+    assert tree.root == root;
+    assert root.key == 3 && root.left != null && root.left.key == 1;
+    assert root.left.items[0].id == 11;
+    assert root.left.items[0].baseScore + root.add == 30;
+    assert root.left.items[0].maxCap == 15;
+    assert root.BucketValid() && root.CacheValid();
+  }
+
+  method {:isolate_assertions} VerifyPublicAddSameKeyLeaf(tree: QueriesTreap, root: QueryNode)
+    requires tree.root == root
+    requires root.key == 3
+    requires root.BucketValid() && root.CacheValid() && root.count == 1
+    requires root.items[0] != null && root.items[0].id == 10
+    requires root.left == null && root.right == null
+    requires root.left != root && root.right != root
+    modifies tree, root, root.items
+  {
+    tree.Add(3, 11, 30, 15);
+    assert tree.root == root;
+    assert root.key == 3 && root.count == 2;
+    assert root.items[0].id == 10;
+    assert root.items[1].id == 11;
+    assert root.items[1].baseScore + root.localAdd + root.add == 30;
+    assert root.items[1].maxCap == 15;
+    assert root.left == null && root.right == null;
+    assert root.BucketValid() && root.CacheValid();
+  }
+
   method {:isolate_assertions} VerifyTreePruning(tree: QueriesTreap, root: QueryNode, ghost shape: QueryShape)
     requires ShapeValid(shape) && ShapeRoot(shape) == root
     requires root.subtreeMax == 18 && root.subtreeCap == 15
@@ -196,6 +244,16 @@ module FastQueriesTreapSmoke {
     VerifyNewLeftInsertionWithoutRotation();
     VerifyNewRightInsertionWithoutRotation();
     VerifyTwoLevelNoRotationInsertion();
+    var publicAdd := new QueriesTreap(0);
+    VerifyPublicAddEmpty(publicAdd);
+    var leafRoot := new QueryNode(3, 10, 4, 8);
+    var leafTree := new QueriesTreap(0);
+    leafTree.root := leafRoot;
+    VerifyPublicAddLeaf(leafTree, leafRoot);
+    var sameKeyRoot := new QueryNode(3, 10, 4, 8);
+    var sameKeyTree := new QueriesTreap(0);
+    sameKeyTree.root := sameKeyRoot;
+    VerifyPublicAddSameKeyLeaf(sameKeyTree, sameKeyRoot);
     var delegated := new QueriesTreap(0);
     delegated.Add(3, 10, 4, 8);
     delegated.Add(1, 11, 30, 15);

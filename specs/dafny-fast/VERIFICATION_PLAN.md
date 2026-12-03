@@ -116,7 +116,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
    `RotateRight` now verify as local rewiring operations after lazy offsets are
    pushed; they prove both affected nodes retain valid buckets/caches and exact
    links. Direct verification of `AddAt` still times out, and recursive descent
-   is not proved.
+   is not proved. The public `Add` entry point verifies the empty-root case and
+   the distinct-key insertion into a valid one-node root when the new priority
+   does not exceed the root priority. Focused callers establish the resulting
+   node and effective score. Other cases still delegate to unverified `AddAt`;
+   the public method's root-local precondition is not a tree-wide invariant.
    `QueryShape` describes an acyclic, disjoint node tree with recursive bucket
    and cache validity; `ShapePrunes` proves either cached bound excludes every
    match throughout such a tree. `ShapeSkipRight` also proves the key-based
@@ -257,6 +261,14 @@ implementation is claimed. No percentage is inferred from verifier counts.
   approximately 1.697 GB allocated in both, and identical aggregate counts.
   The workload does not exercise query removals and timing variation prevents
   a conclusion about deletion performance.
+- The public `QueriesTreap.Add` now verifies (4 obligations) for its explicit
+  contract, with verified callers for insertion into an empty tree and the
+  guarded distinct-key, no-rotation insertion and same-key bucket insertion
+  for a valid leaf root. The full
+  `QueriesTreapSmoke.dfy` file verifies with included code (1007 obligations,
+  0 errors), and its runtime smoke passes with `--no-verify --allow-warnings`.
+  This does not verify general insertion: duplicate-key handling, recursive
+  descent, and rotation cases still reach the `{:verify false}` `AddAt`.
 - `RangeQueries.dfy` verifies all enabled declarations (10 verified, 0
   errors), excluding methods marked `{:verify false}` and included dependency
   implementations. `RangeIdsCount` bridges rank and count calculations to
