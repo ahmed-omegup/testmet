@@ -134,14 +134,16 @@ implementation is claimed. No percentage is inferred from verifier counts.
    incomplete; the path-footprint helper described below supersedes it.
    The separate `AddExistingKeyOwned` path verifies recursive updates when the
    key already exists and the caller supplies a valid, ordered shape with
-   disjoint bucket-array ownership. It preserves ordering and bucket-array
-   ownership, proves root bucket/cache validity and target bucket validity,
-   and returns the updated node, append index and inherited lazy offset with
-   an exact score equation. It does not currently establish the full recursive
-   `ShapeValid` postcondition: that predicate has a broad heap read footprint,
-   which prevents framing it across the path-only modifies set. The helper is
-   not wired into general `AddAt`; production tree operations do not yet
-   establish or preserve its tree-wide shape and ownership preconditions.
+   disjoint bucket-array ownership. `ShapeValid` captures topology and cache
+   validity; `ShapeBucketsValid` separately captures bucket validity because
+   the latter reads bucket arrays and cannot be framed through the helper's
+   path-only modifies set. The helper preserves both predicates, ordering and
+   bucket-array ownership; it returns the updated node, exact old count,
+   append index and inherited lazy offset, with an exact score equation.
+   A verified depth-two caller exercises this path and checks the append
+   contract. The helper is not wired into general `AddAt`; production tree
+   operations do not yet establish or preserve its tree-wide shape and
+   ownership preconditions.
    `AccumulatedAddAtKey` now verifies termination and its exact sum of lazy
    offsets along the searched path, including the matching node's local offset
    only when the key is found. Its precondition requires a finite linked shape;
@@ -149,9 +151,10 @@ implementation is claimed. No percentage is inferred from verifier counts.
    lemma proves the result does not depend on the chosen shape witness. The
    existing unverified range-query caller does not yet establish this
    precondition, and tree mutations do not yet preserve the shape invariant.
-   `QueryShape` describes an acyclic, disjoint node tree with recursive bucket
-   and cache validity; `ShapePrunes` proves either cached bound excludes every
-   match throughout such a tree. `ShapeSkipRight` also proves the key-based
+   `QueryShape` describes an acyclic, disjoint node tree with recursive cache
+   validity, while `ShapeBucketsValid` separately captures recursive bucket
+   validity. `ShapePrunes` proves either cached bound excludes every match
+   throughout a tree satisfying both predicates. `ShapeSkipRight` also proves the key-based
    right-subtree skip under the separate ordered-tree predicate. Shape ownership
    implies the alias preconditions for `Push`. Prove these shape and ordering
    properties are established and preserved by the actual tree operations,

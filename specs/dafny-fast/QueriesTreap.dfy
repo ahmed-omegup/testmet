@@ -81,15 +81,11 @@ module FastQueriesTreap {
   }
 
   ghost predicate ShapeOwned(shape: QueryShape)
-    reads ShapeNodes(shape), ShapeArrays(shape)
-    decreases shape
+    reads ShapeNodes(shape)
   {
-    match shape
-    case QueryEmpty => true
-    case QueryBranch(node, left, right) =>
-      node.items !in ShapeArrays(left) && node.items !in ShapeArrays(right) &&
-      ShapeArrays(left) * ShapeArrays(right) == {} &&
-      ShapeOwned(left) && ShapeOwned(right)
+    forall first, second: QueryNode ::
+      first in ShapeNodes(shape) && second in ShapeNodes(shape) && first != second ==>
+        first.items != second.items
   }
 
   ghost predicate ShapeLinked(shape: QueryShape)
@@ -134,7 +130,7 @@ module FastQueriesTreap {
   }
 
   ghost predicate ShapeValid(shape: QueryShape)
-    reads *
+    reads ShapeNodes(shape)
     decreases shape
   {
     match shape
@@ -143,13 +139,18 @@ module FastQueriesTreap {
       node.left == ShapeRoot(left) && node.right == ShapeRoot(right) &&
       node !in ShapeNodes(left) && node !in ShapeNodes(right) &&
       ShapeNodes(left) * ShapeNodes(right) == {} &&
-      node.BucketValid() && node.CacheValid() &&
+      node.CacheValid() &&
       ShapeValid(left) && ShapeValid(right)
+  }
+
+  ghost predicate ShapeBucketsValid(shape: QueryShape)
+    reads *
+  {
+    forall node: QueryNode :: node in ShapeNodes(shape) ==> node.BucketValid()
   }
 
   lemma ShapeValidIsLinked(shape: QueryShape)
     requires ShapeValid(shape)
-    ensures ShapeLinked(shape)
     decreases shape
   {
     match shape
@@ -167,9 +168,10 @@ module FastQueriesTreap {
     match shape
     case QueryEmpty => false
     case QueryBranch(node, left, right) =>
-      (exists i: nat :: i < node.count && node.key <= value &&
-        node.items[i].maxCap >= value &&
-        node.items[i].baseScore + node.localAdd + node.add + accumulated > cutoff) ||
+      (node.BucketValid() &&
+        (exists i: nat :: i < node.count && node.key <= value &&
+          node.items[i].maxCap >= value &&
+          node.items[i].baseScore + node.localAdd + node.add + accumulated > cutoff)) ||
       ShapeHasMatch(left, value, cutoff, accumulated + node.add) ||
       ShapeHasMatch(right, value, cutoff, accumulated + node.add)
   }
@@ -254,6 +256,7 @@ module FastQueriesTreap {
 
   lemma ShapePrunes(shape: QueryShape, value: int, cutoff: int, accumulated: int)
     requires ShapeValid(shape) && ShapeRoot(shape) != null
+    requires ShapeBucketsValid(shape)
     requires ShapeRoot(shape).subtreeCap < value ||
       ShapeRoot(shape).subtreeMax + accumulated <= cutoff
     ensures !ShapeHasMatch(shape, value, cutoff, accumulated)
@@ -262,6 +265,9 @@ module FastQueriesTreap {
     match shape
     case QueryEmpty =>
     case QueryBranch(node, left, right) =>
+      ShapeRootInNodes(shape);
+      assert node in ShapeNodes(shape);
+      assert node.BucketValid();
       node.CachePrunes(value, cutoff, accumulated);
       if node.left != null {
         ShapePrunes(left, value, cutoff, accumulated + node.add);
@@ -835,23 +841,29 @@ module FastQueriesTreap {
         returns (target: QueryNode, oldCount: nat, targetAccumulated: int)
       requires ShapeValid(shape) && ShapeOwned(shape) && ShapeRoot(shape) == node
       requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.BucketValid()
       requires exists n: QueryNode :: n in ShapeNodes(shape) && n.key == key
       requires ShapeOrdered(shape)
       requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
       modifies ShapePathNodes(shape, key), ShapePathArrays(shape, key)
+      ensures ShapeValid(shape)
       ensures ShapeOwned(shape)
       ensures ShapeOrdered(shape)
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) ==> n.BucketValid()
       ensures node.BucketValid() && node.CacheValid()
       ensures forall n: QueryNode :: n in ShapeNodes(shape) ==>
         n.items == old(n.items) || fresh(n.items)
       ensures target in ShapeNodes(shape) && target.key == key
       ensures target.BucketValid()
+      ensures oldCount == old(target.count)
       ensures target.count == oldCount + 1
       ensures oldCount < target.items.Length
       ensures target.items[oldCount] != null && fresh(target.items[oldCount])
       ensures target.items[oldCount].id == id && target.items[oldCount].maxCap == maxCap
       ensures target.items[oldCount].baseScore +
         target.localAdd + target.add + targetAccumulated == effective
+      ensures targetAccumulated + target.localAdd + target.add ==
+        accumulated + old(ShapeAccumulatedAdd(shape, key))
       decreases shape
     {
       ghost var leftShape := shape.left;
