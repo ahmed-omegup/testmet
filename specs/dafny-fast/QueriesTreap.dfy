@@ -560,7 +560,7 @@ module FastQueriesTreap {
     }
 
     method RotateRight(node: QueryNode) returns (root: QueryNode)
-      requires node.BucketValid() && node.CacheValid()
+      requires node.BucketValid()
       requires node.left != null
       requires node.left != node && node.right != node
       requires node.left.priority > node.priority
@@ -570,7 +570,7 @@ module FastQueriesTreap {
       requires node.left.right == null || node.left.right != node.left
       requires node.left.right != node
       requires node.right != node.left
-      requires node.left.BucketValid() && node.left.CacheValid()
+      requires node.left.BucketValid()
       modifies node, node.left
       ensures root == old(node.left)
       ensures root.key == old(node.left.key) && root.priority == old(node.left.priority)
@@ -595,7 +595,7 @@ module FastQueriesTreap {
     }
 
     method RotateLeft(node: QueryNode) returns (root: QueryNode)
-      requires node.BucketValid() && node.CacheValid()
+      requires node.BucketValid()
       requires node.right != null
       requires node.left != node && node.right != node
       requires node.right.priority > node.priority
@@ -605,7 +605,7 @@ module FastQueriesTreap {
       requires node.right.left == null || node.right.left != node.right
       requires node.right.left != node
       requires node.left != node.right
-      requires node.right.BucketValid() && node.right.CacheValid()
+      requires node.right.BucketValid()
       modifies node, node.right
       ensures root == old(node.right)
       ensures root.key == old(node.right.key) && root.priority == old(node.right.priority)
@@ -770,11 +770,9 @@ module FastQueriesTreap {
       var inserted := new QueryNode(key, id, effective, maxCap);
       if key < node.key {
         node.left := inserted;
-        this.Pull(node);
         root := this.RotateRight(node);
       } else {
         node.right := inserted;
-        this.Pull(node);
         root := this.RotateLeft(node);
       }
     }
@@ -783,6 +781,11 @@ module FastQueriesTreap {
       requires this.root == null ||
         (this.root.BucketValid() && this.root.CacheValid() && this.root.count > 0 &&
          this.root.left != this.root && this.root.right != this.root)
+      requires this.root == null || key == this.root.key ||
+        (this.root.left == null && this.root.right == null) ||
+        (((key < this.root.key && this.root.left == null) ||
+          (key > this.root.key && this.root.right == null)) &&
+          ((key + 1) * 1103515245 + 12345) % 2147483647 <= this.root.priority)
       modifies this, this.root,
         set node: QueryNode? | node != null && node == this.root :: node.items
       ensures old(this.root) == null ==>
@@ -796,8 +799,9 @@ module FastQueriesTreap {
         this.root.priority == ((key + 1) * 1103515245 + 12345) % 2147483647
       ensures (old(this.root) != null && old(this.root.BucketValid()) &&
         old(this.root.CacheValid()) && old(this.root.count) > 0 &&
-        old(this.root.left) == null && old(this.root.right) == null &&
         key != old(this.root.key) &&
+        (if key < old(this.root.key) then old(this.root.left) == null
+         else old(this.root.right) == null) &&
         ((key + 1) * 1103515245 + 12345) % 2147483647 <= old(this.root.priority)) ==>
         this.root == old(this.root) &&
         this.root.BucketValid() && this.root.CacheValid() &&
@@ -870,9 +874,9 @@ module FastQueriesTreap {
           ((key + 1) * 1103515245 + 12345) % 2147483647 > this.root.priority {
         this.root := this.AddAtLeafWithRotation(
           this.root, key, id, effective, maxCap);
-      } else if this.root.left == null && this.root.right == null &&
-          key != this.root.key &&
-            ((key + 1) * 1103515245 + 12345) % 2147483647 <= this.root.priority {
+      } else if ((key < this.root.key && this.root.left == null) ||
+                 (key > this.root.key && this.root.right == null)) &&
+          ((key + 1) * 1103515245 + 12345) % 2147483647 <= this.root.priority {
         if key < this.root.key {
           var inserted := this.InsertNewLeftWithoutRotation(
             this.root, key, id, effective, maxCap, this.root.add);

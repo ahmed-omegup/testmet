@@ -115,14 +115,18 @@ implementation is claimed. No percentage is inferred from verifier counts.
    empty-child/no-rotation cases to these verified helpers. `RotateLeft` and
    `RotateRight` now verify as local rewiring operations after lazy offsets are
    pushed; they prove both affected nodes retain valid buckets/caches and exact
-   links. Direct verification of `AddAt` still times out, and recursive descent
-   is not proved. The public `Add` entry point verifies the empty-root case,
-   distinct-key insertion into a valid one-node root with or without rotation,
-   and same-key bucket insertion at the
-   existing root whether or not it has children. Focused callers establish the
-   resulting bucket, effective score and unchanged child links. Other
-   non-root-key insertions into larger trees still delegate to unverified `AddAt`; the public
-   method's root-local precondition is not a tree-wide invariant.
+   links even when their incoming caches are stale. `AddAt` still lacks proved
+   recursive framing, termination, and descendant invariants. Its unverified
+   declaration has an empty default modifies frame although its body mutates
+   descendants, so that frame must not be trusted. The public `Add` verification
+   precondition excludes every path that delegates to `AddAt`, preventing
+   verified callers from relying on this incorrect frame. Under that restricted
+   precondition, `Add` proves empty-root insertion, same-key root insertion,
+   distinct-key leaf insertion with or without rotation, and no-rotation
+   insertion into an empty child of a non-leaf root. Existing unverified
+   callers do not establish this restriction; general insertion is not proved.
+   The restricted public precondition must be replaced with a tree-wide
+   ownership invariant and a verified recursive contract.
    `QueryShape` describes an acyclic, disjoint node tree with recursive bucket
    and cache validity; `ShapePrunes` proves either cached bound excludes every
    match throughout such a tree. `ShapeSkipRight` also proves the key-based
@@ -264,17 +268,15 @@ implementation is claimed. No percentage is inferred from verifier counts.
   The workload does not exercise query removals and timing variation prevents
   a conclusion about deletion performance.
 - The public `QueriesTreap.Add` verifies its explicit contracts for an empty
-  tree, same-key insertion at the root, and distinct-key insertion at a leaf
-  root, including both rotation directions. The rotation path pushes the old
-  leaf's lazy offset before attachment and recomputes its cache before rotating;
-  verified rotation contracts preserve pivot fields. This avoids the stale-cache
-  precondition and proof timeout encountered when composing the original path.
-  The helper and public `Add` verify together at 1 GiB (6 obligations, 0
-  errors). Verification of `QueriesTreapSmoke.dfy` with included files passes
-  (1467 obligations, 0 errors), and runtime smoke passes with `--no-verify
-  --allow-warnings`.
-  This does not verify general insertion: duplicates below the root, recursive
-  descent, and rotations in larger trees still reach `{:verify false}` `AddAt`.
+  tree, same-key insertion at the root, distinct-key insertion at a leaf root
+  with or without rotation, and no-rotation insertion into an empty child of
+  a non-leaf root. Rotations no longer require valid input caches: both are
+  recomputed after rewiring, avoiding a redundant pre-rotation `Pull`.
+  The public verification precondition now excludes recursive fallback, since
+  unverified `AddAt` has an incorrect empty modifies frame. A scratch check
+  proved that fallback unreachable under this precondition. This does not
+  prove general insertion or its callers. Runtime smoke exercises recursive
+  insertion, but is not a proof of it.
 - `RangeQueries.dfy` verifies all enabled declarations (10 verified, 0
   errors), excluding methods marked `{:verify false}` and included dependency
   implementations. `RangeIdsCount` bridges rank and count calculations to

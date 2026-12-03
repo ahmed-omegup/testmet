@@ -238,6 +238,43 @@ module FastQueriesTreapSmoke {
     }
   }
 
+  method {:isolate_assertions} VerifyPublicAddMissingChild(tree: QueriesTreap, root: QueryNode, key: int)
+    requires tree.root == root && root.BucketValid() && root.CacheValid() && root.count > 0
+    requires root.left != root && root.right != root
+    requires key != root.key
+    requires if key < root.key then root.left == null else root.right == null
+    requires ((key + 1) * 1103515245 + 12345) % 2147483647 <= root.priority
+    modifies tree, root, root.items
+  {
+    ghost var oldLeft := root.left;
+    ghost var oldRight := root.right;
+    tree.Add(key, 17, 30, 15);
+    assert tree.root == root && root.BucketValid() && root.CacheValid();
+    if key < root.key {
+      assert root.left != null && root.left.key == key && root.left.items[0].id == 17;
+      assert root.left.items[0].baseScore + root.add == 30 && root.right == oldRight;
+    } else {
+      assert root.right != null && root.right.key == key && root.right.items[0].id == 17;
+      assert root.right.items[0].baseScore + root.add == 30 && root.left == oldLeft;
+    }
+  }
+
+  method {:isolate_assertions} VerifyRotationWithStaleCaches()
+  {
+    var tree := new QueriesTreap(0);
+    var root := new QueryNode(1, 1, 4, 8);
+    var pivot := new QueryNode(0, 2, 9, 12);
+    root.left := pivot;
+    root.subtreeMax := -100;
+    pivot.subtreeCap := -100;
+    assert !root.CacheValid() && !pivot.CacheValid();
+    var result := tree.RotateRight(root);
+    assert result == pivot && result.right == root;
+    assert root.CacheValid() && pivot.CacheValid();
+    assert root.subtreeMax == 4 && pivot.subtreeMax == 9;
+    assert root.subtreeCap == 8 && pivot.subtreeCap == 12;
+  }
+
   method {:isolate_assertions} VerifyTreePruning(tree: QueriesTreap, root: QueryNode, ghost shape: QueryShape)
     requires ShapeValid(shape) && ShapeRoot(shape) == root
     requires root.subtreeMax == 18 && root.subtreeCap == 15
@@ -302,6 +339,34 @@ module FastQueriesTreapSmoke {
     branchTree.root := branchRoot;
     branchTree.Pull(branchRoot);
     VerifyPublicAddSameKeyBranch(branchTree, branchRoot, branchChild);
+    var missingTree := new QueriesTreap(0);
+    var missingRoot := new QueryNode(3, 10, 4, 8);
+    var existingRight := new QueryNode(4, 11, 9, 12);
+    missingRoot.right := existingRight;
+    missingRoot.add := -3;
+    missingTree.Pull(missingRoot);
+    missingTree.root := missingRoot;
+    VerifyPublicAddMissingChild(missingTree, missingRoot, 1);
+    expect missingRoot.right == existingRight && missingRoot.left.key == 1;
+    expect missingRoot.left.items[0].baseScore + missingRoot.add == 30;
+    var missingRightTree := new QueriesTreap(0);
+    var missingRightRoot := new QueryNode(0, 10, 4, 8);
+    var existingLeft := new QueryNode(-1, 11, 9, 12);
+    missingRightRoot.left := existingLeft;
+    missingRightRoot.add := 5;
+    missingRightTree.Pull(missingRightRoot);
+    missingRightTree.root := missingRightRoot;
+    VerifyPublicAddMissingChild(missingRightTree, missingRightRoot, 1);
+    expect missingRightRoot.left == existingLeft && missingRightRoot.right.key == 1;
+    expect missingRightRoot.right.items[0].baseScore + missingRightRoot.add == 30;
+    VerifyRotationWithStaleCaches();
+    var recursiveTree := new QueriesTreap(0);
+    recursiveTree.Add(3, 10, 4, 8);
+    recursiveTree.Add(1, 11, 30, 15);
+    recursiveTree.Add(0, 12, 6, 20);
+    expect recursiveTree.root.key == 0;
+    var recursiveIds := recursiveTree.CollectForValue(3, 0);
+    expect recursiveIds == [12, 11, 10];
     var rotateRightTree := new QueriesTreap(0);
     var rotateRightRoot := new QueryNode(1, 21, 4, 8);
     rotateRightRoot.add := 5;
