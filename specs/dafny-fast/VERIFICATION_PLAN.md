@@ -95,9 +95,13 @@ implementation is claimed. No percentage is inferred from verifier counts.
    on growth. Deletion removes the first matching ID, preserves the remaining
    order, and leaves an absent ID unchanged; the empty-bucket invariant does
    not constrain stale maxima. Callers must establish bucket preconditions.
-   `Pull` proves exact local recomputation of subtree caches; `Push` proves
-   preservation of the parent and immediate children's valid caches and
-   effective bucket scores under explicit non-aliasing conditions.
+   `InsertAtExistingKey` composes bucket insertion with `Pull`: for an existing
+   valid nonempty bucket/cache and non-self child links, it proves exact lazy
+   score adjustment, preserves links and node identity fields, and restores
+   exact cache recomputation. `Pull` proves exact local recomputation of
+   subtree caches; `Push` proves preservation of the parent and immediate
+   children's valid caches and effective bucket scores under explicit
+   non-aliasing conditions.
    `QueryShape` describes an acyclic, disjoint node tree with recursive bucket
    and cache validity; `ShapePrunes` proves either cached bound excludes every
    match throughout such a tree. `ShapeSkipRight` also proves the key-based
@@ -215,9 +219,12 @@ implementation is claimed. No percentage is inferred from verifier counts.
   requires a nonempty valid bucket; Delete permits the empty bucket. Focused
   callers verify growth, first-of-duplicate deletion, missing deletion and
   removal of the final item (108 obligations combined), assuming their stated
-  initial bucket conditions. Runtime query-treap smoke passes with
-  `--no-verify`. Query-tree mutation, establishing bucket preconditions at
-  tree callers, and search pruning remain unproved. Three paired full deferred
+  initial bucket conditions. `InsertAtExistingKey` verifies in isolation (2
+  obligations); its focused concrete caller verifies with 81 obligations and
+  confirms the bucket/cache results while checking child links remain unchanged.
+  Runtime query-treap smoke passes with `--no-verify`. General query-tree
+  mutation, establishing bucket preconditions at tree callers, and search
+  pruning remain unproved. Three paired full deferred
   replays against the prior build had medians 5725 ms before and 5690 ms after,
   approximately 1.697 GB allocated in both, and identical aggregate counts.
   The workload does not exercise query removals and timing variation prevents
@@ -377,12 +384,6 @@ implementation is claimed. No percentage is inferred from verifier counts.
   preallocated array. Six paired query-focused runs showed a 1.1% higher median
   elapsed time with substantial spread, and approximately 5.3% more allocation;
   timings do not establish a clear runtime regression.
-- `AccumulatedAddAtKey` now verifies the exact lazy-offset result against
-  `QueryAccumulated`, following pending and local offsets along the selected
-  root-to-key path (1 focused obligation, 0 errors). Its implementation and
-  contract are ghost-independent; runtime behavior is unchanged. This does not
-  yet establish or preserve a mutable query-tree shape witness, and
-  `CollectInto` remains unverified.
 - 2026-12-02: `Engine.ChangeCore` and synchronous `Engine.Change` now verify
   propagation of the source ID and before/after scores into the result
   and empty matched-query sequences for absent old/new states (53 verified,

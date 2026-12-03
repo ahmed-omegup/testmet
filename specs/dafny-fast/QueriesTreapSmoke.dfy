@@ -69,6 +69,26 @@ module FastQueriesTreapSmoke {
     assert grandchild.CacheValid() && grandchild.add == 0;
   }
 
+  method {:isolate_assertions} VerifySameKeyInsertion()
+  {
+    var tree := new QueriesTreap(0);
+    var root := new QueryNode(10, 1, 4, 8);
+    var left := new QueryNode(5, 2, 9, 7);
+    var right := new QueryNode(20, 3, -2, 12);
+    assert root != left && root != right && left != right;
+    root.left, root.right := left, right;
+    root.add, root.localAdd := -3, 2;
+    tree.Pull(root);
+    assert root.CacheValid() && root.BucketValid();
+    tree.InsertAtExistingKey(root, 9, 30, 15, 4);
+    assert root.count == 2 && root.items[1].id == 9;
+    assert root.items[1].baseScore == 27 && root.items[1].maxCap == 15;
+    assert root.items[1].baseScore + root.localAdd + root.add + 4 == 30;
+    assert root.left == left && root.right == right;
+    assert root.subtreeMax == 26 && root.subtreeCap == 15;
+    assert root.BucketValid() && root.CacheValid();
+  }
+
   method {:isolate_assertions} VerifyTreePruning(tree: QueriesTreap, root: QueryNode, ghost shape: QueryShape)
     requires ShapeValid(shape) && ShapeRoot(shape) == root
     requires root.subtreeMax == 18 && root.subtreeCap == 15
@@ -111,6 +131,7 @@ module FastQueriesTreapSmoke {
   }
 
   method {:verify false} Main() {
+    VerifySameKeyInsertion();
     var bucket := new QueryNode(10, 1, -3, 5);
     bucket.Insert(2, 8, 1);
     bucket.Insert(1, 4, 20);

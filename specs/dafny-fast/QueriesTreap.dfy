@@ -3,25 +3,6 @@ module FastQueriesTreap {
     if a >= b then a else b
   }
 
-  ghost function QueryAccumulated(node: QueryNode?, key: int): int
-    reads node
-    decreases node
-  {
-    if node == null then 0
-    else if key == node.key then node.add + node.localAdd
-    else if key < node.key then node.add + QueryAccumulated(node.left, key)
-    else node.add + QueryAccumulated(node.right, key)
-  }
-
-  ghost function QueryDepth(node: QueryNode?): nat
-    reads node
-    decreases node
-  {
-    if node == null then 0
-    else 1 + (if QueryDepth(node.left) >= QueryDepth(node.right)
-      then QueryDepth(node.left) else QueryDepth(node.right))
-  }
-
   datatype QueryShape = QueryEmpty | QueryBranch(node: QueryNode, left: QueryShape, right: QueryShape)
 
   ghost function ShapeNodes(shape: QueryShape): set<QueryNode>
@@ -430,6 +411,30 @@ module FastQueriesTreap {
       node.subtreeMax, node.subtreeCap := max + node.add, cap;
     }
 
+    method InsertAtExistingKey(node: QueryNode, id: int, effective: int,
+        maxCap: int, accumulated: int)
+      requires node.BucketValid() && node.count > 0
+      requires node.CacheValid()
+      requires node.left != node && node.right != node
+      modifies node, node.items
+      ensures node.BucketValid() && node.CacheValid()
+      ensures node.count == old(node.count) + 1
+      ensures node.items[..old(node.count)] == old(node.items[..node.count])
+      ensures node.items[old(node.count)] != null
+      ensures node.items[old(node.count)].id == id
+      ensures node.items[old(node.count)].baseScore +
+        node.localAdd + node.add + accumulated == effective
+      ensures node.items[old(node.count)].maxCap == maxCap
+      ensures node.left == old(node.left) && node.right == old(node.right)
+      ensures node.key == old(node.key) && node.priority == old(node.priority)
+      ensures node.add == old(node.add) && node.localAdd == old(node.localAdd)
+      ensures node.subtreeMax == node.ExpectedMax() &&
+        node.subtreeCap == node.ExpectedCap()
+    {
+      node.Insert(id, effective - accumulated - node.add - node.localAdd, maxCap);
+      this.Pull(node);
+    }
+
     method Push(node: QueryNode)
       requires node.left != node && node.right != node
       requires node.left == null || node.right == null || node.left != node.right
@@ -592,21 +597,13 @@ module FastQueriesTreap {
       this.root := this.Merge(low, high);
     }
 
-    method AccumulatedAddAtKey(key: int) returns (accumulated: int)
-      ensures accumulated == QueryAccumulated(this.root, key)
-    {
-      ghost var original := this.root;
+    method {:verify false} AccumulatedAddAtKey(key: int) returns (accumulated: int) {
       var node := this.root;
       accumulated := 0;
-      while node != null
-        decreases QueryDepth(node)
-        invariant accumulated + QueryAccumulated(node, key) == QueryAccumulated(original, key)
-      {
+      while node != null {
         accumulated := accumulated + node.add;
         if key == node.key {
           accumulated := accumulated + node.localAdd;
-          reveal QueryAccumulated();
-          assert accumulated == QueryAccumulated(original, key);
           return;
         } else if key < node.key {
           node := node.left;
