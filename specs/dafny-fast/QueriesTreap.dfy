@@ -467,6 +467,36 @@ module FastQueriesTreap {
       this.Pull(node);
     }
 
+    method InsertNewRightWithoutRotation(node: QueryNode, key: int, id: int,
+        effective: int, maxCap: int, accumulated: int)
+        returns (inserted: QueryNode)
+      requires node.BucketValid() && node.CacheValid()
+      requires node.right == null && node.left != node
+      requires key > node.key
+      requires ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority
+      modifies node
+      ensures fresh(inserted)
+      ensures inserted.key == key && inserted.priority <= node.priority
+      ensures inserted.BucketValid() && inserted.CacheValid()
+      ensures inserted.count == 1 && inserted.items[0].id == id
+      ensures inserted.items[0].baseScore + accumulated == effective
+      ensures inserted.items[0].maxCap == maxCap
+      ensures inserted.subtreeMax == effective - accumulated &&
+        inserted.subtreeCap == maxCap
+      ensures node.right == inserted && node.left == old(node.left)
+      ensures node.key == old(node.key) && node.priority == old(node.priority)
+      ensures node.items == old(node.items) && node.count == old(node.count)
+      ensures node.localMax == old(node.localMax) && node.localCap == old(node.localCap)
+      ensures node.localAdd == old(node.localAdd) && node.add == old(node.add)
+      ensures node.BucketValid() && node.CacheValid()
+      ensures node.subtreeMax == node.ExpectedMax() &&
+        node.subtreeCap == node.ExpectedCap()
+    {
+      inserted := new QueryNode(key, id, effective - accumulated, maxCap);
+      node.right := inserted;
+      this.Pull(node);
+    }
+
     method Push(node: QueryNode)
       requires node.left != node && node.right != node
       requires node.left == null || node.right == null || node.left != node.right
