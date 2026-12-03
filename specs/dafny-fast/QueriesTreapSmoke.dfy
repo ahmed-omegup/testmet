@@ -403,14 +403,17 @@ module FastQueriesTreapSmoke {
     modifies ownedTree, ShapeNodes(ownedShape), ShapeArrays(ownedShape)
   {
     ghost var oldTargetItems := ownedTarget.items[..ownedTarget.count];
+    ghost var oldTargetArray := ownedTarget.items;
+    ghost var oldTargetCapacity := ownedTarget.items.Length;
+    ghost var oldTargetCount := ownedTarget.count;
     ghost var oldRootItems := ownedRoot.items[..ownedRoot.count];
     ghost var oldRightItems := ownedRight.items[..ownedRight.count];
     ghost var oldRootAdd := ownedRoot.add;
     ghost var oldRightAdd := ownedRight.add;
     ghost var oldTargetAdd := ownedTarget.add;
     ghost var oldTargetLocalAdd := ownedTarget.localAdd;
-    var insertedTarget, insertedIndex, insertedAccumulated := ownedTree.AddExistingKeyOwned(
-      ownedRoot, 15, 9, 30, 40, 0, ownedShape);
+    var insertedTarget, insertedIndex, insertedAccumulated := ownedTree.AddExistingKey(
+      15, 9, 30, 40, ownedShape);
     assert ownedTree.root == ownedRoot && ownedRoot.right == ownedRight &&
       ownedRight.left == ownedTarget;
     assert insertedTarget == ownedTarget;
@@ -420,6 +423,11 @@ module FastQueriesTreapSmoke {
     assert ownedTarget.items[insertedIndex].baseScore + ownedTarget.localAdd +
       ownedTarget.add + insertedAccumulated == 30;
     assert ownedTarget.items[..insertedIndex] == oldTargetItems;
+    if oldTargetCount == oldTargetCapacity {
+      assert fresh(ownedTarget.items);
+    } else {
+      assert ownedTarget.items == oldTargetArray;
+    }
     assert ownedRoot.items[..ownedRoot.count] == oldRootItems;
     assert ownedRight.items[..ownedRight.count] == oldRightItems;
     assert ownedRoot.add == oldRootAdd && ownedRight.add == oldRightAdd &&

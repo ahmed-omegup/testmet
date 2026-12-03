@@ -918,6 +918,39 @@ module FastQueriesTreap {
       }
     }
 
+    method AddExistingKey(key: int, id: int, effective: int, maxCap: int,
+        ghost shape: QueryShape)
+        returns (target: QueryNode, oldCount: nat, targetAccumulated: int)
+      requires this.root != null && ShapeRoot(shape) == this.root
+      requires ShapeValid(shape) && ShapeOwned(shape) && ShapeOrdered(shape)
+      requires ShapeBucketsValid(shape)
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+      requires exists n: QueryNode :: n in ShapeNodes(shape) && n.key == key
+      modifies ShapePathNodes(shape, key), ShapePathArrays(shape, key)
+      ensures this.root == old(this.root)
+      ensures ShapeValid(shape) && ShapeOwned(shape) && ShapeOrdered(shape)
+      ensures ShapeBucketsValid(shape)
+      ensures target in ShapeNodes(shape) && target.key == key
+      ensures target.count == oldCount + 1
+      ensures oldCount == old(target.count)
+      ensures target.items[..oldCount] == old(target.items[..target.count])
+      ensures old(target.count) == old(target.items.Length) ==> fresh(target.items)
+      ensures old(target.count) < old(target.items.Length) ==> target.items == old(target.items)
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) && n != target ==>
+        n.items == old(n.items) && n.count == old(n.count) &&
+        n.items[..n.count] == old(n.items[..n.count])
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) ==>
+        n.add == old(n.add) && n.localAdd == old(n.localAdd)
+      ensures target.items[oldCount] != null && fresh(target.items[oldCount])
+      ensures target.items[oldCount].id == id && target.items[oldCount].maxCap == maxCap
+      ensures target.items[oldCount].baseScore + target.localAdd +
+        target.add + targetAccumulated == effective
+    {
+      target, oldCount, targetAccumulated := this.AddExistingKeyOwned(
+        this.root, key, id, effective, maxCap, 0, shape);
+    }
+
     method {:verify false} AddAt(node: QueryNode?, key: int, id: int, effective: int, maxCap: int, accumulated: int) returns (result: QueryNode) {
       if node == null {
         result := new QueryNode(key, id, effective - accumulated, maxCap);

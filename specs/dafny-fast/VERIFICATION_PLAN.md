@@ -142,9 +142,10 @@ implementation is claimed. No percentage is inferred from verifier counts.
    preserves the target's old entries and all other buckets exactly. It also
    proves whether the target array is retained or freshly grown, and returns
    the updated node, exact old count, append index and inherited lazy offset,
-   with an exact score equation.
-   A verified depth-two caller exercises this path and checks the append
-   contract. The helper is not wired into general `AddAt`; production tree
+   with an exact score equation. The verified tree-owned `AddExistingKey`
+   entry point exposes this behavior while keeping the root unchanged, and a
+   verified depth-two caller exercises it and checks the append contract.
+   This entry point is not wired into general `Add`/`AddAt`; production tree
    operations do not yet establish or preserve its tree-wide shape and
    ownership preconditions.
    `AccumulatedAddAtKey` now verifies termination and its exact sum of lazy
