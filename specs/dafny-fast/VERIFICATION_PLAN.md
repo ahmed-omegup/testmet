@@ -125,10 +125,13 @@ implementation is claimed. No percentage is inferred from verifier counts.
    proves exact node-set growth, and returns the inserted node and lazy-offset
    score equation. A three-level caller verifies the recursive path and checks
    the concrete links and caches. This restricted helper does not handle any
-   rotation and is not wired into executable `AddAt`. General recursive
-   insertion with rotations, and production `AddAt` framing, remain unproved.
-   The executable `AddAt` now delegates equal-key and
-   empty-child/no-rotation cases to these verified helpers. `RotateLeft` and
+   rotation. Executable `AddAt` now uses it for empty-subtree insertion and
+   direct leaf insertion when the new priority does not exceed the leaf's.
+   The helper's arbitrary-depth shape-witness case is not yet selected from
+   general `AddAt`, because that choice requires a runtime path-priority test
+   and a whole-tree witness. General recursive insertion with rotations, and
+   production `AddAt` framing, remain unproved. `AddAt` also delegates equal-key
+   and other empty-child/no-rotation cases to existing verified helpers. `RotateLeft` and
    `RotateRight` now verify as local rewiring operations after lazy offsets are
    pushed; they prove both affected nodes retain valid buckets/caches and exact
    links even when their incoming caches are stale. `AddAt` still lacks proved

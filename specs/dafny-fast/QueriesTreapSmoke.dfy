@@ -569,6 +569,22 @@ module FastQueriesTreapSmoke {
     VerifyTwoLevelNoRotationInsertion();
     VerifyOwnedTwoLevelNoRotationInsertion();
     VerifyOwnedRightLeafShapeUpdate();
+    var addAtLeafTree := new QueriesTreap(0);
+    var addAtLeafRoot := new QueryNode(10, 70, 8, 24);
+    addAtLeafRoot.priority := 2147483646;
+    addAtLeafRoot.add := 7;
+    addAtLeafTree.Pull(addAtLeafRoot);
+    addAtLeafTree.root := addAtLeafRoot;
+    var addAtLeafResult := addAtLeafTree.AddAt(
+      addAtLeafRoot, 5, 71, 100, 18, 0);
+    assert addAtLeafResult == addAtLeafRoot && addAtLeafRoot.left != null;
+    assert addAtLeafRoot.left.key == 5 && addAtLeafRoot.left.items[0].id == 71;
+    assert addAtLeafRoot.left.items[0].baseScore + addAtLeafRoot.add == 100;
+    assert addAtLeafRoot.BucketValid() && addAtLeafRoot.CacheValid();
+    var addAtEmptyResult := addAtLeafTree.AddAt(
+      null, 8, 72, 90, 16, 3);
+    assert addAtEmptyResult.key == 8 && addAtEmptyResult.items[0].id == 72;
+    assert addAtEmptyResult.items[0].baseScore + 3 == 90;
     var ownedRecursiveTree := new QueriesTreap(0);
     var recursiveRoot := new QueryNode(10, 50, 20, 30);
     var recursiveRight := new QueryNode(20, 51, 15, 25);

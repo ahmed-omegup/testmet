@@ -1268,12 +1268,28 @@ module FastQueriesTreap {
 
     method {:verify false} AddAt(node: QueryNode?, key: int, id: int, effective: int, maxCap: int, accumulated: int) returns (result: QueryNode) {
       if node == null {
-        result := new QueryNode(key, id, effective - accumulated, maxCap);
+        ghost var emptyShape := QueryEmpty;
+        var insertedRoot, inserted, resultShape, scoreOffset :=
+          this.AddNewKeyNoRotationOwned(
+            node, key, id, effective, maxCap, accumulated, emptyShape);
+        assert insertedRoot == inserted && inserted.key == key;
+        assert inserted.items[0].baseScore + scoreOffset == effective;
+        result := insertedRoot;
         return;
       }
       if key == node.key {
         this.InsertAtExistingKey(node, id, effective, maxCap, accumulated);
       } else if key < node.key {
+        if node.left == null && node.right == null &&
+            ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority {
+          ghost var leafShape := QueryBranch(node, QueryEmpty, QueryEmpty);
+          var insertedRoot, inserted, resultShape, scoreOffset :=
+            this.AddNewKeyNoRotationOwned(
+              node, key, id, effective, maxCap, accumulated, leafShape);
+          assert insertedRoot == node;
+          result := insertedRoot;
+          return;
+        }
         if node.left == null &&
             ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority {
           var inserted := this.InsertNewLeftWithoutRotation(
@@ -1290,6 +1306,16 @@ module FastQueriesTreap {
           return;
         }
       } else {
+        if node.left == null && node.right == null &&
+            ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority {
+          ghost var leafShape := QueryBranch(node, QueryEmpty, QueryEmpty);
+          var insertedRoot, inserted, resultShape, scoreOffset :=
+            this.AddNewKeyNoRotationOwned(
+              node, key, id, effective, maxCap, accumulated, leafShape);
+          assert insertedRoot == node;
+          result := insertedRoot;
+          return;
+        }
         if node.right == null &&
             ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority {
           var inserted := this.InsertNewRightWithoutRotation(
