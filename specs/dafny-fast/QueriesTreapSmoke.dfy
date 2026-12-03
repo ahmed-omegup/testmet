@@ -3,6 +3,53 @@ include "QueriesTreap.dfy"
 module FastQueriesTreapSmoke {
   import opened FastQueriesTreap
 
+  method {:isolate_assertions} VerifyAccumulatedAddTraversal()
+  {
+    var tree := new QueriesTreap(0);
+    ghost var empty := QueryEmpty;
+    assert ShapeLinked(empty) && ShapeRoot(empty) == tree.root;
+    var accumulated := tree.AccumulatedAddAtKey(10);
+    assert accumulated == 0;
+
+    var root := new QueryNode(10, 1, 0, 0);
+    var left := new QueryNode(5, 2, 0, 0);
+    var right := new QueryNode(20, 3, 0, 0);
+    assert root != left && root != right && left != right;
+    root.left, root.right := left, right;
+    root.add, root.localAdd := 3, 7;
+    left.add, left.localAdd := -4, 8;
+    right.add, right.localAdd := 6, -2;
+    tree.root := root;
+    ghost var leftShape := QueryBranch(left, empty, empty);
+    ghost var rightShape := QueryBranch(right, empty, empty);
+    ghost var shape := QueryBranch(root, leftShape, rightShape);
+    assert left.left == null && left.right == null;
+    assert right.left == null && right.right == null;
+    assert root.left == left && root.right == right;
+    assert tree.root == root;
+    assert ShapeRoot(leftShape) == left && ShapeRoot(rightShape) == right;
+    assert ShapeLinked(leftShape) && ShapeLinked(rightShape);
+    assert ShapeRoot(shape) == root;
+    assert ShapeLinked(shape) && ShapeRoot(shape) == tree.root;
+    assert ShapeAccumulatedAdd(shape, 10) == 10;
+    assert ShapeAccumulatedAdd(shape, 5) == 7;
+    assert ShapeAccumulatedAdd(shape, 20) == 7;
+    assert ShapeAccumulatedAdd(leftShape, 6) == -4;
+    assert ShapeAccumulatedAdd(rightShape, 25) == 6;
+    assert ShapeAccumulatedAdd(shape, 6) == -1;
+    assert ShapeAccumulatedAdd(shape, 25) == 9;
+    accumulated := tree.AccumulatedAddAtKey(10);
+    assert accumulated == 10;
+    accumulated := tree.AccumulatedAddAtKey(5);
+    assert accumulated == 7;
+    accumulated := tree.AccumulatedAddAtKey(20);
+    assert accumulated == 7;
+    accumulated := tree.AccumulatedAddAtKey(6);
+    assert accumulated == -1;
+    accumulated := tree.AccumulatedAddAtKey(25);
+    assert accumulated == 9;
+  }
+
   method {:isolate_assertions} VerifyBucketGrowth(node: QueryNode)
     requires node.BucketValid() && node.count == node.items.Length
     modifies node, node.items

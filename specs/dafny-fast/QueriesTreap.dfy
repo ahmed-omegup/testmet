@@ -20,6 +20,47 @@ module FastQueriesTreap {
     case QueryBranch(node, _, _) => node
   }
 
+  ghost predicate ShapeLinked(shape: QueryShape)
+    reads *
+    decreases shape
+  {
+    match shape
+    case QueryEmpty => true
+    case QueryBranch(node, left, right) =>
+      node.left == ShapeRoot(left) && node.right == ShapeRoot(right) &&
+      ShapeLinked(left) && ShapeLinked(right)
+  }
+
+  ghost function ShapeAccumulatedAdd(shape: QueryShape, key: int): int
+    reads *
+    decreases shape
+  {
+    match shape
+    case QueryEmpty => 0
+    case QueryBranch(node, left, right) =>
+      node.add + (if key == node.key then node.localAdd
+        else if key < node.key then ShapeAccumulatedAdd(left, key)
+        else ShapeAccumulatedAdd(right, key))
+  }
+
+  lemma ShapeAccumulatedAddSame(first: QueryShape, second: QueryShape, key: int)
+    requires ShapeLinked(first) && ShapeLinked(second)
+    requires ShapeRoot(first) == ShapeRoot(second)
+    ensures ShapeAccumulatedAdd(first, key) == ShapeAccumulatedAdd(second, key)
+    decreases first
+  {
+    match first
+    case QueryEmpty =>
+      assert second.QueryEmpty?;
+    case QueryBranch(node, left, right) =>
+      assert second.QueryBranch?;
+      if key < node.key {
+        ShapeAccumulatedAddSame(left, second.left, key);
+      } else if key > node.key {
+        ShapeAccumulatedAddSame(right, second.right, key);
+      }
+  }
+
   ghost predicate ShapeValid(shape: QueryShape)
     reads *
     decreases shape
@@ -32,6 +73,18 @@ module FastQueriesTreap {
       ShapeNodes(left) * ShapeNodes(right) == {} &&
       node.BucketValid() && node.CacheValid() &&
       ShapeValid(left) && ShapeValid(right)
+  }
+
+  lemma ShapeValidIsLinked(shape: QueryShape)
+    requires ShapeValid(shape)
+    ensures ShapeLinked(shape)
+    decreases shape
+  {
+    match shape
+    case QueryEmpty =>
+    case QueryBranch(_, left, right) =>
+      ShapeValidIsLinked(left);
+      ShapeValidIsLinked(right);
   }
 
   ghost predicate ShapeHasMatch(shape: QueryShape, value: int, cutoff: int, accumulated: int)
@@ -926,19 +979,38 @@ module FastQueriesTreap {
       this.root := this.Merge(low, high);
     }
 
-    method {:verify false} AccumulatedAddAtKey(key: int) returns (accumulated: int) {
+    method AccumulatedAddAtKey(key: int) returns (accumulated: int)
+      requires exists shape: QueryShape :: ShapeLinked(shape) && ShapeRoot(shape) == this.root
+      ensures forall shape: QueryShape :: ShapeLinked(shape) && ShapeRoot(shape) == this.root ==>
+        accumulated == ShapeAccumulatedAdd(shape, key)
+    {
+      ghost var original: QueryShape :| ShapeLinked(original) && ShapeRoot(original) == this.root;
+      ghost var current := original;
       var node := this.root;
       accumulated := 0;
-      while node != null {
+      while node != null
+        invariant ShapeLinked(current) && ShapeRoot(current) == node
+        invariant ShapeLinked(original) && ShapeRoot(original) == this.root
+        invariant accumulated + ShapeAccumulatedAdd(current, key) == ShapeAccumulatedAdd(original, key)
+        decreases current
+      {
         accumulated := accumulated + node.add;
         if key == node.key {
           accumulated := accumulated + node.localAdd;
-          return;
+          break;
         } else if key < node.key {
           node := node.left;
+          current := current.left;
         } else {
           node := node.right;
+          current := current.right;
         }
+      }
+      assert accumulated == ShapeAccumulatedAdd(original, key);
+      forall shape: QueryShape | ShapeLinked(shape) && ShapeRoot(shape) == this.root
+        ensures accumulated == ShapeAccumulatedAdd(shape, key)
+      {
+        ShapeAccumulatedAddSame(original, shape, key);
       }
     }
 

@@ -134,6 +134,13 @@ implementation is claimed. No percentage is inferred from verifier counts.
    recursive preservation of subtree validity, bucket-array disjointness and
    ordering has not verified, and its key-preservation postcondition still
    needs an explicit old-state allocation justification.
+   `AccumulatedAddAtKey` now verifies termination and its exact sum of lazy
+   offsets along the searched path, including the matching node's local offset
+   only when the key is found. Its precondition requires a finite linked shape;
+   `ShapeValidIsLinked` proves any valid query shape satisfies it. A separate
+   lemma proves the result does not depend on the chosen shape witness. The
+   existing unverified range-query caller does not yet establish this
+   precondition, and tree mutations do not yet preserve the shape invariant.
    `QueryShape` describes an acyclic, disjoint node tree with recursive bucket
    and cache validity; `ShapePrunes` proves either cached bound excludes every
    match throughout such a tree. `ShapeSkipRight` also proves the key-based
