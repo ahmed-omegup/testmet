@@ -649,6 +649,44 @@ module FastQueriesTreap {
       }
     }
 
+    method AddAtLeaf(node: QueryNode, key: int, id: int,
+        effective: int, maxCap: int, accumulated: int) returns (root: QueryNode)
+      requires node.left == null && node.right == null
+      requires node.BucketValid() && node.CacheValid()
+      requires node.count > 0
+      requires node.left != node && node.right != node
+      requires key == node.key ||
+        ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority
+      modifies node, node.items
+      ensures key == node.key ==>
+        root == node && root.BucketValid() && root.CacheValid() &&
+        root.count == old(node.count) + 1 &&
+        root.items[old(node.count)].id == id &&
+        root.items[old(node.count)].baseScore +
+          root.localAdd + root.add + accumulated == effective
+      ensures key < node.key ==>
+        root == node && node.left != null && node.left.key == key &&
+        node.left.priority <= node.priority &&
+        node.BucketValid() && node.CacheValid()
+      ensures key > node.key ==>
+        root == node && node.right != null && node.right.key == key &&
+        node.right.priority <= node.priority &&
+        node.BucketValid() && node.CacheValid()
+    {
+      if key == node.key {
+        this.InsertAtExistingKey(node, id, effective, maxCap, accumulated);
+        root := node;
+      } else if key < node.key {
+        var inserted := this.InsertNewLeftWithoutRotation(
+          node, key, id, effective, maxCap, accumulated + node.add);
+        root := node;
+      } else {
+        var inserted := this.InsertNewRightWithoutRotation(
+          node, key, id, effective, maxCap, accumulated + node.add);
+        root := node;
+      }
+    }
+
     method {:verify false} AddAt(node: QueryNode?, key: int, id: int, effective: int, maxCap: int, accumulated: int) returns (result: QueryNode) {
       if node == null {
         result := new QueryNode(key, id, effective - accumulated, maxCap);
@@ -694,7 +732,15 @@ module FastQueriesTreap {
     }
 
     method {:verify false} Add(key: int, id: int, effective: int, maxCap: int) {
-      this.root := this.AddAt(this.root, key, id, effective, maxCap, 0);
+      if this.root == null {
+        this.root := this.AddAt(this.root, key, id, effective, maxCap, 0);
+      } else if this.root.left == null && this.root.right == null &&
+          (key == this.root.key ||
+            ((key + 1) * 1103515245 + 12345) % 2147483647 <= this.root.priority) {
+        this.root := this.AddAtLeaf(this.root, key, id, effective, maxCap, 0);
+      } else {
+        this.root := this.AddAt(this.root, key, id, effective, maxCap, 0);
+      }
     }
 
     method {:verify false} RemoveAt(node: QueryNode?, key: int, id: int) returns (result: QueryNode?) {
