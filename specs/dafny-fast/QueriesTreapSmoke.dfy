@@ -562,6 +562,42 @@ module FastQueriesTreapSmoke {
     assert inserted.BucketValid() && inserted.CacheValid();
   }
 
+  method {:isolate_assertions} VerifyAddAtSupportedCases()
+  {
+    var emptyTree := new QueriesTreap(0);
+    var emptyResult := emptyTree.AddAt(null, 8, 72, 90, 16, 3);
+    assert emptyResult.key == 8 && emptyResult.count == 1;
+    assert emptyResult.items[0].id == 72 && emptyResult.items[0].baseScore + 3 == 90;
+    assert emptyResult.BucketValid() && emptyResult.CacheValid();
+
+    var leafTree := new QueriesTreap(0);
+    var leaf := new QueryNode(10, 70, 8, 24);
+    leaf.priority := 2147483646;
+    leaf.add := 7;
+    leafTree.Pull(leaf);
+    var leafResult := leafTree.AddAt(leaf, 5, 71, 100, 18, 0);
+    assert leafResult == leaf && leaf.left != null && leaf.left.key == 5;
+    assert leaf.left.items[0].id == 71 && leaf.left.items[0].baseScore + leaf.add == 100;
+    assert leaf.BucketValid() && leaf.CacheValid();
+
+    var rotationTree := new QueriesTreap(0);
+    var rotationLeaf := new QueryNode(10, 73, 8, 24);
+    rotationLeaf.priority := 0;
+    rotationTree.Pull(rotationLeaf);
+    var rotationResult := rotationTree.AddAt(rotationLeaf, 5, 74, 60, 12, 0);
+    assert rotationResult.key == 5 && rotationResult.priority > rotationLeaf.priority;
+    assert rotationResult.right == rotationLeaf && rotationLeaf.left == null;
+    assert rotationResult.BucketValid() && rotationResult.CacheValid();
+    assert rotationLeaf.BucketValid() && rotationLeaf.CacheValid();
+
+    var sameTree := new QueriesTreap(0);
+    var sameRoot := new QueryNode(3, 75, 4, 8);
+    sameTree.Pull(sameRoot);
+    var sameResult := sameTree.AddAt(sameRoot, 3, 76, 11, 9, 0);
+    assert sameResult == sameRoot && sameRoot.count == 2;
+    assert sameRoot.items[1].id == 76 && sameRoot.BucketValid() && sameRoot.CacheValid();
+  }
+
   method {:verify false} Main() {
     VerifySameKeyInsertion();
     VerifyNewLeftInsertionWithoutRotation();
@@ -569,6 +605,7 @@ module FastQueriesTreapSmoke {
     VerifyTwoLevelNoRotationInsertion();
     VerifyOwnedTwoLevelNoRotationInsertion();
     VerifyOwnedRightLeafShapeUpdate();
+    VerifyAddAtSupportedCases();
     var addAtLeafTree := new QueriesTreap(0);
     var addAtLeafRoot := new QueryNode(10, 70, 8, 24);
     addAtLeafRoot.priority := 2147483646;

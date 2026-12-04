@@ -125,27 +125,24 @@ implementation is claimed. No percentage is inferred from verifier counts.
    proves exact node-set growth, and returns the inserted node and lazy-offset
    score equation. A three-level caller verifies the recursive path and checks
    the concrete links and caches. This restricted helper does not handle any
-   rotation. Executable `AddAt` now uses it for empty-subtree insertion and
-   direct leaf insertion when the new priority does not exceed the leaf's.
-   The helper's arbitrary-depth shape-witness case is not yet selected from
-   general `AddAt`, because that choice requires a runtime path-priority test
-   and a whole-tree witness. General recursive insertion with rotations, and
-   production `AddAt` framing, remain unproved. `AddAt` also delegates equal-key
-   and other empty-child/no-rotation cases to existing verified helpers. `RotateLeft` and
-   `RotateRight` now verify as local rewiring operations after lazy offsets are
-   pushed; they prove both affected nodes retain valid buckets/caches and exact
-   links even when their incoming caches are stale. `AddAt` still lacks proved
-   recursive framing, termination, and descendant invariants. Its unverified
-   declaration has an empty default modifies frame although its body mutates
-   descendants, so that frame must not be trusted. A direct attempt to verify
-   `AddAt` without the suppression exposes missing node-validity preconditions
-   and a recursive modifies footprint. The public `Add` verification
-   precondition excludes every path that delegates to `AddAt`, preventing
-   verified callers from relying on this incorrect frame. Under that restricted
-   precondition, `Add` proves empty-root insertion, same-key root insertion,
-   distinct-key leaf insertion with or without rotation, and no-rotation
-   insertion into an empty child of a non-leaf root. Existing unverified
-   callers do not establish this restriction; general insertion is not proved.
+   rotation. `AddAt` is now verified under deliberately narrow preconditions:
+   an empty node, an existing key, or a valid singleton leaf. It proves
+   bucket/cache validity and the inserted-entry score and identity facts,
+   including both leaf insertion with and without a rotation. Its verified
+   contract does not cover recursive descent into a non-leaf tree. The
+   unchecked `AddAtUncheckedRecursiveFallback` retains that runtime behavior
+   and is used by public `Add` outside its verified precondition; this fallback
+   is not proved. This adds one suppression compared with the immediately
+   preceding revision (seven to eight in `QueriesTreap.dfy`); relative to the
+   earlier pre-proof version, it relocates rather than removes `AddAt`'s
+   suppression. `RotateLeft` and `RotateRight`
+   verify as local rewiring operations after lazy offsets are pushed; they prove
+   both affected nodes retain valid buckets/caches and exact links even when
+   their incoming caches are stale. Under its restricted precondition, public
+   `Add` proves empty-root insertion, same-key root insertion, distinct-key
+   leaf insertion with or without rotation, and no-rotation insertion into an
+   empty child of a non-leaf root. Existing unverified callers do not establish
+   this restriction; general insertion remains unproved.
    The restricted public precondition must be replaced with a tree-wide
    ownership invariant and a verified recursive contract. An isolated
    initial broad shape-witness experiment for existing-key descent remains
@@ -304,14 +301,16 @@ implementation is claimed. No percentage is inferred from verifier counts.
   at the inserted node, its parent and the root. A verified recursive
   no-rotation insertion helper and three-level caller additionally prove shape,
   link, cache, node-set, freshness, and lazy-offset results (focused helper:
-  314 verified, 0 errors; caller: 139 verified, 0 errors). Public `Add` also
-  verifies its stated restricted contract (2 verified, 0 errors). Removing
-  `{:verify false}` from general `AddAt` currently fails because node-validity
-  preconditions and a recursive modifies footprint are not specified. Both
-  local rotations verify independently (2 obligations each). Runtime smoke
-  exercises left/right rewiring. The current full included-file verification
-  passes with 3,130 verified, 0 errors. General rotated recursive insertion,
-  general query-tree mutation, establishing bucket preconditions at tree callers,
+  314 verified, 0 errors; caller: 139 verified, 0 errors). Public `Add` verifies
+  its stated restricted contract (2 verified, 0 errors). `AddAt` now verifies
+  its restricted null/same-key/singleton-leaf cases; a focused caller verifies
+  the inserted score, shape, and cache assertions (134 verified, 0 errors).
+  Full `QueriesTreap.dfy` verification passes with 1,308 verified, 0 errors.
+  The runtime smoke passes, including recursive insertion through the retained
+  unchecked fallback. The recursive fallback leaves eight suppressions in
+  `QueriesTreap.dfy` and one on smoke `Main`, one more than the immediately
+  preceding revision. General rotated recursive
+  insertion, general query-tree mutation, establishing bucket preconditions at tree callers,
   and search pruning remain
   unproved. Three paired full deferred
   replays against the prior build had medians 5725 ms before and 5690 ms after,

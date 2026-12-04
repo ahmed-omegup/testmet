@@ -669,6 +669,12 @@ module FastQueriesTreap {
          (node.right.right == null || node.right.right !in {node, node.left, node.right}))
       modifies node, node.left, node.right
       ensures node.left == old(node.left) && node.right == old(node.right)
+      ensures node.left != null ==>
+        node.left.key == old(node.left.key) &&
+        node.left.priority == old(node.left.priority)
+      ensures node.right != null ==>
+        node.right.key == old(node.right.key) &&
+        node.right.priority == old(node.right.priority)
       ensures node.add == 0 && node.localAdd == old(node.localAdd + node.add)
       ensures node.subtreeMax == old(node.subtreeMax) && node.subtreeCap == old(node.subtreeCap)
       ensures node.localMax == old(node.localMax) && node.localCap == old(node.localCap)
@@ -1266,74 +1272,132 @@ module FastQueriesTreap {
       }
     }
 
-    method {:verify false} AddAt(node: QueryNode?, key: int, id: int, effective: int, maxCap: int, accumulated: int) returns (result: QueryNode) {
+    method {:verify false} AddAtUncheckedRecursiveFallback(node: QueryNode?, key: int, id: int,
+        effective: int, maxCap: int, accumulated: int) returns (result: QueryNode)
+      modifies set n: QueryNode | allocated(n) :: n,
+        set items: array<QueryEntry?> | allocated(items) :: items
+    {
       if node == null {
-        ghost var emptyShape := QueryEmpty;
-        var insertedRoot, inserted, resultShape, scoreOffset :=
-          this.AddNewKeyNoRotationOwned(
-            node, key, id, effective, maxCap, accumulated, emptyShape);
-        assert insertedRoot == inserted && inserted.key == key;
-        assert inserted.items[0].baseScore + scoreOffset == effective;
-        result := insertedRoot;
+        result := new QueryNode(key, id, effective - accumulated, maxCap);
         return;
       }
+      this.Push(node);
       if key == node.key {
         this.InsertAtExistingKey(node, id, effective, maxCap, accumulated);
       } else if key < node.key {
-        if node.left == null && node.right == null &&
-            ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority {
-          ghost var leafShape := QueryBranch(node, QueryEmpty, QueryEmpty);
-          var insertedRoot, inserted, resultShape, scoreOffset :=
-            this.AddNewKeyNoRotationOwned(
-              node, key, id, effective, maxCap, accumulated, leafShape);
-          assert insertedRoot == node;
-          result := insertedRoot;
-          return;
-        }
-        if node.left == null &&
-            ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority {
-          var inserted := this.InsertNewLeftWithoutRotation(
-            node, key, id, effective, maxCap, accumulated + node.add);
-          result := node;
-          return;
-        }
-        node.left := this.AddAt(node.left, key, id, effective, maxCap, accumulated + node.add);
+        node.left := this.AddAtUncheckedRecursiveFallback(
+          node.left, key, id, effective, maxCap, accumulated + node.add);
         if node.left.priority > node.priority {
-          this.Push(node);
-          var pivot := node.left;
-          this.Push(pivot);
           result := this.RotateRight(node);
           return;
         }
       } else {
-        if node.left == null && node.right == null &&
-            ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority {
-          ghost var leafShape := QueryBranch(node, QueryEmpty, QueryEmpty);
-          var insertedRoot, inserted, resultShape, scoreOffset :=
-            this.AddNewKeyNoRotationOwned(
-              node, key, id, effective, maxCap, accumulated, leafShape);
-          assert insertedRoot == node;
-          result := insertedRoot;
-          return;
-        }
-        if node.right == null &&
-            ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority {
-          var inserted := this.InsertNewRightWithoutRotation(
-            node, key, id, effective, maxCap, accumulated + node.add);
-          result := node;
-          return;
-        }
-        node.right := this.AddAt(node.right, key, id, effective, maxCap, accumulated + node.add);
+        node.right := this.AddAtUncheckedRecursiveFallback(
+          node.right, key, id, effective, maxCap, accumulated + node.add);
         if node.right.priority > node.priority {
-          this.Push(node);
-          var pivot := node.right;
-          this.Push(pivot);
           result := this.RotateLeft(node);
           return;
         }
       }
       this.Pull(node);
       result := node;
+    }
+
+    method AddAt(node: QueryNode?, key: int, id: int, effective: int, maxCap: int, accumulated: int) returns (result: QueryNode)
+      requires node == null ||
+        (node.BucketValid() && node.CacheValid() && node.count > 0 &&
+         node.left != node && node.right != node &&
+         (key == node.key || (node.left == null && node.right == null)))
+      ensures result.BucketValid() && result.CacheValid()
+      ensures node == null ==>
+        result.key == key && result.count == 1 &&
+        result.items[0] != null && result.items[0].id == id &&
+        result.items[0].baseScore + accumulated == effective &&
+        result.items[0].maxCap == maxCap &&
+        result.priority == ((key + 1) * 1103515245 + 12345) % 2147483647
+      ensures node != null && key == node.key ==>
+        result == node && node.count == old(node.count) + 1 &&
+        node.items[old(node.count)] != null &&
+        node.items[old(node.count)].id == id &&
+        node.items[old(node.count)].baseScore +
+          node.localAdd + node.add + accumulated == effective &&
+        node.items[old(node.count)].maxCap == maxCap
+      ensures (node != null && key < node.key && old(node.left) == null &&
+          old(node.right) == null) ==>
+        (if ((key + 1) * 1103515245 + 12345) % 2147483647 <= old(node.priority)
+         then result == node && node.left != null && node.left.key == key &&
+           node.left.count == 1 && node.left.BucketValid() && node.left.CacheValid() &&
+           node.left.items[0] != null && node.left.items[0].id == id &&
+           node.left.items[0].baseScore + old(node.add) + accumulated == effective &&
+           node.left.items[0].maxCap == maxCap
+         else result.key == key && result.priority > old(node.priority) &&
+           result.items[0] != null && result.items[0].id == id &&
+           result.items[0].baseScore + result.localAdd + result.add + accumulated == effective &&
+           result.items[0].maxCap == maxCap &&
+           result.left == null && result.right == node &&
+           node.left == null && node.right == null)
+      ensures (node != null && key > node.key && old(node.left) == null &&
+          old(node.right) == null) ==>
+        (if ((key + 1) * 1103515245 + 12345) % 2147483647 <= old(node.priority)
+         then result == node && node.right != null && node.right.key == key &&
+           node.right.count == 1 && node.right.BucketValid() && node.right.CacheValid() &&
+           node.right.items[0] != null && node.right.items[0].id == id &&
+           node.right.items[0].baseScore + old(node.add) + accumulated == effective &&
+           node.right.items[0].maxCap == maxCap
+         else result.key == key && result.priority > old(node.priority) &&
+           result.items[0] != null && result.items[0].id == id &&
+           result.items[0].baseScore + result.localAdd + result.add + accumulated == effective &&
+           result.items[0].maxCap == maxCap &&
+           result.left == node && result.right == null &&
+           node.left == null && node.right == null)
+      ensures (node != null && key < node.key && old(node.left) == null &&
+          old(node.right) == null &&
+          ((key + 1) * 1103515245 + 12345) % 2147483647 <= old(node.priority)) ==>
+        node.add == old(node.add)
+      ensures (node != null && key > node.key && old(node.left) == null &&
+          old(node.right) == null &&
+          ((key + 1) * 1103515245 + 12345) % 2147483647 <= old(node.priority)) ==>
+        node.add == old(node.add)
+      ensures (node != null && key < node.key && old(node.left) == null &&
+          old(node.right) == null &&
+          ((key + 1) * 1103515245 + 12345) % 2147483647 > old(node.priority)) ==>
+        node.BucketValid() && node.CacheValid() &&
+        node.priority == old(node.priority)
+      ensures (node != null && key > node.key && old(node.left) == null &&
+          old(node.right) == null &&
+          ((key + 1) * 1103515245 + 12345) % 2147483647 > old(node.priority)) ==>
+        node.BucketValid() && node.CacheValid() &&
+        node.priority == old(node.priority)
+      modifies node,
+        set items: array<QueryEntry?> | node != null && items == node.items :: items
+    {
+      if node == null {
+        result := new QueryNode(key, id, effective - accumulated, maxCap);
+        return;
+      }
+      if key == node.key {
+        this.InsertAtExistingKey(node, id, effective, maxCap, accumulated);
+        result := node;
+      } else if node.left == null && node.right == null {
+        if ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority {
+          var inserted: QueryNode;
+          if key < node.key {
+            inserted := this.InsertNewLeftWithoutRotation(
+              node, key, id, effective, maxCap, accumulated + node.add);
+          } else {
+            inserted := this.InsertNewRightWithoutRotation(
+              node, key, id, effective, maxCap, accumulated + node.add);
+          }
+          assert inserted.key == key && inserted.items[0].id == id;
+          result := node;
+        } else {
+          result := this.AddAtLeafWithRotation(
+            node, key, id, effective - accumulated, maxCap);
+        }
+      } else {
+        result := this.AddAtUncheckedRecursiveFallback(
+          node, key, id, effective, maxCap, accumulated);
+      }
     }
 
     method AddAtLeafWithRotation(node: QueryNode, key: int, id: int,
@@ -1483,7 +1547,8 @@ module FastQueriesTreap {
             this.root, key, id, effective, maxCap, this.root.add);
         }
       } else {
-        this.root := this.AddAt(this.root, key, id, effective, maxCap, 0);
+        this.root := this.AddAtUncheckedRecursiveFallback(
+          this.root, key, id, effective, maxCap, 0);
       }
     }
 
