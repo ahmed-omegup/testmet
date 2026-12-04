@@ -399,6 +399,53 @@ module FastQueriesTreap {
       ShapeHeapPriorityBound(right, bound);
   }
 
+  ghost function ShapeSplitLow(shape: QueryShape, key: int): QueryShape
+    decreases shape
+  {
+    match shape
+    case QueryEmpty => QueryEmpty
+    case QueryBranch(node, left, right) =>
+      if key < node.key then ShapeSplitLow(left, key)
+      else QueryBranch(node, left, ShapeSplitLow(right, key))
+  }
+
+  ghost function ShapeSplitHigh(shape: QueryShape, key: int): QueryShape
+    decreases shape
+  {
+    match shape
+    case QueryEmpty => QueryEmpty
+    case QueryBranch(node, left, right) =>
+      if key < node.key then QueryBranch(node, ShapeSplitHigh(left, key), right)
+      else ShapeSplitHigh(right, key)
+  }
+
+  lemma {:isolate_assertions} ShapeSplitProperties(shape: QueryShape, key: int)
+    requires ShapeOrdered(shape) && ShapeOwned(shape)
+    requires ShapeHeapOrdered(shape)
+    ensures ShapeNodes(ShapeSplitLow(shape, key)) ==
+      (set n: QueryNode | n in ShapeNodes(shape) && n.key <= key)
+    ensures ShapeNodes(ShapeSplitHigh(shape, key)) ==
+      (set n: QueryNode | n in ShapeNodes(shape) && key < n.key)
+    ensures ShapeOrdered(ShapeSplitLow(shape, key)) &&
+      ShapeOrdered(ShapeSplitHigh(shape, key))
+    ensures ShapeOwned(ShapeSplitLow(shape, key)) &&
+      ShapeOwned(ShapeSplitHigh(shape, key))
+    ensures ShapeHeapOrdered(ShapeSplitLow(shape, key)) &&
+      ShapeHeapOrdered(ShapeSplitHigh(shape, key))
+    decreases shape
+  {
+    match shape
+    case QueryEmpty =>
+    case QueryBranch(node, left, right) =>
+      if key < node.key {
+        ShapeSplitProperties(left, key);
+        ShapeHeapPriorityBound(left, node.priority);
+      } else {
+        ShapeSplitProperties(right, key);
+        ShapeHeapPriorityBound(right, node.priority);
+      }
+  }
+
   lemma ShapeHeapRotateRight(shape: QueryShape)
     requires shape.QueryBranch? && shape.left.QueryBranch?
     requires ShapeHeapOrdered(shape.left) && ShapeHeapOrdered(shape.right)
@@ -1840,20 +1887,164 @@ module FastQueriesTreap {
       resultShape := newShape;
     }
 
-    method {:verify false} Split(node: QueryNode?, key: int) returns (low: QueryNode?, high: QueryNode?) {
-      if node == null { low, high := null, null; return; }
-      this.Push(node);
-      if key < node.key {
-        var leftLow, leftHigh := this.Split(node.left, key);
-        node.left := leftHigh;
-        this.Pull(node);
-        low, high := leftLow, node;
+    method {:isolate_assertions} SplitOwned(node: QueryNode?, key: int, ghost shape: QueryShape)
+        returns (low: QueryNode?, high: QueryNode?, ghost lowShape: QueryShape,
+          ghost highShape: QueryShape)
+      requires ShapeRoot(shape) == node
+      requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeOwned(shape)
+      requires ShapeBucketsValid(shape) && ShapeHeapOrdered(shape)
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+      modifies ShapeNodes(shape)
+      ensures lowShape == ShapeSplitLow(shape, key)
+      ensures highShape == ShapeSplitHigh(shape, key)
+      ensures ShapeRoot(lowShape) == low && ShapeRoot(highShape) == high
+      ensures ShapeValid(lowShape) && ShapeValid(highShape)
+      ensures ShapeOrdered(lowShape) && ShapeOrdered(highShape)
+      ensures ShapeOwned(lowShape) && ShapeOwned(highShape)
+      ensures ShapeBucketsValid(lowShape) && ShapeBucketsValid(highShape)
+      ensures ShapeOwned(shape) && ShapeBucketsValid(shape)
+      ensures ShapeArrays(shape) == old(ShapeArrays(shape))
+      ensures ShapeHeapOrdered(lowShape) && ShapeHeapOrdered(highShape)
+      ensures ShapeNodes(lowShape) ==
+        (set n: QueryNode | n in ShapeNodes(shape) && n.key <= key)
+      ensures ShapeNodes(highShape) ==
+        (set n: QueryNode | n in ShapeNodes(shape) && key < n.key)
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) ==>
+        n.items == old(n.items) && n.count == old(n.count) &&
+        n.items[..n.count] == old(n.items[..n.count])
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) ==> n.priority == old(n.priority)
+      ensures forall n: QueryNode :: n in ShapeNodes(lowShape) ==>
+        ShapeAccumulatedAdd(lowShape, n.key) == old(ShapeAccumulatedAdd(shape, n.key))
+      ensures forall n: QueryNode :: n in ShapeNodes(highShape) ==>
+        ShapeAccumulatedAdd(highShape, n.key) == old(ShapeAccumulatedAdd(shape, n.key))
+      decreases shape
+    {
+      ShapeSplitProperties(shape, key);
+      if node == null {
+        ShapeRootNullIsEmpty(shape);
+        low, high := null, null;
+        lowShape, highShape := QueryEmpty, QueryEmpty;
       } else {
-        var rightLow, rightHigh := this.Split(node.right, key);
-        node.right := rightLow;
-        this.Pull(node);
-        low, high := node, rightHigh;
+        assert shape.QueryBranch? && shape.node == node;
+        this.PushOwned(node, shape);
+        assert forall n: QueryNode :: n in ShapeNodes(shape) ==>
+          ShapeAccumulatedAdd(shape, n.key) == old(ShapeAccumulatedAdd(shape, n.key));
+        if key < node.key {
+          ShapeHeapPriorityBound(shape.left, node.priority);
+          label BeforeSplitLeft:
+          var leftLow, leftHigh, leftLowShape, leftHighShape :=
+            this.SplitOwned(node.left, key, shape.left);
+          label AfterSplitLeft:
+          node.left := leftHigh;
+          this.Pull(node);
+          ShapeHeapOrderedFramed@AfterSplitLeft(leftLowShape);
+          ShapeHeapOrderedFramed@AfterSplitLeft(leftHighShape);
+          ShapeHeapOrderedFramed@BeforeSplitLeft(shape.right);
+          assert ShapeBucketsValid(leftLowShape) && ShapeBucketsValid(leftHighShape);
+          assert ShapeBucketsValid(shape.right) && node.BucketValid();
+          assert leftHighShape.QueryBranch? ==> leftHighShape.node in ShapeNodes(shape.left);
+          assert leftHighShape.QueryBranch? ==> leftHighShape.node.priority <= node.priority;
+          low, high := leftLow, node;
+          lowShape := leftLowShape;
+          highShape := QueryBranch(node, leftHighShape, shape.right);
+          assert ShapeHeapOrdered(highShape);
+          assert ShapeBucketsValid(highShape);
+          forall n: QueryNode | n in ShapeNodes(lowShape)
+            ensures ShapeAccumulatedAdd(lowShape, n.key) ==
+              old@BeforeSplitLeft(ShapeAccumulatedAdd(shape, n.key))
+          {
+            ShapeAccumulatedAddFramed@AfterSplitLeft(lowShape, n.key);
+            assert n in ShapeNodes(shape.left) && n.key < node.key;
+          }
+          forall n: QueryNode | n in ShapeNodes(highShape)
+            ensures ShapeAccumulatedAdd(highShape, n.key) ==
+              old@BeforeSplitLeft(ShapeAccumulatedAdd(shape, n.key))
+          {
+            ShapeAccumulatedAddFramed@AfterSplitLeft(leftHighShape, n.key);
+            ShapeAccumulatedAddFramed@BeforeSplitLeft(shape.right, n.key);
+            if n in ShapeNodes(leftHighShape) {
+              assert n in ShapeNodes(shape.left) && n.key < node.key;
+            } else if n in ShapeNodes(shape.right) {
+              assert node.key < n.key;
+            }
+          }
+        } else {
+          ShapeHeapPriorityBound(shape.right, node.priority);
+          label BeforeSplitRight:
+          var rightLow, rightHigh, rightLowShape, rightHighShape :=
+            this.SplitOwned(node.right, key, shape.right);
+          label AfterSplitRight:
+          node.right := rightLow;
+          this.Pull(node);
+          ShapeHeapOrderedFramed@AfterSplitRight(rightLowShape);
+          ShapeHeapOrderedFramed@AfterSplitRight(rightHighShape);
+          ShapeHeapOrderedFramed@BeforeSplitRight(shape.left);
+          assert ShapeBucketsValid(rightLowShape) && ShapeBucketsValid(rightHighShape);
+          assert ShapeBucketsValid(shape.left) && node.BucketValid();
+          assert rightLowShape.QueryBranch? ==> rightLowShape.node in ShapeNodes(shape.right);
+          assert rightLowShape.QueryBranch? ==> rightLowShape.node.priority <= node.priority;
+          low, high := node, rightHigh;
+          lowShape := QueryBranch(node, shape.left, rightLowShape);
+          highShape := rightHighShape;
+          assert ShapeHeapOrdered(lowShape);
+          assert ShapeBucketsValid(lowShape);
+          forall n: QueryNode | n in ShapeNodes(highShape)
+            ensures ShapeAccumulatedAdd(highShape, n.key) ==
+              old@BeforeSplitRight(ShapeAccumulatedAdd(shape, n.key))
+          {
+            ShapeAccumulatedAddFramed@AfterSplitRight(highShape, n.key);
+            assert n in ShapeNodes(shape.right) && node.key < n.key;
+          }
+          forall n: QueryNode | n in ShapeNodes(lowShape)
+            ensures ShapeAccumulatedAdd(lowShape, n.key) ==
+              old@BeforeSplitRight(ShapeAccumulatedAdd(shape, n.key))
+          {
+            ShapeAccumulatedAddFramed@AfterSplitRight(rightLowShape, n.key);
+            ShapeAccumulatedAddFramed@BeforeSplitRight(shape.left, n.key);
+            if n in ShapeNodes(rightLowShape) {
+              assert n in ShapeNodes(shape.right) && node.key < n.key;
+            } else if n in ShapeNodes(shape.left) {
+              assert n.key < node.key;
+            }
+          }
+        }
       }
+    }
+
+    method Split(node: QueryNode?, key: int, ghost shape: QueryShape := QueryEmpty)
+        returns (low: QueryNode?, high: QueryNode?)
+      requires ShapeRoot(shape) == node
+      requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeOwned(shape)
+      requires ShapeBucketsValid(shape) && ShapeHeapOrdered(shape)
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+      modifies ShapeNodes(shape)
+      ensures ShapeRoot(ShapeSplitLow(shape, key)) == low
+      ensures ShapeRoot(ShapeSplitHigh(shape, key)) == high
+      ensures ShapeValid(ShapeSplitLow(shape, key)) && ShapeValid(ShapeSplitHigh(shape, key))
+      ensures ShapeOrdered(ShapeSplitLow(shape, key)) && ShapeOrdered(ShapeSplitHigh(shape, key))
+      ensures ShapeOwned(ShapeSplitLow(shape, key)) && ShapeOwned(ShapeSplitHigh(shape, key))
+      ensures ShapeBucketsValid(ShapeSplitLow(shape, key)) &&
+        ShapeBucketsValid(ShapeSplitHigh(shape, key))
+      ensures ShapeOwned(shape) && ShapeBucketsValid(shape)
+      ensures ShapeArrays(shape) == old(ShapeArrays(shape))
+      ensures ShapeHeapOrdered(ShapeSplitLow(shape, key)) &&
+        ShapeHeapOrdered(ShapeSplitHigh(shape, key))
+      ensures ShapeNodes(ShapeSplitLow(shape, key)) ==
+        (set n: QueryNode | n in ShapeNodes(shape) && n.key <= key)
+      ensures ShapeNodes(ShapeSplitHigh(shape, key)) ==
+        (set n: QueryNode | n in ShapeNodes(shape) && key < n.key)
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) ==>
+        n.items == old(n.items) && n.count == old(n.count) &&
+        n.items[..n.count] == old(n.items[..n.count]) && n.priority == old(n.priority)
+      ensures forall n: QueryNode :: n in ShapeNodes(ShapeSplitLow(shape, key)) ==>
+        ShapeAccumulatedAdd(ShapeSplitLow(shape, key), n.key) ==
+          old(ShapeAccumulatedAdd(shape, n.key))
+      ensures forall n: QueryNode :: n in ShapeNodes(ShapeSplitHigh(shape, key)) ==>
+        ShapeAccumulatedAdd(ShapeSplitHigh(shape, key), n.key) ==
+          old(ShapeAccumulatedAdd(shape, n.key))
+    {
+      var lowRoot, highRoot, lowShape, highShape := this.SplitOwned(node, key, shape);
+      low, high := lowRoot, highRoot;
     }
 
     method {:verify false} Merge(left: QueryNode?, right: QueryNode?) returns (result: QueryNode?) {

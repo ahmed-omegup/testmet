@@ -136,8 +136,13 @@ implementation is claimed. No percentage is inferred from verifier counts.
    unchecked recursive insertion fallback has been removed. `ApplySubtreeAddOwned`
    proves that a whole-subtree lazy increment preserves the shape, bucket and
    conditional heap invariants while shifting accumulated scores by the delta.
-   It is a building block for range updates, not yet connected to `Split`,
-   `Merge` or the public range-update method.
+   `Split` now uses a verified recursive shape-witness implementation. It
+   partitions nodes at the requested key, preserves bucket entries, ownership,
+   caches and heap order, and preserves each existing key's accumulated score.
+   Its verified callers must supply the original valid heap shape; the unchecked
+   range-update caller has not established that precondition. `Merge` and the
+   public range-update method remain unchecked, and the subtree-add primitive
+   is not yet connected to them.
    `InsertNewLeftWithoutRotation` proves attachment
    of a fresh left leaf when its key is smaller and its deterministic priority
    does not exceed the parent's; it preserves the parent's bucket and recomputes
@@ -168,13 +173,9 @@ implementation is claimed. No percentage is inferred from verifier counts.
    helper, updates the ancestor cache and preserves accumulated lazy-score
    accounting. Focused callers exercise the supported cases. Other deeper
    rotations, and cases where the new priority exceeds a non-leaf ancestor,
-   remain unsupported by this older restricted entry point. The lower-level `AddAt`
-   remains verified under deliberately narrow preconditions: an empty node,
-   an existing key, or a valid singleton leaf. The unchecked
-   `AddAtUncheckedRecursiveFallback` retains the general runtime behavior and
-   is used by public `Add` outside its verified precondition; this fallback is
-   not proved. `QueriesTreap.dfy` still contains eight `{:verify false}`
-   methods, so this extension has not yet reduced the suppression count.
+   remain unsupported by this older restricted entry point. The newer general
+   `AddAt` path requires the shape witness described above.
+   `QueriesTreap.dfy` still contains six `{:verify false}` methods.
    Before the general recursive insertion proof, the included query-treap smoke
    verification passed with Dafny 4.11.0 using a 2 GB container, two cores and a
    60-second per-batch limit. The current combined run exceeds the runner's
@@ -224,7 +225,7 @@ implementation is claimed. No percentage is inferred from verifier counts.
    right-subtree skip under the separate ordered-tree predicate. Shape ownership
    implies the alias preconditions for `Push`. Prove these shape and ordering
    properties are established and preserved by the actual tree operations,
-   along with lazy range updates, split/merge and scratch growth. Prove the
+   along with lazy range updates, merge and scratch growth. Prove the
    collector returns exactly all matching queries.
    Gate: operations refine an unoptimized query model for every valid state.
 

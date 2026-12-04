@@ -316,6 +316,56 @@ module FastQueriesTreapSmoke {
     assert ShapeRoot(updated) == root && ShapeHeapOrdered(updated);
   }
 
+  method VerifySplit(tree: QueriesTreap, node: QueryNode?, key: int, ghost shape: QueryShape)
+    requires ShapeRoot(shape) == node
+    requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeOwned(shape)
+    requires ShapeBucketsValid(shape) && ShapeHeapOrdered(shape)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+    modifies ShapeNodes(shape)
+  {
+    var low, high := tree.Split(node, key, shape);
+    ghost var lowShape := ShapeSplitLow(shape, key);
+    ghost var highShape := ShapeSplitHigh(shape, key);
+    assert ShapeRoot(lowShape) == low && ShapeRoot(highShape) == high;
+    assert ShapeValid(lowShape) && ShapeValid(highShape);
+    assert ShapeHeapOrdered(lowShape) && ShapeHeapOrdered(highShape);
+    assert ShapeNodes(lowShape) * ShapeNodes(highShape) == {};
+    assert ShapeNodes(lowShape) + ShapeNodes(highShape) == ShapeNodes(shape);
+    assert forall n: QueryNode :: n in ShapeNodes(lowShape) ==>
+      ShapeAccumulatedAdd(lowShape, n.key) == old(ShapeAccumulatedAdd(shape, n.key));
+    assert forall n: QueryNode :: n in ShapeNodes(highShape) ==>
+      ShapeAccumulatedAdd(highShape, n.key) == old(ShapeAccumulatedAdd(shape, n.key));
+  }
+
+  method {:verify false} CheckSplitRuntime(key: int) {
+    var tree := new QueriesTreap(0);
+    var root := new QueryNode(10, 1, 4, 20);
+    var left := new QueryNode(5, 2, 9, 20);
+    var right := new QueryNode(20, 3, -2, 20);
+    root.priority, left.priority, right.priority := 10, 5, 4;
+    root.add, root.localAdd := 3, 1;
+    left.add, left.localAdd := -4, 2;
+    right.add, right.localAdd := 6, -2;
+    root.left, root.right := left, right;
+    tree.Pull(left);
+    tree.Pull(right);
+    tree.Pull(root);
+    ghost var shape := QueryBranch(root, QueryBranch(left, QueryEmpty, QueryEmpty),
+      QueryBranch(right, QueryEmpty, QueryEmpty));
+    var low, high := tree.Split(root, key, shape);
+    expect (low == null) == (key < 5);
+    expect (high == null) == (key >= 20);
+    tree.root := if key >= 5 then low else high;
+    var leftOffset := tree.AccumulatedAddAtKey(5);
+    expect leftOffset == 1;
+    tree.root := if key >= 10 then low else high;
+    var rootOffset := tree.AccumulatedAddAtKey(10);
+    expect rootOffset == 4;
+    tree.root := if key >= 20 then low else high;
+    var rightOffset := tree.AccumulatedAddAtKey(20);
+    expect rightOffset == 7;
+  }
+
   method VerifySameKeyInsertion()
   {
     var tree := new QueriesTreap(0);
@@ -954,6 +1004,10 @@ module FastQueriesTreapSmoke {
   method {:verify false} Main() {
     VerifySameKeyInsertion();
     VerifyGeneralOwnedInsertion();
+    CheckSplitRuntime(0);
+    CheckSplitRuntime(7);
+    CheckSplitRuntime(10);
+    CheckSplitRuntime(20);
     var generalAddAtTree := new QueriesTreap(0);
     var generalRoot := new QueryNode(10, 201, 4, 20);
     var generalChild := new QueryNode(5, 202, 9, 20);
