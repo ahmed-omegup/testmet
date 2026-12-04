@@ -146,6 +146,85 @@ module FastQueriesTreapSmoke {
     assert grandchild.CacheValid();
   }
 
+  method VerifyOwnedRightRotation(tree: QueriesTreap, node: QueryNode,
+      ghost shape: QueryShape, key: int)
+    requires shape.QueryBranch? && shape.node == node && shape.left.QueryBranch?
+    requires node.left == ShapeRoot(shape.left) && node.right == ShapeRoot(shape.right)
+    requires node !in ShapeNodes(shape.left) && node !in ShapeNodes(shape.right)
+    requires ShapeNodes(shape.left) * ShapeNodes(shape.right) == {}
+    requires ShapeValid(shape.left) && ShapeValid(shape.right)
+    requires ShapeOrdered(shape) && ShapeOwned(shape) && ShapeBucketsValid(shape)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+    requires node.add == 0 && shape.left.node.add == 0
+    requires shape.left.node.priority > node.priority
+    modifies node, node.left
+  {
+    ghost var before := ShapeAccumulatedAdd(shape, key);
+    ghost var nodes := ShapeNodes(shape);
+    var root, rotated := tree.RotateRightOwned(node, shape);
+    assert ShapeRoot(rotated) == root && ShapeNodes(rotated) == nodes;
+    assert ShapeValid(rotated) && ShapeOrdered(rotated);
+    assert ShapeOwned(rotated) && ShapeBucketsValid(rotated);
+    assert ShapeAccumulatedAdd(rotated, key) == before;
+  }
+
+  method VerifyOwnedLeftRotation(tree: QueriesTreap, node: QueryNode,
+      ghost shape: QueryShape, key: int)
+    requires shape.QueryBranch? && shape.node == node && shape.right.QueryBranch?
+    requires node.left == ShapeRoot(shape.left) && node.right == ShapeRoot(shape.right)
+    requires node !in ShapeNodes(shape.left) && node !in ShapeNodes(shape.right)
+    requires ShapeNodes(shape.left) * ShapeNodes(shape.right) == {}
+    requires ShapeValid(shape.left) && ShapeValid(shape.right)
+    requires ShapeOrdered(shape) && ShapeOwned(shape) && ShapeBucketsValid(shape)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+    requires node.add == 0 && shape.right.node.add == 0
+    requires shape.right.node.priority > node.priority
+    modifies node, node.right
+  {
+    ghost var before := ShapeAccumulatedAdd(shape, key);
+    ghost var nodes := ShapeNodes(shape);
+    var root, rotated := tree.RotateLeftOwned(node, shape);
+    assert ShapeRoot(rotated) == root && ShapeNodes(rotated) == nodes;
+    assert ShapeValid(rotated) && ShapeOrdered(rotated);
+    assert ShapeOwned(rotated) && ShapeBucketsValid(rotated);
+    assert ShapeAccumulatedAdd(rotated, key) == before;
+  }
+
+  method {:isolate_assertions} VerifyGeneralOwnedInsertion()
+  {
+    var tree := new QueriesTreap(0);
+    ghost var shape := QueryEmpty;
+    var first, count1, shape1 := tree.AddOwned(3, 10, 4, 8, shape);
+    assert count1 == 0 && first.items[0].id == 10;
+    ghost var firstEntry := first.items[0];
+    ghost var firstOffset := ShapeAccumulatedAdd(shape1, 3);
+
+    var second, count2, shape2 := tree.AddOwned(1, 11, 30, 15, shape1);
+    assert count2 == 0 && second.items[0].id == 11;
+    assert first.items[0] == firstEntry;
+    assert ShapeAccumulatedAdd(shape2, 3) == firstOffset;
+    ghost var secondEntry := second.items[0];
+    ghost var secondOffset := ShapeAccumulatedAdd(shape2, 1);
+
+    var third, count3, shape3 := tree.AddOwned(0, 12, 6, 20, shape2);
+    assert count3 == 0 && third.items[0].id == 12;
+    assert first.key == 3 && second.key == 1 && third.key == 0;
+    assert first in ShapeNodes(shape2) && second in ShapeNodes(shape2);
+    assert first != third && second != third;
+    assert ShapeAccumulatedAdd(shape3, 3) == firstOffset;
+    assert ShapeAccumulatedAdd(shape3, 1) == secondOffset;
+    assert firstEntry.baseScore + ShapeAccumulatedAdd(shape3, 3) == 4;
+    assert secondEntry.baseScore + ShapeAccumulatedAdd(shape3, 1) == 30;
+    assert third.items[0].baseScore + ShapeAccumulatedAdd(shape3, 0) == 6;
+
+    var fourth, count4, shape4 := tree.AddOwned(1, 13, 40, 25, shape3);
+    assert fourth.items[count4].baseScore + ShapeAccumulatedAdd(shape4, 1) == 40;
+    expect tree.root.key == 0;
+    expect fourth == second && fourth.count == 2;
+    expect first.items[0].id == 10 && second.items[0].id == 11;
+    expect second.items[1].id == 13 && third.items[0].id == 12;
+  }
+
   method VerifySameKeyInsertion()
   {
     var tree := new QueriesTreap(0);
@@ -783,6 +862,33 @@ module FastQueriesTreapSmoke {
 
   method {:verify false} Main() {
     VerifySameKeyInsertion();
+    VerifyGeneralOwnedInsertion();
+    var pendingTree := new QueriesTreap(0);
+    var pendingRoot := new QueryNode(10, 100, 4, 20);
+    var pendingLeft := new QueryNode(5, 101, 9, 20);
+    var pendingRight := new QueryNode(20, 102, -2, 20);
+    pendingRoot.left, pendingRoot.right := pendingLeft, pendingRight;
+    pendingRoot.priority, pendingLeft.priority, pendingRight.priority := 1, 2, 0;
+    pendingRoot.add, pendingRoot.localAdd := 3, -1;
+    pendingLeft.add, pendingLeft.localAdd := -4, 1;
+    pendingRight.add, pendingRight.localAdd := 6, -2;
+    pendingTree.Pull(pendingLeft);
+    pendingTree.Pull(pendingRight);
+    pendingTree.Pull(pendingRoot);
+    pendingTree.root := pendingRoot;
+    ghost var pendingShape := QueryBranch(pendingRoot,
+      QueryBranch(pendingLeft, QueryEmpty, QueryEmpty),
+      QueryBranch(pendingRight, QueryEmpty, QueryEmpty));
+    var pendingTarget, _, _ := pendingTree.AddOwned(3, 103, 30, 20, pendingShape);
+    expect pendingTree.root == pendingTarget && pendingTarget.key == 3;
+    var pendingRootOffset := pendingTree.AccumulatedAddAtKey(10);
+    var pendingLeftOffset := pendingTree.AccumulatedAddAtKey(5);
+    var pendingRightOffset := pendingTree.AccumulatedAddAtKey(20);
+    var pendingTargetOffset := pendingTree.AccumulatedAddAtKey(3);
+    expect pendingRoot.items[0].baseScore + pendingRootOffset == 6;
+    expect pendingLeft.items[0].baseScore + pendingLeftOffset == 9;
+    expect pendingRight.items[0].baseScore + pendingRightOffset == 5;
+    expect pendingTarget.items[0].baseScore + pendingTargetOffset == 30;
     VerifyNewLeftInsertionWithoutRotation();
     VerifyNewRightInsertionWithoutRotation();
     VerifyTwoLevelNoRotationInsertion();

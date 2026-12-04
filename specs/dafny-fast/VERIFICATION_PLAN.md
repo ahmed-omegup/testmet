@@ -109,8 +109,17 @@ implementation is claimed. No percentage is inferred from verifier counts.
    and keys whose first search step enters an existing child. The latter
    includes all existing keys, but not every absent key: pushing into an empty
    child changes that absent key's path offset. A two-state framing lemma and
-   a verified multi-level caller support this contract. This helper is not yet
-   connected to general insertion.
+   a verified multi-level caller support this contract. `AddAtRecursiveOwned`
+   composes shape-aware push, arbitrary-depth recursion and arbitrary-subtree
+   rotations in both directions. Its verified contract preserves shape,
+   ordering, bucket ownership, cache and bucket validity, existing bucket
+   entries, existing-node priorities and existing-key score offsets; it specifies
+   exact node-set growth and the new entry's effective score. `AddOwned` exposes this on a tree with
+   a caller-provided ghost shape, and a verified caller composes insertions.
+   Rotation accepts a stale parent cache and restores it without an extra pull.
+   The contract does not yet establish a treap heap-priority invariant.
+   This alternative is not connected to production `Add` or other mutations,
+   which must maintain the shape witness before the fallback can be removed.
    `InsertNewLeftWithoutRotation` proves attachment
    of a fresh left leaf when its key is smaller and its deterministic priority
    does not exceed the parent's; it preserves the parent's bucket and recomputes
@@ -141,15 +150,18 @@ implementation is claimed. No percentage is inferred from verifier counts.
    helper, updates the ancestor cache and preserves accumulated lazy-score
    accounting. Focused callers exercise the supported cases. Other deeper
    rotations, and cases where the new priority exceeds a non-leaf ancestor,
-   remain unsupported by this verified entry point. The lower-level `AddAt`
+   remain unsupported by this older restricted entry point. The lower-level `AddAt`
    remains verified under deliberately narrow preconditions: an empty node,
    an existing key, or a valid singleton leaf. The unchecked
    `AddAtUncheckedRecursiveFallback` retains the general runtime behavior and
    is used by public `Add` outside its verified precondition; this fallback is
    not proved. `QueriesTreap.dfy` still contains eight `{:verify false}`
    methods, so this extension has not yet reduced the suppression count.
-   The included query-treap smoke verification passes with Dafny 4.11.0 using
-   a 2 GB container, two cores and a 60-second per-batch limit. Grouping the
+   Before the general recursive insertion proof, the included query-treap smoke
+   verification passed with Dafny 4.11.0 using a 2 GB container, two cores and a
+   60-second per-batch limit. The current combined run exceeds the runner's
+   120-second limit; the new insertion, its dependencies and focused callers
+   have been verified separately. Grouping the
    insertion and smoke assertions avoids the overhead of isolating each one;
    `AddExistingKeyOwned` still uses isolated assertions.
    `RotateLeft` and `RotateRight`
