@@ -104,7 +104,14 @@ implementation is claimed. No percentage is inferred from verifier counts.
    exact cache recomputation. `Pull` proves exact local recomputation of
    subtree caches; `Push` proves preservation of the parent and immediate
    children's valid caches and effective bucket scores under explicit
-   non-aliasing conditions. `InsertNewLeftWithoutRotation` proves attachment
+   non-aliasing conditions. `PushOwned` lifts this to a whole valid, ordered,
+   bucket-owned shape and preserves accumulated lazy offsets for the root key
+   and keys whose first search step enters an existing child. The latter
+   includes all existing keys, but not every absent key: pushing into an empty
+   child changes that absent key's path offset. A two-state framing lemma and
+   a verified multi-level caller support this contract. This helper is not yet
+   connected to general insertion.
+   `InsertNewLeftWithoutRotation` proves attachment
    of a fresh left leaf when its key is smaller and its deterministic priority
    does not exceed the parent's; it preserves the parent's bucket and recomputes
    exact caches while incorporating the inherited lazy offset. It does not yet

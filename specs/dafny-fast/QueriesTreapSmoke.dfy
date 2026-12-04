@@ -116,6 +116,36 @@ module FastQueriesTreapSmoke {
     assert grandchild.CacheValid() && grandchild.add == 0;
   }
 
+  method VerifyOwnedPush(tree: QueriesTreap, root: QueryNode, left: QueryNode,
+      right: QueryNode, grandchild: QueryNode, ghost shape: QueryShape)
+    requires shape == QueryBranch(root,
+      QueryBranch(left, QueryBranch(grandchild, QueryEmpty, QueryEmpty), QueryEmpty),
+      QueryBranch(right, QueryEmpty, QueryEmpty))
+    requires ShapeValid(shape) && ShapeOwned(shape) && ShapeOrdered(shape)
+    requires ShapeBucketsValid(shape)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+    requires root.add == 3 && root.localAdd == 0
+    requires left.add == -4 && right.add == 6 && grandchild.add == 5
+    requires grandchild.BucketValid() && grandchild.count > 0
+    requires grandchild.items[0].baseScore == 30
+    requires grandchild.localAdd == 0
+    modifies root, left, right
+  {
+    ghost var before := ShapeAccumulatedAdd(shape, grandchild.key);
+    tree.PushOwned(root, shape);
+    assert ShapeValid(shape) && ShapeOwned(shape) && ShapeOrdered(shape);
+    assert ShapeBucketsValid(shape);
+    assert grandchild.key < root.key;
+    assert ShapeAccumulatedAdd(shape, grandchild.key) == before;
+    assert root.add == 0 && root.localAdd == 3;
+    assert left.add == -1 && right.add == 9 && grandchild.add == 5;
+    assert grandchild.items[0].baseScore + grandchild.localAdd +
+      grandchild.add + left.add + root.add == 34;
+    assert root.CacheValid() && left.CacheValid() && right.CacheValid();
+    assert ShapeValid(shape.left.left);
+    assert grandchild.CacheValid();
+  }
+
   method VerifySameKeyInsertion()
   {
     var tree := new QueriesTreap(0);

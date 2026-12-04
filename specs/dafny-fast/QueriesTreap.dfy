@@ -130,6 +130,69 @@ module FastQueriesTreap {
         else ShapeAccumulatedAdd(right, key))
   }
 
+  twostate lemma ShapeAccumulatedAddFramed(shape: QueryShape, key: int)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> old(allocated(n))
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==>
+      n.add == old(n.add) && n.localAdd == old(n.localAdd)
+    ensures ShapeAccumulatedAdd(shape, key) == old(ShapeAccumulatedAdd(shape, key))
+    decreases shape
+  {
+    match shape
+    case QueryEmpty =>
+    case QueryBranch(node, left, right) =>
+      assert ShapeNodes(left) <= ShapeNodes(shape);
+      assert ShapeNodes(right) <= ShapeNodes(shape);
+      if key < node.key {
+        ShapeAccumulatedAddFramed(left, key);
+      } else if key > node.key {
+        ShapeAccumulatedAddFramed(right, key);
+      }
+  }
+
+  twostate lemma ShapePushPreservesAccumulatedAdd(shape: QueryShape, key: int)
+    requires shape.QueryBranch?
+    requires old(ShapeValid(shape))
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> old(allocated(n))
+    requires key == shape.node.key ||
+      (key < shape.node.key && shape.left.QueryBranch?) ||
+      (key > shape.node.key && shape.right.QueryBranch?)
+    requires shape.node.add == 0 &&
+      shape.node.localAdd == old(shape.node.localAdd + shape.node.add)
+    requires shape.left.QueryBranch? ==>
+      shape.left.node.add == old(shape.left.node.add + shape.node.add) &&
+      shape.left.node.localAdd == old(shape.left.node.localAdd)
+    requires shape.right.QueryBranch? ==>
+      shape.right.node.add == old(shape.right.node.add + shape.node.add) &&
+      shape.right.node.localAdd == old(shape.right.node.localAdd)
+    requires forall n: QueryNode ::
+      n in ShapeNodes(shape) &&
+      n != shape.node && n != ShapeRoot(shape.left) && n != ShapeRoot(shape.right) ==>
+        n.add == old(n.add) && n.localAdd == old(n.localAdd)
+    ensures ShapeAccumulatedAdd(shape, key) == old(ShapeAccumulatedAdd(shape, key))
+  {
+    if key < shape.node.key {
+      assert shape.left.QueryBranch?;
+      assert ShapeNodes(shape.left.left) <= ShapeNodes(shape);
+      assert ShapeNodes(shape.left.right) <= ShapeNodes(shape);
+      assert ShapeNodes(shape.left.left) * {shape.node, shape.left.node,
+        ShapeRoot(shape.right)} == {};
+      assert ShapeNodes(shape.left.right) * {shape.node, shape.left.node,
+        ShapeRoot(shape.right)} == {};
+      ShapeAccumulatedAddFramed(shape.left.left, key);
+      ShapeAccumulatedAddFramed(shape.left.right, key);
+    } else if key > shape.node.key {
+      assert shape.right.QueryBranch?;
+      assert ShapeNodes(shape.right.left) <= ShapeNodes(shape);
+      assert ShapeNodes(shape.right.right) <= ShapeNodes(shape);
+      assert ShapeNodes(shape.right.left) * {shape.node, ShapeRoot(shape.left),
+        shape.right.node} == {};
+      assert ShapeNodes(shape.right.right) * {shape.node, ShapeRoot(shape.left),
+        shape.right.node} == {};
+      ShapeAccumulatedAddFramed(shape.right.left, key);
+      ShapeAccumulatedAddFramed(shape.right.right, key);
+    }
+  }
+
   lemma ShapeAccumulatedAddSame(first: QueryShape, second: QueryShape, key: int)
     requires ShapeLinked(first) && ShapeLinked(second)
     requires ShapeRoot(first) == ShapeRoot(second)
@@ -754,6 +817,75 @@ module FastQueriesTreap {
         }
         node.localAdd := node.localAdd + node.add;
         node.add := 0;
+      }
+    }
+
+    method {:isolate_assertions} PushOwned(node: QueryNode, ghost shape: QueryShape)
+      requires ShapeRoot(shape) == node
+      requires ShapeValid(shape) && ShapeOwned(shape) && ShapeOrdered(shape)
+      requires ShapeBucketsValid(shape)
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+      modifies node, node.left, node.right
+      ensures ShapeValid(shape) && ShapeOwned(shape) && ShapeOrdered(shape)
+      ensures ShapeBucketsValid(shape)
+      ensures node.add == 0 && node.localAdd == old(node.localAdd + node.add)
+      ensures node.left == old(node.left) && node.right == old(node.right)
+      ensures node.priority == old(node.priority) && node.items == old(node.items)
+      ensures node.left != null ==>
+        node.left.add == old(node.left.add + node.add) &&
+        node.left.priority == old(node.left.priority) &&
+        node.left.localAdd == old(node.left.localAdd) &&
+        node.left.items == old(node.left.items)
+      ensures node.right != null ==>
+        node.right.add == old(node.right.add + node.add) &&
+        node.right.priority == old(node.right.priority) &&
+        node.right.localAdd == old(node.right.localAdd) &&
+        node.right.items == old(node.right.items)
+      ensures forall key: int ::
+        (key == node.key ||
+          (key < node.key && shape.left.QueryBranch?) ||
+          (key > node.key && shape.right.QueryBranch?)) ==>
+        ShapeAccumulatedAdd(shape, key) == old(ShapeAccumulatedAdd(shape, key))
+    {
+      ShapePushPreconditions(shape);
+      assert shape.QueryBranch? && shape.node == node;
+      ghost var left := shape.left;
+      ghost var right := shape.right;
+      if left.QueryBranch? {
+        assert ShapeValid(left) && ShapeOrdered(left);
+        assert ShapeValid(left.left) && ShapeValid(left.right);
+        assert ShapeOrdered(left.left) && ShapeOrdered(left.right);
+        assert ShapeNodes(left.left) * {node, left.node, node.right} == {};
+        assert ShapeNodes(left.right) * {node, left.node, node.right} == {};
+      }
+      if right.QueryBranch? {
+        assert ShapeValid(right) && ShapeOrdered(right);
+        assert ShapeValid(right.left) && ShapeValid(right.right);
+        assert ShapeOrdered(right.left) && ShapeOrdered(right.right);
+        assert ShapeNodes(right.left) * {node, node.left, right.node} == {};
+        assert ShapeNodes(right.right) * {node, node.left, right.node} == {};
+      }
+      this.Push(node);
+      if left.QueryBranch? {
+        assert ShapeValid(left.left) && ShapeValid(left.right);
+        assert ShapeOrdered(left.left) && ShapeOrdered(left.right);
+        assert ShapeValid(left) && ShapeOrdered(left);
+      }
+      if right.QueryBranch? {
+        assert ShapeValid(right.left) && ShapeValid(right.right);
+        assert ShapeOrdered(right.left) && ShapeOrdered(right.right);
+        assert ShapeValid(right) && ShapeOrdered(right);
+      }
+      assert forall n: QueryNode :: n in ShapeNodes(shape) ==> n.items == old(n.items);
+      assert ShapeOwned(shape);
+      assert ShapeBucketsValid(shape);
+      forall key: int |
+          key == node.key ||
+          (key < node.key && shape.left.QueryBranch?) ||
+          (key > node.key && shape.right.QueryBranch?)
+        ensures ShapeAccumulatedAdd(shape, key) == old(ShapeAccumulatedAdd(shape, key))
+      {
+        ShapePushPreservesAccumulatedAdd(shape, key);
       }
     }
 
