@@ -2204,6 +2204,146 @@ module FastQueriesTreap {
       }
     }
 
+    method {:isolate_assertions} MergeOwned(left: QueryNode?, right: QueryNode?,
+        ghost ls: QueryShape, ghost rs: QueryShape)
+        returns (root: QueryNode?, ghost joined: QueryShape)
+      requires ShapeRoot(ls) == left && ShapeRoot(rs) == right
+      requires ShapeValid(ls) && ShapeValid(rs)
+      requires ShapeOrdered(ls) && ShapeOrdered(rs)
+      requires ShapeOwned(ls) && ShapeOwned(rs)
+      requires ShapeBucketsValid(ls) && ShapeBucketsValid(rs)
+      requires ShapeHeapOrdered(ls) && ShapeHeapOrdered(rs)
+      requires ShapeNodes(ls) * ShapeNodes(rs) == {}
+      requires ShapeArrays(ls) * ShapeArrays(rs) == {}
+      requires forall a: QueryNode, b: QueryNode ::
+        (a in ShapeNodes(ls) && b in ShapeNodes(rs)) ==> a.key < b.key
+      requires forall n: QueryNode :: n in ShapeNodes(ls) ==> allocated(n)
+      requires forall n: QueryNode :: n in ShapeNodes(rs) ==> allocated(n)
+      modifies ShapeNodes(ls), ShapeNodes(rs)
+      decreases ls, rs
+      ensures ShapeRoot(joined) == root
+      ensures ShapeValid(joined) && ShapeOrdered(joined) && ShapeOwned(joined)
+      ensures ShapeBucketsValid(joined) && ShapeHeapOrdered(joined)
+      ensures ShapeNodes(joined) == ShapeNodes(ls) + ShapeNodes(rs)
+      ensures joined.QueryBranch? ==>
+        (ls.QueryBranch? && joined.node == ls.node) ||
+        (rs.QueryBranch? && joined.node == rs.node)
+      ensures forall n: QueryNode :: n in ShapeNodes(ls) + ShapeNodes(rs) ==>
+        n.items == old(n.items) && n.count == old(n.count) &&
+        n.items[..n.count] == old(n.items[..n.count]) && n.priority == old(n.priority)
+      ensures forall n: QueryNode :: n in ShapeNodes(ls) ==>
+        ShapeAccumulatedAdd(joined, n.key) == old(ShapeAccumulatedAdd(ls, n.key))
+      ensures forall n: QueryNode :: n in ShapeNodes(rs) ==>
+        ShapeAccumulatedAdd(joined, n.key) == old(ShapeAccumulatedAdd(rs, n.key))
+    {
+      if left == null {
+        assert ls.QueryEmpty?;
+        root, joined := right, rs;
+        return;
+      }
+      if right == null {
+        assert rs.QueryEmpty?;
+        root, joined := left, ls;
+        return;
+      }
+      assert ls.QueryBranch? && rs.QueryBranch?;
+      assert ls.node == left && rs.node == right;
+      this.PushMergeRootsOwned(left, right, ls, rs);
+      label AfterPush:
+      assert ShapeNodes(ls.left) <= ShapeNodes(ls) && ShapeNodes(ls.right) <= ShapeNodes(ls);
+      assert ShapeNodes(rs.left) <= ShapeNodes(rs) && ShapeNodes(rs.right) <= ShapeNodes(rs);
+      assert left.add == 0 && right.add == 0;
+      assert forall n: QueryNode :: n in ShapeNodes(ls) ==>
+        ShapeAccumulatedAdd(ls, n.key) == old(ShapeAccumulatedAdd(ls, n.key));
+      assert forall n: QueryNode :: n in ShapeNodes(rs) ==>
+        ShapeAccumulatedAdd(rs, n.key) == old(ShapeAccumulatedAdd(rs, n.key));
+      assert forall n: QueryNode :: n in ShapeNodes(ls.left) ==>
+        n.key < left.key && old(ShapeAccumulatedAdd(ls, n.key)) ==
+          ShapeAccumulatedAdd(ls.left, n.key);
+      assert forall n: QueryNode :: n in ShapeNodes(ls.right) ==>
+        left.key < n.key && old(ShapeAccumulatedAdd(ls, n.key)) ==
+          ShapeAccumulatedAdd(ls.right, n.key);
+      assert old(ShapeAccumulatedAdd(ls, left.key)) == left.localAdd;
+      assert forall n: QueryNode :: n in ShapeNodes(rs.left) ==>
+        n.key < right.key && old(ShapeAccumulatedAdd(rs, n.key)) ==
+          ShapeAccumulatedAdd(rs.left, n.key);
+      assert forall n: QueryNode :: n in ShapeNodes(rs.right) ==>
+        right.key < n.key && old(ShapeAccumulatedAdd(rs, n.key)) ==
+          ShapeAccumulatedAdd(rs.right, n.key);
+      assert old(ShapeAccumulatedAdd(rs, right.key)) == right.localAdd;
+      if left.priority > right.priority {
+        var child, childShape := this.MergeOwned(left.right, right, ls.right, rs);
+        assert ShapeNodes(childShape) == ShapeNodes(ls.right) + ShapeNodes(rs);
+        assert left !in ShapeNodes(ls.right) + ShapeNodes(rs);
+        assert unchanged@AfterPush(ShapeNodes(ls.left) + {left});
+        ShapeHeapOrderedFramed@AfterPush(ls.left);
+        assert ShapeValid(ls.left) && ShapeOrdered(ls.left) && ShapeBucketsValid(ls.left);
+        assert left.BucketValid();
+        joined := QueryBranch(left, ls.left, childShape);
+        ShapeDisjointArraysOwnedTogether(ls, rs);
+        forall n: QueryNode | n in ShapeNodes(ls)
+          ensures ShapeAccumulatedAdd(joined, n.key) == old(ShapeAccumulatedAdd(ls, n.key))
+        {
+          if n in ShapeNodes(ls.left) {
+            ShapeAccumulatedAddFramed@AfterPush(ls.left, n.key);
+            assert n.key < left.key;
+            assert ShapeAccumulatedAdd(joined, n.key) == left.add + ShapeAccumulatedAdd(ls.left, n.key);
+          } else if n == left {
+            assert left.add == 0 && left.localAdd == old@AfterPush(left.localAdd);
+            assert ShapeAccumulatedAdd(joined, n.key) == left.add + left.localAdd;
+          } else {
+            assert n in ShapeNodes(ls.right) && left.key < n.key;
+            assert ShapeAccumulatedAdd(joined, n.key) == left.add + ShapeAccumulatedAdd(childShape, n.key);
+            assert ShapeAccumulatedAdd(childShape, n.key) == old(ShapeAccumulatedAdd(ls, n.key));
+          }
+        }
+        forall n: QueryNode | n in ShapeNodes(rs)
+          ensures ShapeAccumulatedAdd(joined, n.key) == old(ShapeAccumulatedAdd(rs, n.key))
+        {
+          assert left.key < n.key;
+          assert ShapeAccumulatedAdd(joined, n.key) == left.add + ShapeAccumulatedAdd(childShape, n.key);
+          assert ShapeAccumulatedAdd(childShape, n.key) == old(ShapeAccumulatedAdd(rs, n.key));
+        }
+        this.LinkMergeChildOwned(left, false, child, joined);
+        root := left;
+      } else {
+        var child, childShape := this.MergeOwned(left, right.left, ls, rs.left);
+        assert ShapeNodes(childShape) == ShapeNodes(ls) + ShapeNodes(rs.left);
+        assert right !in ShapeNodes(ls) + ShapeNodes(rs.left);
+        assert unchanged@AfterPush(ShapeNodes(rs.right) + {right});
+        ShapeHeapOrderedFramed@AfterPush(rs.right);
+        assert ShapeValid(rs.right) && ShapeOrdered(rs.right) && ShapeBucketsValid(rs.right);
+        assert right.BucketValid();
+        joined := QueryBranch(right, childShape, rs.right);
+        ShapeDisjointArraysOwnedTogether(ls, rs);
+        forall n: QueryNode | n in ShapeNodes(rs)
+          ensures ShapeAccumulatedAdd(joined, n.key) == old(ShapeAccumulatedAdd(rs, n.key))
+        {
+          if n in ShapeNodes(rs.right) {
+            ShapeAccumulatedAddFramed@AfterPush(rs.right, n.key);
+            assert right.key < n.key;
+            assert ShapeAccumulatedAdd(joined, n.key) == right.add + ShapeAccumulatedAdd(rs.right, n.key);
+          } else if n == right {
+            assert right.add == 0 && right.localAdd == old@AfterPush(right.localAdd);
+            assert ShapeAccumulatedAdd(joined, n.key) == right.add + right.localAdd;
+          } else {
+            assert n in ShapeNodes(rs.left) && n.key < right.key;
+            assert ShapeAccumulatedAdd(joined, n.key) == right.add + ShapeAccumulatedAdd(childShape, n.key);
+            assert ShapeAccumulatedAdd(childShape, n.key) == old(ShapeAccumulatedAdd(rs, n.key));
+          }
+        }
+        forall n: QueryNode | n in ShapeNodes(ls)
+          ensures ShapeAccumulatedAdd(joined, n.key) == old(ShapeAccumulatedAdd(ls, n.key))
+        {
+          assert n.key < right.key;
+          assert ShapeAccumulatedAdd(joined, n.key) == right.add + ShapeAccumulatedAdd(childShape, n.key);
+          assert ShapeAccumulatedAdd(childShape, n.key) == old(ShapeAccumulatedAdd(ls, n.key));
+        }
+        this.LinkMergeChildOwned(right, true, child, joined);
+        root := right;
+      }
+    }
+
     method {:verify false} Merge(left: QueryNode?, right: QueryNode?) returns (result: QueryNode?) {
       if left == null { result := right; return; }
       if right == null { result := left; return; }

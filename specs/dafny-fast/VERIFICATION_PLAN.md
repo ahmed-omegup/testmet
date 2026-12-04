@@ -150,8 +150,12 @@ implementation is claimed. No percentage is inferred from verifier counts.
    wired into the production merge. `LinkMergeChildOwned` verifies grafting
    an already ordered, owned heap-shaped child and repairing the parent cache,
    preserving bucket contents and accumulated offsets. A focused caller tests
-   both link directions with pending lazy offsets. Connecting these pieces to
-   recursive merge remains unproved.
+   both link directions with pending lazy offsets. `MergeOwned` now verifies
+   the recursive merge of two key-separated owned shapes (0 errors with a
+   300 s per-assertion limit, once the proof was split into explicit facts): the result is valid, ordered, owned, bucket-valid and
+   heap-ordered, has exactly the union of nodes, and preserves every key's
+   accumulated offset. A smoke caller composes `Split` with it. The production
+   `Merge` is still unchecked because its callers carry no shape witness.
    `InsertNewLeftWithoutRotation` proves attachment
    of a fresh left leaf when its key is smaller and its deterministic priority
    does not exceed the parent's; it preserves the parent's bucket and recomputes

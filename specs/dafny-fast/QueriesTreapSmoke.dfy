@@ -367,6 +367,27 @@ module FastQueriesTreapSmoke {
       ShapeAccumulatedAdd(highShape, n.key) == old@BeforePush(ShapeAccumulatedAdd(highShape, n.key));
   }
 
+  method {:isolate_assertions} VerifySplitThenMergeOwned(tree: QueriesTreap,
+      node: QueryNode?, key: int, ghost shape: QueryShape)
+    requires ShapeRoot(shape) == node
+    requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeOwned(shape)
+    requires ShapeBucketsValid(shape) && ShapeHeapOrdered(shape)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+    modifies ShapeNodes(shape)
+  {
+    ShapeSplitMergePreconditions(shape, key);
+    label BeforeSplit:
+    var low, high := tree.Split(node, key, shape);
+    ghost var lowShape := ShapeSplitLow(shape, key);
+    ghost var highShape := ShapeSplitHigh(shape, key);
+    assert ShapeArrays(lowShape) == old@BeforeSplit(ShapeArrays(lowShape));
+    assert ShapeArrays(highShape) == old@BeforeSplit(ShapeArrays(highShape));
+    var merged, joined := tree.MergeOwned(low, high, lowShape, highShape);
+    assert ShapeValid(joined) && ShapeOrdered(joined) && ShapeOwned(joined);
+    assert ShapeBucketsValid(joined) && ShapeHeapOrdered(joined);
+    assert ShapeNodes(joined) == ShapeNodes(shape);
+  }
+
   method {:isolate_assertions} VerifyMergeGraft(isLeft: bool)
   {
     var tree := new QueriesTreap(0);
