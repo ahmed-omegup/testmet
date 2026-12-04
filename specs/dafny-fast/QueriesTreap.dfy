@@ -125,6 +125,39 @@ module FastQueriesTreap {
         first.items != second.items
   }
 
+  lemma ShapeDisjointArraysOwnedTogether(first: QueryShape, second: QueryShape)
+    requires ShapeOwned(first) && ShapeOwned(second)
+    requires ShapeArrays(first) * ShapeArrays(second) == {}
+    ensures forall a: QueryNode, b: QueryNode ::
+      (a in ShapeNodes(first) + ShapeNodes(second) &&
+       b in ShapeNodes(first) + ShapeNodes(second) && a != b) ==> a.items != b.items
+  {
+    forall a: QueryNode, b: QueryNode |
+        a in ShapeNodes(first) + ShapeNodes(second) &&
+        b in ShapeNodes(first) + ShapeNodes(second) && a != b
+      ensures a.items != b.items
+    {
+      if a in ShapeNodes(first) && b in ShapeNodes(second) {
+        assert a.items in ShapeArrays(first) && b.items in ShapeArrays(second);
+        if a.items == b.items {
+          assert a.items in ShapeArrays(first) * ShapeArrays(second);
+          assert false;
+        }
+      } else if a in ShapeNodes(second) && b in ShapeNodes(first) {
+        assert a.items in ShapeArrays(second) && b.items in ShapeArrays(first);
+        if a.items == b.items {
+          assert a.items in ShapeArrays(first) * ShapeArrays(second);
+          assert false;
+        }
+      } else if a in ShapeNodes(first) && b in ShapeNodes(first) {
+        assert a.items != b.items;
+      } else {
+        assert a in ShapeNodes(second) && b in ShapeNodes(second);
+        assert a.items != b.items;
+      }
+    }
+  }
+
   ghost predicate ShapeLinked(shape: QueryShape)
     reads *
     decreases shape
@@ -2123,6 +2156,51 @@ module FastQueriesTreap {
           old(ShapeAccumulatedAdd(leftShape, n.key))
       {
         ShapeAccumulatedAddFramed@BeforePushRight(leftShape, n.key);
+      }
+    }
+
+    method {:isolate_assertions} LinkMergeChildOwned(node: QueryNode, isLeft: bool,
+        child: QueryNode?, ghost joined: QueryShape)
+      requires joined.QueryBranch? && joined.node == node
+      requires ShapeRoot(if isLeft then joined.left else joined.right) == child
+      requires ShapeValid(joined.left) && ShapeValid(joined.right)
+      requires ShapeOrdered(joined) && ShapeOwned(joined) && ShapeBucketsValid(joined)
+      requires ShapeHeapOrdered(joined)
+      requires node !in ShapeNodes(joined.left) && node !in ShapeNodes(joined.right)
+      requires ShapeNodes(joined.left) * ShapeNodes(joined.right) == {}
+      requires forall n: QueryNode :: n in ShapeNodes(joined) ==> allocated(n)
+      requires isLeft ==> node.right == ShapeRoot(joined.right)
+      requires !isLeft ==> node.left == ShapeRoot(joined.left)
+      modifies node
+      ensures ShapeValid(joined) && ShapeOrdered(joined)
+      ensures ShapeOwned(joined) && ShapeBucketsValid(joined) && ShapeHeapOrdered(joined)
+      ensures forall n: QueryNode :: n in ShapeNodes(joined) ==>
+        n.items == old(n.items) && n.count == old(n.count) &&
+        n.items[..n.count] == old(n.items[..n.count]) && n.priority == old(n.priority)
+      ensures forall k: int :: ShapeAccumulatedAdd(joined, k) ==
+        old(ShapeAccumulatedAdd(joined, k))
+    {
+      label Entry:
+      if isLeft {
+        node.left := child;
+      } else {
+        node.right := child;
+      }
+      assert node.left != node && node.right != node;
+      this.Pull(node);
+      assert ShapeNodes(joined.left) <= ShapeNodes(joined);
+      assert ShapeNodes(joined.right) <= ShapeNodes(joined);
+      assert unchanged@Entry(ShapeNodes(joined.left));
+      assert unchanged@Entry(ShapeNodes(joined.right));
+      assert ShapeValid(joined.left) && ShapeValid(joined.right);
+      assert ShapeOrdered(joined.left) && ShapeOrdered(joined.right);
+      assert ShapeValid(joined) && ShapeOrdered(joined);
+      assert ShapeOwned(joined) && ShapeBucketsValid(joined);
+      ShapeHeapOrderedFramed@Entry(joined);
+      forall k: int
+        ensures ShapeAccumulatedAdd(joined, k) == old(ShapeAccumulatedAdd(joined, k))
+      {
+        ShapeAccumulatedAddFramed@Entry(joined, k);
       }
     }
 

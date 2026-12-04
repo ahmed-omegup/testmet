@@ -147,7 +147,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
    `PushMergeRootsOwned` verifies the two-root lazy push used by merge,
    preserving both shapes, buckets, heap order and existing-key offsets.
    A verified caller composes split with this helper; the helper is not yet
-   wired into the production merge.
+   wired into the production merge. `LinkMergeChildOwned` verifies grafting
+   an already ordered, owned heap-shaped child and repairing the parent cache,
+   preserving bucket contents and accumulated offsets. A focused caller tests
+   both link directions with pending lazy offsets. Connecting these pieces to
+   recursive merge remains unproved.
    `InsertNewLeftWithoutRotation` proves attachment
    of a fresh left leaf when its key is smaller and its deterministic priority
    does not exceed the parent's; it preserves the parent's bucket and recomputes

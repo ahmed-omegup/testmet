@@ -367,6 +367,37 @@ module FastQueriesTreapSmoke {
       ShapeAccumulatedAdd(highShape, n.key) == old@BeforePush(ShapeAccumulatedAdd(highShape, n.key));
   }
 
+  method {:isolate_assertions} VerifyMergeGraft(isLeft: bool)
+  {
+    var tree := new QueriesTreap(0);
+    var node := new QueryNode(10, 1, 4, 20);
+    var child := new QueryNode(if isLeft then 5 else 15, 2, 9, 25);
+    node.priority, child.priority := 10, 5;
+    node.add, node.localAdd := 3, 1;
+    child.add, child.localAdd := -4, 2;
+    tree.Pull(child);
+    ghost var childShape := QueryBranch(child, QueryEmpty, QueryEmpty);
+    ghost var joined := if isLeft then QueryBranch(node, childShape, QueryEmpty)
+      else QueryBranch(node, QueryEmpty, childShape);
+    assert node.items != child.items;
+    assert ShapeOrdered(childShape) && ShapeHeapOrdered(childShape);
+    if isLeft {
+      assert joined == QueryBranch(node, childShape, QueryEmpty);
+      assert child.key < node.key;
+    } else {
+      assert joined == QueryBranch(node, QueryEmpty, childShape);
+      assert node.key < child.key;
+    }
+    assert ShapeOrdered(joined) && ShapeOwned(joined) && ShapeBucketsValid(joined);
+    assert ShapeHeapOrdered(joined);
+    tree.LinkMergeChildOwned(node, isLeft, child, joined);
+    assert ShapeValid(joined) && ShapeHeapOrdered(joined);
+    assert ShapeAccumulatedAdd(joined, node.key) == 4;
+    assert ShapeAccumulatedAdd(joined, child.key) == 1;
+    expect (if isLeft then node.left == child else node.right == child);
+    expect node.subtreeMax == 10 && node.subtreeCap == 25;
+  }
+
   method {:verify false} CheckSplitRuntime(key: int) {
     var tree := new QueriesTreap(0);
     var root := new QueryNode(10, 1, 4, 20);
@@ -1037,6 +1068,8 @@ module FastQueriesTreapSmoke {
   method {:verify false} Main() {
     VerifySameKeyInsertion();
     VerifyGeneralOwnedInsertion();
+    VerifyMergeGraft(true);
+    VerifyMergeGraft(false);
     CheckSplitRuntime(0);
     CheckSplitRuntime(7);
     CheckSplitRuntime(10);
