@@ -525,20 +525,24 @@ module FastQueriesTreapSmoke {
     requires root.priority == 2100000000 && right.priority == 1900000000 &&
       target.priority == 1700000000
     requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeBucketsValid(shape)
+    requires ShapeOwned(shape)
     requires shape == QueryBranch(root, QueryEmpty,
       QueryBranch(right, QueryEmpty, QueryBranch(target, QueryEmpty, QueryEmpty)))
     requires forall n: QueryNode :: n in ShapeNodes(shape) ==>
       n.count > 0 && allocated(n) && n.key != 25
-    requires forall n: QueryNode :: n in ShapePathNodes(shape, 25) ==>
-      ((25 + 1) * 1103515245 + 12345) % 2147483647 <= n.priority
+    requires ShapePathPriorityAtLeast(shape, 25,
+      ((25 + 1) * 1103515245 + 12345) % 2147483647)
     requires ShapePathNodes(shape, 25) <= {root, right, target}
-    modifies tree, root, right, target
+    modifies tree, root, right, target, ShapeArrays(shape)
   {
-    var resultRoot, inserted, resultShape, scoreOffset :=
-      tree.AddNewKeyNoRotationOwned(root, 25, 53, 100, 18, 0, shape);
-    assert resultRoot == root && tree.root == root;
+    var resultRoot, inserted, oldCount, scoreOffset, resultShape :=
+      tree.AddAtOwned(root, 25, 53, 100, 18, 0, shape);
+    assert resultRoot == root;
+    assert tree.root == root;
     assert inserted.key == 25 && inserted.items[0].id == 53;
-    assert inserted.items[0].baseScore + scoreOffset == 100;
+    assert oldCount == 0;
+    assert inserted.items[0].baseScore + inserted.localAdd +
+      inserted.add + scoreOffset == 100;
     reveal ShapeInsertAt();
     assert ShapeInsertAt(shape, 25, inserted) ==
       QueryBranch(root, QueryEmpty, ShapeInsertAt(shape.right, 25, inserted));
@@ -557,9 +561,160 @@ module FastQueriesTreapSmoke {
     reveal ShapeValid();
     assert ShapeValid(resultShape.right.right);
     reveal ShapeValid();
+    ShapeNodeCacheValid(resultShape, inserted);
     assert target.left == inserted && right.right == target && root.right == right;
     assert root.CacheValid() && right.CacheValid() && target.CacheValid();
     assert inserted.BucketValid() && inserted.CacheValid();
+  }
+
+  method {:isolate_assertions} VerifyOwnedSingletonLeafRotation(
+      tree: QueriesTreap, root: QueryNode, ghost shape: QueryShape)
+    requires tree.root == root && ShapeRoot(shape) == root
+    requires root.key == 0 && root.left == null && root.right == null
+    requires root.priority == ((root.key + 1) * 1103515245 + 12345) % 2147483647
+    requires root.count > 0 && root.BucketValid() && root.CacheValid()
+    requires ShapeValid(shape) && ShapeOwned(shape) && ShapeOrdered(shape)
+    requires ShapeBucketsValid(shape)
+    requires shape == QueryBranch(root, QueryEmpty, QueryEmpty)
+    requires ((2 + 1) * 1103515245 + 12345) % 2147483647 > root.priority
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+    modifies tree, root, ShapeArrays(shape)
+  {
+    var resultRoot, inserted, oldCount, scoreOffset, resultShape :=
+      tree.AddAtOwned(root, 2, 61, 30, 18, 0, shape);
+    assert oldCount == 0;
+    assert resultRoot == inserted;
+    assert inserted.key == 2 && inserted.items[0].id == 61;
+    assert inserted.items[0].baseScore + inserted.localAdd +
+      inserted.add + scoreOffset == 30;
+    assert inserted.priority > root.priority;
+    assert resultShape == QueryBranch(inserted,
+      QueryBranch(root, QueryEmpty, QueryEmpty), QueryEmpty);
+    assert inserted.left == root && inserted.right == null;
+    assert root.left == null && root.right == null;
+    assert ShapeValid(resultShape) && ShapeOrdered(resultShape);
+    ShapeNodeCacheValid(resultShape, inserted);
+  }
+
+  method {:isolate_assertions} VerifyOwnedRightChildLeafRotation(
+      tree: QueriesTreap, root: QueryNode, child: QueryNode,
+      ghost shape: QueryShape)
+    requires tree.root == root && ShapeRoot(shape) == root
+    requires root.key == 0 && child.key == 3
+    requires root.right == child && root.left == null
+    requires child.left == null && child.right == null
+    requires root.priority == ((root.key + 1) * 1103515245 + 12345) % 2147483647
+    requires child.priority == ((child.key + 1) * 1103515245 + 12345) % 2147483647
+    requires root.add == 0
+    requires root.BucketValid() && child.BucketValid()
+    requires root.CacheValid() && child.CacheValid()
+    requires ShapeValid(shape) && ShapeOwned(shape) && ShapeOrdered(shape)
+    requires ShapeBucketsValid(shape)
+    requires shape == QueryBranch(root, QueryEmpty,
+      QueryBranch(child, QueryEmpty, QueryEmpty))
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0
+    requires ((5 + 1) * 1103515245 + 12345) % 2147483647 > child.priority
+    requires ((5 + 1) * 1103515245 + 12345) % 2147483647 <= root.priority
+    modifies tree, root, child, ShapeArrays(shape)
+  {
+    assert shape.right.QueryBranch? && shape.right.left.QueryEmpty? &&
+      shape.right.right.QueryEmpty?;
+    assert 5 > shape.right.node.key;
+    assert ((5 + 1) * 1103515245 + 12345) % 2147483647 >
+      shape.right.node.priority;
+    assert ((5 + 1) * 1103515245 + 12345) % 2147483647 <= root.priority;
+    var resultRoot, inserted, oldCount, targetAccumulated, resultShape :=
+      tree.AddAtOwned(root, 5, 62, 30, 18, 0, shape);
+    assert resultRoot == root;
+    assert oldCount == 0;
+    assert targetAccumulated == 0;
+    assert inserted.key == 5 && inserted.items[0].id == 62;
+    assert inserted.items[0].baseScore + inserted.localAdd +
+      inserted.add + targetAccumulated == 30;
+    assert inserted.priority > child.priority;
+    assert inserted.left == child && inserted.right == null;
+    assert root.right == inserted && child.left == null && child.right == null;
+    assert resultShape == QueryBranch(root, QueryEmpty,
+      QueryBranch(inserted, QueryBranch(child, QueryEmpty, QueryEmpty), QueryEmpty));
+    assert ShapeValid(resultShape) && ShapeOrdered(resultShape);
+    assert inserted.BucketValid() && inserted.CacheValid();
+    assert root.BucketValid() && root.CacheValid();
+    assert child.BucketValid() && child.CacheValid();
+  }
+
+  method {:isolate_assertions} VerifyOwnedLeftChildLeafRotation(
+      tree: QueriesTreap, root: QueryNode, child: QueryNode,
+      ghost shape: QueryShape)
+    requires tree.root == root && ShapeRoot(shape) == root
+    requires root.key == 10 && child.key == 3
+    requires root.left == child && root.right == null
+    requires child.left == null && child.right == null
+    requires root.priority == ((root.key + 1) * 1103515245 + 12345) % 2147483647
+    requires child.priority == ((child.key + 1) * 1103515245 + 12345) % 2147483647
+    requires root.add == 0
+    requires root.BucketValid() && child.BucketValid()
+    requires root.CacheValid() && child.CacheValid()
+    requires ShapeValid(shape) && ShapeOwned(shape) && ShapeOrdered(shape)
+    requires ShapeBucketsValid(shape)
+    requires shape == QueryBranch(root,
+      QueryBranch(child, QueryEmpty, QueryEmpty), QueryEmpty)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0
+    requires ((2 + 1) * 1103515245 + 12345) % 2147483647 > child.priority
+    requires ((2 + 1) * 1103515245 + 12345) % 2147483647 <= root.priority
+    modifies tree, root, child, ShapeArrays(shape)
+  {
+    var resultRoot, inserted, oldCount, targetAccumulated, resultShape :=
+      tree.AddAtOwned(root, 2, 63, 30, 18, 0, shape);
+    assert resultRoot == root && oldCount == 0 && targetAccumulated == 0;
+    assert inserted.key == 2 && inserted.items[0].id == 63;
+    assert inserted.items[0].baseScore + inserted.localAdd +
+      inserted.add + targetAccumulated == 30;
+    assert inserted.priority > child.priority;
+    assert inserted.left == null && inserted.right == child;
+    assert root.left == inserted && child.left == null && child.right == null;
+    assert resultShape == QueryBranch(root,
+      QueryBranch(inserted, QueryEmpty,
+        QueryBranch(child, QueryEmpty, QueryEmpty)), QueryEmpty);
+    assert ShapeValid(resultShape) && ShapeOrdered(resultShape);
+    assert inserted.BucketValid() && inserted.CacheValid();
+    assert root.BucketValid() && root.CacheValid();
+    assert child.BucketValid() && child.CacheValid();
+  }
+
+  method {:isolate_assertions} VerifyOwnedRightRightGrandchildLeafRotation(
+      tree: QueriesTreap, root: QueryNode, middle: QueryNode, leaf: QueryNode,
+      ghost shape: QueryShape)
+    requires tree.root == root && ShapeRoot(shape) == root
+    requires root.key == 0 && middle.key == 3 && leaf.key == 4
+    requires root.left == null && root.right == middle
+    requires middle.left == null && middle.right == leaf
+    requires leaf.left == null && leaf.right == null
+    requires root.priority == 2000000000 && middle.priority == 1000000000 &&
+      leaf.priority == 0
+    requires root.add == 3 && middle.add == 4 && leaf.add == 5
+    requires root.BucketValid() && middle.BucketValid() && leaf.BucketValid()
+    requires root.CacheValid() && middle.CacheValid() && leaf.CacheValid()
+    requires ShapeValid(shape) && ShapeOwned(shape) && ShapeOrdered(shape)
+    requires ShapeBucketsValid(shape)
+    requires shape == QueryBranch(root, QueryEmpty,
+      QueryBranch(middle, QueryEmpty,
+        QueryBranch(leaf, QueryEmpty, QueryEmpty)))
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==>
+      n.count > 0 && allocated(n)
+    requires ((5 + 1) * 1103515245 + 12345) % 2147483647 > leaf.priority
+    requires ((5 + 1) * 1103515245 + 12345) % 2147483647 <= middle.priority
+    requires ((5 + 1) * 1103515245 + 12345) % 2147483647 <= root.priority
+    modifies tree, root, middle, leaf, ShapeArrays(shape)
+  {
+    var resultRoot, inserted, oldCount, targetAccumulated, resultShape :=
+      tree.AddAtOwned(root, 5, 69, 100, 18, 0, shape);
+    assert resultRoot == root && oldCount == 0;
+    assert inserted.key == 5 && inserted.items[0].id == 69;
+    assert inserted.items[0].baseScore + inserted.localAdd +
+      inserted.add + targetAccumulated == 100;
+    assert ShapeValid(resultShape) && ShapeOrdered(resultShape);
   }
 
   method {:isolate_assertions} VerifyAddAtSupportedCases()
@@ -606,6 +761,56 @@ module FastQueriesTreapSmoke {
     VerifyOwnedTwoLevelNoRotationInsertion();
     VerifyOwnedRightLeafShapeUpdate();
     VerifyAddAtSupportedCases();
+    var ownedRotationLeafTree := new QueriesTreap(0);
+    var ownedRotationLeaf := new QueryNode(0, 60, 10, 20);
+    ownedRotationLeafTree.root := ownedRotationLeaf;
+    ghost var ownedRotationLeafShape :=
+      QueryBranch(ownedRotationLeaf, QueryEmpty, QueryEmpty);
+    VerifyOwnedSingletonLeafRotation(
+      ownedRotationLeafTree, ownedRotationLeaf, ownedRotationLeafShape);
+    var ownedRightRotationTree := new QueriesTreap(0);
+    var ownedRightRotationRoot := new QueryNode(0, 64, 10, 20);
+    var ownedRightRotationChild := new QueryNode(3, 65, 12, 16);
+    ownedRightRotationRoot.right := ownedRightRotationChild;
+    ownedRightRotationTree.Pull(ownedRightRotationRoot);
+    ownedRightRotationTree.root := ownedRightRotationRoot;
+    ghost var ownedRightRotationShape := QueryBranch(ownedRightRotationRoot,
+      QueryEmpty, QueryBranch(ownedRightRotationChild, QueryEmpty, QueryEmpty));
+    VerifyOwnedRightChildLeafRotation(ownedRightRotationTree,
+      ownedRightRotationRoot, ownedRightRotationChild, ownedRightRotationShape);
+    var ownedLeftRotationTree := new QueriesTreap(0);
+    var ownedLeftRotationRoot := new QueryNode(10, 66, 10, 20);
+    var ownedLeftRotationChild := new QueryNode(3, 67, 12, 16);
+    ownedLeftRotationRoot.left := ownedLeftRotationChild;
+    ownedLeftRotationTree.Pull(ownedLeftRotationRoot);
+    ownedLeftRotationTree.root := ownedLeftRotationRoot;
+    ghost var ownedLeftRotationShape := QueryBranch(ownedLeftRotationRoot,
+      QueryBranch(ownedLeftRotationChild, QueryEmpty, QueryEmpty), QueryEmpty);
+    VerifyOwnedLeftChildLeafRotation(ownedLeftRotationTree,
+      ownedLeftRotationRoot, ownedLeftRotationChild, ownedLeftRotationShape);
+    var ownedGrandchildRotationTree := new QueriesTreap(0);
+    var ownedGrandchildRotationRoot := new QueryNode(0, 66, 10, 20);
+    var ownedGrandchildRotationMiddle := new QueryNode(3, 67, 12, 16);
+    var ownedGrandchildRotationLeaf := new QueryNode(4, 68, 8, 24);
+    ownedGrandchildRotationRoot.priority := 2000000000;
+    ownedGrandchildRotationMiddle.priority := 1000000000;
+    ownedGrandchildRotationLeaf.priority := 0;
+    ownedGrandchildRotationRoot.add := 3;
+    ownedGrandchildRotationMiddle.add := 4;
+    ownedGrandchildRotationLeaf.add := 5;
+    ownedGrandchildRotationMiddle.right := ownedGrandchildRotationLeaf;
+    ownedGrandchildRotationRoot.right := ownedGrandchildRotationMiddle;
+    ownedGrandchildRotationTree.Pull(ownedGrandchildRotationLeaf);
+    ownedGrandchildRotationTree.Pull(ownedGrandchildRotationMiddle);
+    ownedGrandchildRotationTree.Pull(ownedGrandchildRotationRoot);
+    ownedGrandchildRotationTree.root := ownedGrandchildRotationRoot;
+    ghost var ownedGrandchildRotationShape := QueryBranch(
+      ownedGrandchildRotationRoot, QueryEmpty,
+      QueryBranch(ownedGrandchildRotationMiddle, QueryEmpty,
+        QueryBranch(ownedGrandchildRotationLeaf, QueryEmpty, QueryEmpty)));
+    VerifyOwnedRightRightGrandchildLeafRotation(ownedGrandchildRotationTree,
+      ownedGrandchildRotationRoot, ownedGrandchildRotationMiddle,
+      ownedGrandchildRotationLeaf, ownedGrandchildRotationShape);
     var addAtLeafTree := new QueriesTreap(0);
     var addAtLeafRoot := new QueryNode(10, 70, 8, 24);
     addAtLeafRoot.priority := 2147483646;

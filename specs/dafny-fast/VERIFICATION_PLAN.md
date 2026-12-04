@@ -125,17 +125,23 @@ implementation is claimed. No percentage is inferred from verifier counts.
    proves exact node-set growth, and returns the inserted node and lazy-offset
    score equation. A three-level caller verifies the recursive path and checks
    the concrete links and caches. This restricted helper does not handle any
-   rotation. `AddAt` is now verified under deliberately narrow preconditions:
-   an empty node, an existing key, or a valid singleton leaf. It proves
-   bucket/cache validity and the inserted-entry score and identity facts,
-   including both leaf insertion with and without a rotation. Its verified
-   contract does not cover recursive descent into a non-leaf tree. The
-   unchecked `AddAtUncheckedRecursiveFallback` retains that runtime behavior
-   and is used by public `Add` outside its verified precondition; this fallback
-   is not proved. This adds one suppression compared with the immediately
-   preceding revision (seven to eight in `QueriesTreap.dfy`); relative to the
-   earlier pre-proof version, it relocates rather than removes `AddAt`'s
-   suppression. `RotateLeft` and `RotateRight`
+   rotation. `AddAtOwned` composes the recursive existing-key and no-rotation
+   paths with a shape witness. It also proves rotations at a singleton root and
+   immediately above a leaf child of the root on either side, provided the new
+   priority exceeds the child but not the root. A right-right path case now
+   verifies a rotation immediately above a leaf two levels below the root,
+   provided the new priority remains below both ancestors; it composes the leaf
+   helper, updates the ancestor cache and preserves accumulated lazy-score
+   accounting. Focused callers exercise the supported cases. Other deeper
+   rotations, and cases where the new priority exceeds a non-leaf ancestor,
+   remain unsupported by this verified entry point. The lower-level `AddAt`
+   remains verified under deliberately narrow preconditions: an empty node,
+   an existing key, or a valid singleton leaf. The unchecked
+   `AddAtUncheckedRecursiveFallback` retains the general runtime behavior and
+   is used by public `Add` outside its verified precondition; this fallback is
+   not proved. `QueriesTreap.dfy` still contains eight `{:verify false}`
+   methods, so this extension has not yet reduced the suppression count.
+   `RotateLeft` and `RotateRight`
    verify as local rewiring operations after lazy offsets are pushed; they prove
    both affected nodes retain valid buckets/caches and exact links even when
    their incoming caches are stale. Under its restricted precondition, public
