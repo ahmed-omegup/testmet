@@ -634,3 +634,10 @@ must not be interpreted as verifying them. LMDB, its C# binding, the host,
 generated code, compiler, runtime, operating system and hardware are outside
 the present Dafny proof; any claim about them requires separately justified
 contracts or evidence. The benchmark flags trade crash durability for speed.
+## Range-add and remove (owned versions)
+
+`RangeAddKeysGreaterThanOwned` and `RemoveAtOwned` (with `RemoveAtKeyOwned`,
+`ApplyHighSubtreeAddOwned`) are verified against shape witnesses. The public
+`RemoveAt`, `Remove`, `RangeAddKeysGreaterThan`, `Merge`, `CollectInto` and
+`CollectForValue` remain `{:verify false}` until a persistent shape witness is
+wired through the engine.
