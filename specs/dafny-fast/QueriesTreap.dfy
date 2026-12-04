@@ -475,6 +475,24 @@ module FastQueriesTreap {
     }
   }
 
+  twostate lemma ShapeRootAddShift(shape: QueryShape, key: int, delta: int)
+    requires shape.QueryBranch?
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> old(allocated(n))
+    requires shape.node.add == old(shape.node.add) + delta
+    requires shape.node.localAdd == old(shape.node.localAdd)
+    requires forall n: QueryNode :: n in ShapeNodes(shape.left) + ShapeNodes(shape.right) ==>
+      n.add == old(n.add) && n.localAdd == old(n.localAdd)
+    ensures ShapeAccumulatedAdd(shape, key) == old(ShapeAccumulatedAdd(shape, key)) + delta
+  {
+    assert ShapeNodes(shape.left) <= ShapeNodes(shape);
+    assert ShapeNodes(shape.right) <= ShapeNodes(shape);
+    if key < shape.node.key {
+      ShapeAccumulatedAddFramed(shape.left, key);
+    } else if key > shape.node.key {
+      ShapeAccumulatedAddFramed(shape.right, key);
+    }
+  }
+
   lemma ShapeAboveHasNoMatch(shape: QueryShape, value: int, cutoff: int, accumulated: int)
     requires ShapeValid(shape)
     requires forall node: QueryNode :: node in ShapeNodes(shape) ==> value < node.key
@@ -834,6 +852,46 @@ module FastQueriesTreap {
       this.root := null;
       this.scratch := new int[if capacity < 8 then capacity else 8];
       this.used := 0;
+    }
+
+    method {:isolate_assertions} ApplySubtreeAddOwned(node: QueryNode, delta: int,
+        ghost shape: QueryShape)
+      requires ShapeRoot(shape) == node
+      requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeOwned(shape)
+      requires ShapeBucketsValid(shape)
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+      modifies node
+      ensures ShapeValid(shape) && ShapeOrdered(shape) && ShapeOwned(shape)
+      ensures ShapeBucketsValid(shape)
+      ensures old(ShapeHeapOrdered(shape)) ==> ShapeHeapOrdered(shape)
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) ==>
+        n.items == old(n.items) && n.count == old(n.count) &&
+        n.items[..n.count] == old(n.items[..n.count]) &&
+        n.priority == old(n.priority) &&
+        n.left == old(n.left) && n.right == old(n.right)
+      ensures forall key: int ::
+        ShapeAccumulatedAdd(shape, key) == old(ShapeAccumulatedAdd(shape, key)) + delta
+    {
+      assert shape.QueryBranch? && shape.node == node;
+      assert node !in ShapeNodes(shape.left) && node !in ShapeNodes(shape.right);
+      assert ShapeNodes(shape.left) <= ShapeNodes(shape);
+      assert ShapeNodes(shape.right) <= ShapeNodes(shape);
+      node.add := node.add + delta;
+      node.subtreeMax := node.subtreeMax + delta;
+      assert unchanged(ShapeNodes(shape.left));
+      assert unchanged(ShapeNodes(shape.right));
+      assert ShapeValid(shape.left) && ShapeValid(shape.right);
+      assert ShapeValid(shape) && ShapeOrdered(shape) && ShapeOwned(shape);
+      assert ShapeBucketsValid(shape);
+      if old(ShapeHeapOrdered(shape)) {
+        assert forall n: QueryNode :: n in ShapeNodes(shape) ==> n.priority == old(n.priority);
+        ShapeHeapOrderedFramed(shape);
+      }
+      forall key: int
+        ensures ShapeAccumulatedAdd(shape, key) == old(ShapeAccumulatedAdd(shape, key)) + delta
+      {
+        ShapeRootAddShift(shape, key, delta);
+      }
     }
 
     method Pull(node: QueryNode)
@@ -2730,43 +2788,33 @@ module FastQueriesTreap {
       }
     }
 
-    method {:verify false} AddAtUncheckedRecursiveFallback(node: QueryNode?, key: int, id: int,
-        effective: int, maxCap: int, accumulated: int) returns (result: QueryNode)
-      modifies set n: QueryNode | allocated(n) :: n,
-        set items: array<QueryEntry?> | allocated(items) :: items
-    {
-      if node == null {
-        result := new QueryNode(key, id, effective - accumulated, maxCap);
-        return;
-      }
-      this.Push(node);
-      if key == node.key {
-        this.InsertAtExistingKey(node, id, effective, maxCap, accumulated);
-      } else if key < node.key {
-        node.left := this.AddAtUncheckedRecursiveFallback(
-          node.left, key, id, effective, maxCap, accumulated + node.add);
-        if node.left.priority > node.priority {
-          result := this.RotateRight(node);
-          return;
-        }
-      } else {
-        node.right := this.AddAtUncheckedRecursiveFallback(
-          node.right, key, id, effective, maxCap, accumulated + node.add);
-        if node.right.priority > node.priority {
-          result := this.RotateLeft(node);
-          return;
-        }
-      }
-      this.Pull(node);
-      result := node;
-    }
-
-    method AddAt(node: QueryNode?, key: int, id: int, effective: int, maxCap: int, accumulated: int) returns (result: QueryNode)
+    method AddAt(node: QueryNode?, key: int, id: int, effective: int, maxCap: int,
+        accumulated: int, ghost shape: QueryShape := QueryEmpty) returns (result: QueryNode)
       requires node == null ||
         (node.BucketValid() && node.CacheValid() && node.count > 0 &&
          node.left != node && node.right != node &&
-         (key == node.key || (node.left == null && node.right == null)))
+         (key == node.key || (node.left == null && node.right == null) ||
+          (ShapeRoot(shape) == node && ShapeValid(shape) && ShapeOrdered(shape) &&
+           ShapeOwned(shape) && ShapeBucketsValid(shape) &&
+           (forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0 && allocated(n)))))
       ensures result.BucketValid() && result.CacheValid()
+      ensures node != null && key != node.key &&
+          (old(node.left) != null || old(node.right) != null) ==>
+        exists resultShape: QueryShape, target: QueryNode, oldCount: nat ::
+          ShapeRoot(resultShape) == result &&
+          ShapeValid(resultShape) && ShapeOrdered(resultShape) && ShapeOwned(resultShape) &&
+          ShapeBucketsValid(resultShape) &&
+          (old(ShapeHeapOrdered(shape)) ==> ShapeHeapOrdered(resultShape)) &&
+          (forall n: QueryNode :: n in ShapeNodes(resultShape) ==> n.count > 0) &&
+          target in ShapeNodes(resultShape) && target.key == key &&
+          target.count == oldCount + 1 &&
+          target.items[oldCount].id == id && target.items[oldCount].maxCap == maxCap &&
+          target.items[oldCount].baseScore + accumulated +
+            ShapeAccumulatedAdd(resultShape, key) == effective &&
+          ShapeNodes(resultShape) == ShapeNodes(shape) + {target} &&
+          (target !in ShapeNodes(shape) ==> fresh(target) && oldCount == 0) &&
+          (forall n: QueryNode :: n in ShapeNodes(shape) ==>
+            ShapeAccumulatedAdd(resultShape, n.key) == old(ShapeAccumulatedAdd(shape, n.key)))
       ensures node == null ==>
         result.key == key && result.count == 1 &&
         result.items[0] != null && result.items[0].id == id &&
@@ -2826,7 +2874,7 @@ module FastQueriesTreap {
           ((key + 1) * 1103515245 + 12345) % 2147483647 > old(node.priority)) ==>
         node.BucketValid() && node.CacheValid() &&
         node.priority == old(node.priority)
-      modifies node,
+      modifies node, ShapeNodes(shape), ShapeArrays(shape),
         set items: array<QueryEntry?> | node != null && items == node.items :: items
     {
       if node == null {
@@ -2853,8 +2901,9 @@ module FastQueriesTreap {
             node, key, id, effective - accumulated, maxCap);
         }
       } else {
-        result := this.AddAtUncheckedRecursiveFallback(
-          node, key, id, effective, maxCap, accumulated);
+        var newRoot, target, count, resultShape :=
+          this.AddAtRecursiveOwned(node, key, id, effective, maxCap, accumulated, shape);
+        result := newRoot;
       }
     }
 

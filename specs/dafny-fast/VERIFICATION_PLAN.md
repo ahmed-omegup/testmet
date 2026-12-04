@@ -131,8 +131,13 @@ implementation is claimed. No percentage is inferred from verifier counts.
    caller-provided ghost shape, while retaining its existing optimized cases.
    Its general-case contract returns the resulting shape existentially. Other
    mutations do not yet maintain a shape witness, and unchecked callers have
-   not established this new precondition. `AddAt` still contains an unchecked
-   recursive fallback; it cannot yet be removed without addressing its callers.
+   not established this new precondition. `AddAt` also routes its general case
+   through verified recursive insertion when given a valid shape witness; the
+   unchecked recursive insertion fallback has been removed. `ApplySubtreeAddOwned`
+   proves that a whole-subtree lazy increment preserves the shape, bucket and
+   conditional heap invariants while shifting accumulated scores by the delta.
+   It is a building block for range updates, not yet connected to `Split`,
+   `Merge` or the public range-update method.
    `InsertNewLeftWithoutRotation` proves attachment
    of a fresh left leaf when its key is smaller and its deterministic priority
    does not exceed the parent's; it preserves the parent's bucket and recomputes

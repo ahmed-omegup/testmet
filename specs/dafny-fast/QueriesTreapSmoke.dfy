@@ -280,6 +280,42 @@ module FastQueriesTreapSmoke {
     assert ShapeValid(resultShape) && ShapeOwned(resultShape);
   }
 
+  method {:isolate_assertions} VerifySubtreeAddThenInsert(tree: QueriesTreap,
+      node: QueryNode, key: int, id: int, score: int, cap: int, delta: int,
+      ghost shape: QueryShape)
+    requires tree.root == node && ShapeRoot(shape) == node
+    requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeOwned(shape)
+    requires ShapeBucketsValid(shape) && ShapeHeapOrdered(shape)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0 && allocated(n)
+    requires exists n: QueryNode :: n in ShapeNodes(shape) && n.key == key
+    modifies tree, ShapeNodes(shape), ShapeArrays(shape)
+  {
+    ghost var before := ShapeAccumulatedAdd(shape, key);
+    tree.ApplySubtreeAddOwned(node, delta, shape);
+    assert ShapeAccumulatedAdd(shape, key) == before + delta;
+    var target, count, resultShape := tree.AddOwned(key, id, score, cap, shape);
+    assert ShapeHeapOrdered(resultShape);
+    assert ShapeAccumulatedAdd(resultShape, key) == before + delta;
+    assert target.items[count].baseScore + before + delta == score;
+  }
+
+  method VerifyGeneralAddAt(tree: QueriesTreap, node: QueryNode, key: int,
+      id: int, score: int, cap: int, accumulated: int, ghost shape: QueryShape)
+    requires ShapeRoot(shape) == node
+    requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeOwned(shape)
+    requires ShapeBucketsValid(shape) && ShapeHeapOrdered(shape)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0 && allocated(n)
+    requires key != node.key && (node.left != null || node.right != null)
+    modifies ShapeNodes(shape), ShapeArrays(shape)
+  {
+    assert shape.QueryBranch? && shape.node == node;
+    var root := tree.AddAt(node, key, id, score, cap, accumulated, shape);
+    ghost var updated :| ShapeRoot(updated) == root &&
+      ShapeValid(updated) && ShapeOrdered(updated) && ShapeOwned(updated) &&
+      ShapeBucketsValid(updated) && ShapeHeapOrdered(updated);
+    assert ShapeRoot(updated) == root && ShapeHeapOrdered(updated);
+  }
+
   method VerifySameKeyInsertion()
   {
     var tree := new QueriesTreap(0);
@@ -918,6 +954,21 @@ module FastQueriesTreapSmoke {
   method {:verify false} Main() {
     VerifySameKeyInsertion();
     VerifyGeneralOwnedInsertion();
+    var generalAddAtTree := new QueriesTreap(0);
+    var generalRoot := new QueryNode(10, 201, 4, 20);
+    var generalChild := new QueryNode(5, 202, 9, 20);
+    generalRoot.priority, generalChild.priority := 1, 0;
+    generalRoot.add, generalChild.add := 3, -4;
+    generalRoot.left := generalChild;
+    generalAddAtTree.Pull(generalChild);
+    generalAddAtTree.Pull(generalRoot);
+    ghost var generalShape := QueryBranch(generalRoot,
+      QueryBranch(generalChild, QueryEmpty, QueryEmpty), QueryEmpty);
+    generalAddAtTree.root := generalAddAtTree.AddAt(
+      generalRoot, 3, 203, 30, 20, 7, generalShape);
+    var generalOffset := generalAddAtTree.AccumulatedAddAtKey(3);
+    expect generalAddAtTree.root.key == 3;
+    expect generalAddAtTree.root.items[0].baseScore + generalOffset + 7 == 30;
     var pendingTree := new QueriesTreap(0);
     var pendingRoot := new QueryNode(10, 100, 4, 20);
     var pendingLeft := new QueryNode(5, 101, 9, 20);
