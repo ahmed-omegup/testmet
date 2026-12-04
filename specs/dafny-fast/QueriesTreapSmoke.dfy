@@ -225,6 +225,30 @@ module FastQueriesTreapSmoke {
     expect second.items[1].id == 13 && third.items[0].id == 12;
   }
 
+  method VerifyPublicGeneralAdd(tree: QueriesTreap, key: int, id: int,
+      effective: int, maxCap: int, ghost shape: QueryShape)
+    requires ShapeRoot(shape) == tree.root
+    requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeOwned(shape)
+    requires ShapeBucketsValid(shape)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0 && allocated(n)
+    requires !AddUsesSpecialCase(tree.root, key)
+    modifies tree, ShapeNodes(shape), ShapeArrays(shape)
+  {
+    assert shape.QueryBranch? && shape.node == tree.root;
+    tree.Add(key, id, effective, maxCap, shape);
+    ghost var resultShape, target, count :|
+      ShapeRoot(resultShape) == tree.root &&
+      ShapeValid(resultShape) && ShapeOrdered(resultShape) && ShapeOwned(resultShape) &&
+      ShapeBucketsValid(resultShape) &&
+      target in ShapeNodes(resultShape) && target.key == key &&
+      target.count == count + 1 &&
+      target.BucketValid() && 0 <= count < target.items.Length && target.items[count] != null &&
+      target.items[count].id == id && target.items[count].maxCap == maxCap &&
+      target.items[count].baseScore + ShapeAccumulatedAdd(resultShape, key) == effective &&
+      ShapeNodes(resultShape) == ShapeNodes(shape) + {target};
+    assert ShapeValid(resultShape) && ShapeOwned(resultShape);
+  }
+
   method VerifySameKeyInsertion()
   {
     var tree := new QueriesTreap(0);
@@ -879,7 +903,8 @@ module FastQueriesTreapSmoke {
     ghost var pendingShape := QueryBranch(pendingRoot,
       QueryBranch(pendingLeft, QueryEmpty, QueryEmpty),
       QueryBranch(pendingRight, QueryEmpty, QueryEmpty));
-    var pendingTarget, _, _ := pendingTree.AddOwned(3, 103, 30, 20, pendingShape);
+    pendingTree.Add(3, 103, 30, 20, pendingShape);
+    var pendingTarget := pendingTree.root;
     expect pendingTree.root == pendingTarget && pendingTarget.key == 3;
     var pendingRootOffset := pendingTree.AccumulatedAddAtKey(10);
     var pendingLeftOffset := pendingTree.AccumulatedAddAtKey(5);

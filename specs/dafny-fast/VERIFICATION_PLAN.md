@@ -121,8 +121,12 @@ implementation is claimed. No percentage is inferred from verifier counts.
    a caller-provided ghost shape, and a verified caller composes insertions.
    Rotation accepts a stale parent cache and restores it without an extra pull.
    The contract does not yet establish a treap heap-priority invariant.
-   This alternative is not connected to production `Add` or other mutations,
-   which must maintain the shape witness before the fallback can be removed.
+   Production `Add` uses `AddOwned` for the general recursive case with a
+   caller-provided ghost shape, while retaining its existing optimized cases.
+   Its general-case contract returns the resulting shape existentially. Other
+   mutations do not yet maintain a shape witness, and unchecked callers have
+   not established this new precondition. `AddAt` still contains an unchecked
+   recursive fallback; it cannot yet be removed without addressing its callers.
    `InsertNewLeftWithoutRotation` proves attachment
    of a fresh left leaf when its key is smaller and its deterministic priority
    does not exceed the parent's; it preserves the parent's bucket and recomputes

@@ -20,6 +20,16 @@ module FastQueriesTreap {
     case QueryBranch(node, _, _) => node
   }
 
+  ghost predicate AddUsesSpecialCase(node: QueryNode?, key: int)
+    reads node
+  {
+    node == null || key == node.key ||
+    (node.left == null && node.right == null) ||
+    (((key < node.key && node.left == null) ||
+      (key > node.key && node.right == null)) &&
+      ((key + 1) * 1103515245 + 12345) % 2147483647 <= node.priority)
+  }
+
   ghost function ShapeInsertAt(shape: QueryShape, key: int,
       inserted: QueryNode): QueryShape
     decreases shape
@@ -947,11 +957,15 @@ module FastQueriesTreap {
       }
       this.Push(node);
       if left.QueryBranch? {
+        assert unchanged(ShapeNodes(left.left));
+        assert unchanged(ShapeNodes(left.right));
         assert ShapeValid(left.left) && ShapeValid(left.right);
         assert ShapeOrdered(left.left) && ShapeOrdered(left.right);
         assert ShapeValid(left) && ShapeOrdered(left);
       }
       if right.QueryBranch? {
+        assert unchanged(ShapeNodes(right.left));
+        assert unchanged(ShapeNodes(right.right));
         assert ShapeValid(right.left) && ShapeValid(right.right);
         assert ShapeOrdered(right.left) && ShapeOrdered(right.right);
         assert ShapeValid(right) && ShapeOrdered(right);
@@ -2690,17 +2704,40 @@ module FastQueriesTreap {
       }
     }
 
-    method Add(key: int, id: int, effective: int, maxCap: int)
+    method Add(key: int, id: int, effective: int, maxCap: int,
+        ghost shape: QueryShape := QueryEmpty)
       requires this.root == null ||
         (this.root.BucketValid() && this.root.CacheValid() && this.root.count > 0 &&
          this.root.left != this.root && this.root.right != this.root)
-      requires this.root == null || key == this.root.key ||
-        (this.root.left == null && this.root.right == null) ||
-        (((key < this.root.key && this.root.left == null) ||
-          (key > this.root.key && this.root.right == null)) &&
-          ((key + 1) * 1103515245 + 12345) % 2147483647 <= this.root.priority)
-      modifies this, this.root,
+      requires AddUsesSpecialCase(this.root, key) ||
+        (ShapeRoot(shape) == this.root && ShapeValid(shape) && ShapeOrdered(shape) &&
+         ShapeOwned(shape) && ShapeBucketsValid(shape) &&
+         (forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0 && allocated(n)))
+      modifies this, this.root, ShapeNodes(shape), ShapeArrays(shape),
         set node: QueryNode? | node != null && node == this.root :: node.items
+      ensures !old(AddUsesSpecialCase(this.root, key)) ==>
+        exists resultShape: QueryShape, target: QueryNode, oldCount: nat ::
+          ShapeRoot(resultShape) == this.root &&
+          ShapeValid(resultShape) && ShapeOrdered(resultShape) && ShapeOwned(resultShape) &&
+          ShapeBucketsValid(resultShape) &&
+          (forall n: QueryNode :: n in ShapeNodes(resultShape) ==> n.count > 0) &&
+          this.root != null && this.root.add == 0 &&
+          target in ShapeNodes(resultShape) && target.key == key &&
+          target.count == oldCount + 1 &&
+          target.items[oldCount].id == id && target.items[oldCount].maxCap == maxCap &&
+          target.items[oldCount].baseScore + ShapeAccumulatedAdd(resultShape, key) == effective &&
+          ShapeNodes(resultShape) == ShapeNodes(shape) + {target} &&
+          (target !in ShapeNodes(shape) ==> fresh(target) && oldCount == 0) &&
+          (forall n: QueryNode :: n in ShapeNodes(shape) ==> n.priority == old(n.priority)) &&
+          (forall n: QueryNode :: n in ShapeNodes(resultShape) ==>
+            n.items in old(ShapeArrays(shape)) || fresh(n.items)) &&
+          (forall n: QueryNode :: n in ShapeNodes(shape) && n != target ==>
+            n.items == old(n.items) && n.count == old(n.count) &&
+            n.items[..n.count] == old(n.items[..n.count])) &&
+          (target in ShapeNodes(shape) ==> oldCount == old(target.count) &&
+            target.items[..oldCount] == old(target.items[..target.count])) &&
+          (forall n: QueryNode :: n in ShapeNodes(shape) ==>
+            ShapeAccumulatedAdd(resultShape, n.key) == old(ShapeAccumulatedAdd(shape, n.key)))
       ensures old(this.root) == null ==>
         this.root != null && this.root.BucketValid() && this.root.CacheValid() &&
         this.root.key == key &&
@@ -2803,8 +2840,7 @@ module FastQueriesTreap {
             this.root, key, id, effective, maxCap, this.root.add);
         }
       } else {
-        this.root := this.AddAtUncheckedRecursiveFallback(
-          this.root, key, id, effective, maxCap, 0);
+        var target, count, resultShape := this.AddOwned(key, id, effective, maxCap, shape);
       }
     }
 
