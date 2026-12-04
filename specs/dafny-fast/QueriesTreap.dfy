@@ -446,6 +446,29 @@ module FastQueriesTreap {
       }
   }
 
+  lemma ShapeSplitMergePreconditions(shape: QueryShape, key: int)
+    requires ShapeOrdered(shape) && ShapeOwned(shape) && ShapeHeapOrdered(shape)
+    ensures ShapeNodes(ShapeSplitLow(shape, key)) *
+      ShapeNodes(ShapeSplitHigh(shape, key)) == {}
+    ensures ShapeArrays(ShapeSplitLow(shape, key)) *
+      ShapeArrays(ShapeSplitHigh(shape, key)) == {}
+    ensures forall low, high: QueryNode ::
+      (low in ShapeNodes(ShapeSplitLow(shape, key)) &&
+       high in ShapeNodes(ShapeSplitHigh(shape, key))) ==> low.key < high.key
+  {
+    ShapeSplitProperties(shape, key);
+    if ShapeArrays(ShapeSplitLow(shape, key)) *
+        ShapeArrays(ShapeSplitHigh(shape, key)) != {} {
+      var items :| items in ShapeArrays(ShapeSplitLow(shape, key)) &&
+        items in ShapeArrays(ShapeSplitHigh(shape, key));
+      var low :| low in ShapeNodes(ShapeSplitLow(shape, key)) && low.items == items;
+      var high :| high in ShapeNodes(ShapeSplitHigh(shape, key)) && high.items == items;
+      assert low != high;
+      assert low in ShapeNodes(shape) && high in ShapeNodes(shape);
+      assert low.items != high.items;
+    }
+  }
+
   lemma ShapeHeapRotateRight(shape: QueryShape)
     requires shape.QueryBranch? && shape.left.QueryBranch?
     requires ShapeHeapOrdered(shape.left) && ShapeHeapOrdered(shape.right)
@@ -2045,6 +2068,62 @@ module FastQueriesTreap {
     {
       var lowRoot, highRoot, lowShape, highShape := this.SplitOwned(node, key, shape);
       low, high := lowRoot, highRoot;
+    }
+
+    method {:isolate_assertions} PushMergeRootsOwned(left: QueryNode, right: QueryNode,
+        ghost leftShape: QueryShape, ghost rightShape: QueryShape)
+      requires ShapeRoot(leftShape) == left && ShapeRoot(rightShape) == right
+      requires ShapeValid(leftShape) && ShapeValid(rightShape)
+      requires ShapeOrdered(leftShape) && ShapeOrdered(rightShape)
+      requires ShapeOwned(leftShape) && ShapeOwned(rightShape)
+      requires ShapeBucketsValid(leftShape) && ShapeBucketsValid(rightShape)
+      requires ShapeHeapOrdered(leftShape) && ShapeHeapOrdered(rightShape)
+      requires ShapeNodes(leftShape) * ShapeNodes(rightShape) == {}
+      requires forall n: QueryNode :: n in ShapeNodes(leftShape) ==> allocated(n)
+      requires forall n: QueryNode :: n in ShapeNodes(rightShape) ==> allocated(n)
+      modifies ShapeNodes(leftShape), ShapeNodes(rightShape)
+      ensures ShapeValid(leftShape) && ShapeValid(rightShape)
+      ensures ShapeOrdered(leftShape) && ShapeOrdered(rightShape)
+      ensures ShapeOwned(leftShape) && ShapeOwned(rightShape)
+      ensures ShapeBucketsValid(leftShape) && ShapeBucketsValid(rightShape)
+      ensures ShapeHeapOrdered(leftShape) && ShapeHeapOrdered(rightShape)
+      ensures left.add == 0 && right.add == 0
+      ensures left.left == old(left.left) && left.right == old(left.right)
+      ensures right.left == old(right.left) && right.right == old(right.right)
+      ensures ShapeArrays(leftShape) == old(ShapeArrays(leftShape))
+      ensures ShapeArrays(rightShape) == old(ShapeArrays(rightShape))
+      ensures forall n: QueryNode :: n in ShapeNodes(leftShape) + ShapeNodes(rightShape) ==>
+        n.items == old(n.items) && n.count == old(n.count) &&
+        n.items[..n.count] == old(n.items[..n.count]) && n.priority == old(n.priority)
+      ensures forall n: QueryNode :: n in ShapeNodes(leftShape) ==>
+        ShapeAccumulatedAdd(leftShape, n.key) == old(ShapeAccumulatedAdd(leftShape, n.key))
+      ensures forall n: QueryNode :: n in ShapeNodes(rightShape) ==>
+        ShapeAccumulatedAdd(rightShape, n.key) == old(ShapeAccumulatedAdd(rightShape, n.key))
+    {
+      label BeforePushLeft:
+      this.PushOwned(left, leftShape);
+      assert unchanged(ShapeNodes(rightShape));
+      assert ShapeValid(rightShape) && ShapeOrdered(rightShape) && ShapeOwned(rightShape);
+      assert ShapeBucketsValid(rightShape);
+      ShapeHeapOrderedFramed@BeforePushLeft(rightShape);
+      forall n: QueryNode | n in ShapeNodes(rightShape)
+        ensures ShapeAccumulatedAdd(rightShape, n.key) ==
+          old(ShapeAccumulatedAdd(rightShape, n.key))
+      {
+        ShapeAccumulatedAddFramed@BeforePushLeft(rightShape, n.key);
+      }
+      label BeforePushRight:
+      this.PushOwned(right, rightShape);
+      assert unchanged@BeforePushRight(ShapeNodes(leftShape));
+      ShapeHeapOrderedFramed@BeforePushRight(leftShape);
+      assert ShapeValid(leftShape) && ShapeOrdered(leftShape) && ShapeOwned(leftShape);
+      assert ShapeBucketsValid(leftShape);
+      forall n: QueryNode | n in ShapeNodes(leftShape)
+        ensures ShapeAccumulatedAdd(leftShape, n.key) ==
+          old(ShapeAccumulatedAdd(leftShape, n.key))
+      {
+        ShapeAccumulatedAddFramed@BeforePushRight(leftShape, n.key);
+      }
     }
 
     method {:verify false} Merge(left: QueryNode?, right: QueryNode?) returns (result: QueryNode?) {

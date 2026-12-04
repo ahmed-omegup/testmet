@@ -142,7 +142,12 @@ implementation is claimed. No percentage is inferred from verifier counts.
    Its verified callers must supply the original valid heap shape; the unchecked
    range-update caller has not established that precondition. `Merge` and the
    public range-update method remain unchecked, and the subtree-add primitive
-   is not yet connected to them.
+   is not yet connected to them. `ShapeSplitMergePreconditions` proves that
+   the split outputs have disjoint nodes and bucket arrays and ordered keys.
+   `PushMergeRootsOwned` verifies the two-root lazy push used by merge,
+   preserving both shapes, buckets, heap order and existing-key offsets.
+   A verified caller composes split with this helper; the helper is not yet
+   wired into the production merge.
    `InsertNewLeftWithoutRotation` proves attachment
    of a fresh left leaf when its key is smaller and its deterministic priority
    does not exceed the parent's; it preserves the parent's bucket and recomputes

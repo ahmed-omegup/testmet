@@ -337,6 +337,36 @@ module FastQueriesTreapSmoke {
       ShapeAccumulatedAdd(highShape, n.key) == old(ShapeAccumulatedAdd(shape, n.key));
   }
 
+  method {:isolate_assertions} VerifySplitThenPushMergeRoots(tree: QueriesTreap,
+      node: QueryNode?, key: int, ghost shape: QueryShape)
+    requires ShapeRoot(shape) == node
+    requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeOwned(shape)
+    requires ShapeBucketsValid(shape) && ShapeHeapOrdered(shape)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+    requires ShapeSplitLow(shape, key).QueryBranch? &&
+      ShapeSplitHigh(shape, key).QueryBranch?
+    modifies ShapeNodes(shape)
+  {
+    ShapeSplitMergePreconditions(shape, key);
+    label BeforeSplit:
+    var low, high := tree.Split(node, key, shape);
+    ghost var lowShape := ShapeSplitLow(shape, key);
+    ghost var highShape := ShapeSplitHigh(shape, key);
+    assert ShapeArrays(lowShape) == old@BeforeSplit(ShapeArrays(lowShape));
+    assert ShapeArrays(highShape) == old@BeforeSplit(ShapeArrays(highShape));
+    assert ShapeArrays(lowShape) * ShapeArrays(highShape) == {};
+    assert low != null && high != null;
+    label BeforePush:
+    tree.PushMergeRootsOwned(low, high, lowShape, highShape);
+    assert low.add == 0 && high.add == 0;
+    assert ShapeValid(lowShape) && ShapeValid(highShape);
+    assert ShapeArrays(lowShape) * ShapeArrays(highShape) == {};
+    assert forall n: QueryNode :: n in ShapeNodes(lowShape) ==>
+      ShapeAccumulatedAdd(lowShape, n.key) == old@BeforePush(ShapeAccumulatedAdd(lowShape, n.key));
+    assert forall n: QueryNode :: n in ShapeNodes(highShape) ==>
+      ShapeAccumulatedAdd(highShape, n.key) == old@BeforePush(ShapeAccumulatedAdd(highShape, n.key));
+  }
+
   method {:verify false} CheckSplitRuntime(key: int) {
     var tree := new QueriesTreap(0);
     var root := new QueryNode(10, 1, 4, 20);
@@ -355,6 +385,9 @@ module FastQueriesTreapSmoke {
     var low, high := tree.Split(root, key, shape);
     expect (low == null) == (key < 5);
     expect (high == null) == (key >= 20);
+    if low != null && high != null {
+      tree.PushMergeRootsOwned(low, high, ShapeSplitLow(shape, key), ShapeSplitHigh(shape, key));
+    }
     tree.root := if key >= 5 then low else high;
     var leftOffset := tree.AccumulatedAddAtKey(5);
     expect leftOffset == 1;
