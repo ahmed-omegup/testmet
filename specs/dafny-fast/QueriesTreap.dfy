@@ -4061,4 +4061,123 @@ module FastQueriesTreap {
       ids := this.scratch[..this.used];
     }
   }
+
+  class OwnedQueriesTreap {
+    var tree: QueriesTreap
+    ghost var shape: QueryShape
+
+    ghost predicate Valid()
+      reads *
+    {
+      ShapeRoot(this.shape) == this.tree.root &&
+      ShapeValid(this.shape) && ShapeOrdered(this.shape) && ShapeOwned(this.shape) &&
+      ShapeBucketsValid(this.shape) && ShapeHeapOrdered(this.shape) &&
+      (forall n: QueryNode :: n in ShapeNodes(this.shape) ==> n.count > 0)
+    }
+
+    constructor(capacity: nat)
+      ensures this.Valid()
+      ensures this.tree.root == null && this.shape == QueryEmpty
+      ensures fresh(this.tree)
+      ensures forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
+    {
+      this.tree := new QueriesTreap(capacity);
+      this.shape := QueryEmpty;
+    }
+
+    method Add(key: int, id: int, effective: int, maxCap: int) returns (target: QueryNode)
+      requires this.Valid()
+      requires forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
+      modifies this, this.tree, ShapeNodes(this.shape), ShapeArrays(this.shape)
+      ensures this.Valid() && this.tree == old(this.tree)
+      ensures forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
+      ensures target in ShapeNodes(this.shape) && target.key == key
+      ensures target.items[target.count - 1].id == id
+      ensures target.items[target.count - 1].maxCap == maxCap
+      ensures target.items[target.count - 1].baseScore +
+        ShapeAccumulatedAdd(this.shape, key) == effective
+      ensures ShapeNodes(this.shape) == ShapeNodes(old(this.shape)) + {target}
+      ensures fresh(ShapeNodes(this.shape) - ShapeNodes(old(this.shape)))
+      ensures forall n: QueryNode :: n in ShapeNodes(this.shape) ==>
+        n.items in old(ShapeArrays(this.shape)) || fresh(n.items)
+      ensures forall n: QueryNode :: n in ShapeNodes(old(this.shape)) ==> n.priority == old(n.priority)
+      ensures forall n: QueryNode :: n in ShapeNodes(old(this.shape)) && n != target ==>
+        n.items == old(n.items) && n.count == old(n.count) &&
+        n.items[..n.count] == old(n.items[..n.count])
+      ensures target in ShapeNodes(old(this.shape)) ==>
+        target.count == old(target.count) + 1 &&
+        target.items[..old(target.count)] == old(target.items[..target.count])
+      ensures forall n: QueryNode :: n in ShapeNodes(old(this.shape)) ==>
+        ShapeAccumulatedAdd(this.shape, n.key) == old(ShapeAccumulatedAdd(this.shape, n.key))
+    {
+      var inserted, count, newShape :=
+        this.tree.AddOwned(key, id, effective, maxCap, this.shape);
+      label BeforeShape:
+      this.shape := newShape;
+      ShapeHeapOrderedFramed@BeforeShape(newShape);
+      ShapeAccumulatedAddFramed@BeforeShape(newShape, key);
+      forall n: QueryNode | n in ShapeNodes(old(this.shape))
+        ensures ShapeAccumulatedAdd(newShape, n.key) == old(ShapeAccumulatedAdd(this.shape, n.key))
+      {
+        ShapeAccumulatedAddFramed@BeforeShape(newShape, n.key);
+      }
+      target := inserted;
+    }
+
+    method Remove(key: int, id: int)
+      requires this.Valid()
+      requires forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
+      modifies this, this.tree, ShapeNodes(this.shape), ShapeArrays(this.shape)
+      ensures this.Valid() && this.tree == old(this.tree)
+      ensures forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
+      ensures ShapeNodes(this.shape) <= ShapeNodes(old(this.shape))
+      ensures forall n: QueryNode :: n in ShapeNodes(old(this.shape)) ==>
+        n.items == old(n.items) && n.priority == old(n.priority)
+      ensures forall n: QueryNode :: n in ShapeNodes(old(this.shape)) && n.key != key ==>
+        n in ShapeNodes(this.shape) && n.count == old(n.count) &&
+        n.items[..n.count] == old(n.items[..n.count])
+      ensures forall n: QueryNode :: n in ShapeNodes(old(this.shape)) && n.key == key ==>
+        ((n in ShapeNodes(this.shape)) <==> n.count > 0) &&
+        RemovedFrom(old(n.items[..n.count]), n.items[..n.count], id)
+      ensures forall n: QueryNode :: n in ShapeNodes(this.shape) ==>
+        ShapeAccumulatedAdd(this.shape, n.key) == old(ShapeAccumulatedAdd(this.shape, n.key))
+    {
+      var newRoot, newShape := this.tree.RemoveAtOwned(this.tree.root, key, id, this.shape);
+      label BeforeRoot:
+      this.tree.root := newRoot;
+      this.shape := newShape;
+      ShapeHeapOrderedFramed@BeforeRoot(newShape);
+      forall n: QueryNode | n in ShapeNodes(newShape)
+        ensures ShapeAccumulatedAdd(newShape, n.key) == old(ShapeAccumulatedAdd(this.shape, n.key))
+      {
+        ShapeAccumulatedAddFramed@BeforeRoot(newShape, n.key);
+      }
+    }
+
+    method RangeAddKeysGreaterThan(key: int, delta: int)
+      requires this.Valid()
+      requires forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
+      modifies this, this.tree, ShapeNodes(this.shape)
+      ensures this.Valid() && this.tree == old(this.tree)
+      ensures forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
+      ensures ShapeNodes(this.shape) == ShapeNodes(old(this.shape))
+      ensures forall n: QueryNode :: n in ShapeNodes(this.shape) ==>
+        n.items == old(n.items) && n.count == old(n.count) &&
+        n.items[..n.count] == old(n.items[..n.count])
+      ensures forall n: QueryNode :: n in ShapeNodes(this.shape) ==>
+        ShapeAccumulatedAdd(this.shape, n.key) ==
+          old(ShapeAccumulatedAdd(this.shape, n.key)) + (if key < n.key then delta else 0)
+    {
+      ghost var newShape := this.tree.RangeAddKeysGreaterThanOwned(key, delta, this.shape);
+      label BeforeShape:
+      this.shape := newShape;
+      ShapeHeapOrderedFramed@BeforeShape(newShape);
+      forall n: QueryNode | n in ShapeNodes(newShape)
+        ensures ShapeAccumulatedAdd(newShape, n.key) ==
+          old(ShapeAccumulatedAdd(this.shape, n.key)) + (if key < n.key then delta else 0)
+      {
+        ShapeAccumulatedAddFramed@BeforeShape(newShape, n.key);
+      }
+    }
+  }
 }

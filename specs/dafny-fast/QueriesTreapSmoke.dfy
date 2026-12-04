@@ -421,6 +421,18 @@ module FastQueriesTreapSmoke {
     assert ShapeNodes(remaining) <= ShapeNodes(shape);
   }
 
+  method VerifyPersistentWitness()
+  {
+    var owned := new OwnedQueriesTreap(0);
+    var first := owned.Add(10, 1, 5, 30);
+    var second := owned.Add(20, 2, 8, 30);
+    owned.RangeAddKeysGreaterThan(10, -3);
+    owned.Remove(10, 99);
+    owned.Remove(10, 1);
+    owned.Remove(20, 2);
+    assert owned.Valid();
+  }
+
   method {:isolate_assertions} VerifyMergeGraft(isLeft: bool)
   {
     var tree := new QueriesTreap(0);
@@ -1120,6 +1132,24 @@ module FastQueriesTreapSmoke {
   }
 
   method {:verify false} Main() {
+    VerifyPersistentWitness();
+    var ownedSmoke := new OwnedQueriesTreap(0);
+    var ownedFirst := ownedSmoke.Add(10, 1, 5, 30);
+    var ownedSecond := ownedSmoke.Add(20, 2, 8, 30);
+    var ownedIds := ownedSmoke.tree.CollectForValue(25, 5);
+    expect ownedIds == [2];
+    ownedSmoke.RangeAddKeysGreaterThan(10, -3);
+    ownedIds := ownedSmoke.tree.CollectForValue(25, 5);
+    expect ownedIds == [];
+    ownedIds := ownedSmoke.tree.CollectForValue(25, 4);
+    expect ownedIds == [1, 2];
+    ownedSmoke.Remove(10, 99);
+    expect ownedFirst.count == 1;
+    ownedSmoke.Remove(10, 1);
+    ownedIds := ownedSmoke.tree.CollectForValue(25, 0);
+    expect ownedIds == [2] && ownedSecond.count == 1;
+    ownedSmoke.Remove(20, 2);
+    expect ownedSmoke.tree.root == null;
     VerifySameKeyInsertion();
     VerifyGeneralOwnedInsertion();
     VerifyMergeGraft(true);

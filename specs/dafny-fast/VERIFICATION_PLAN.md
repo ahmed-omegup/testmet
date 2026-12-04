@@ -643,16 +643,20 @@ to the next mutation. Ghost arguments are erased at runtime. The default empty
 shape preserves existing source calls, but it does not establish a nonempty
 tree's preconditions: `RangeQueries` and `Engine` callers are still unchecked.
 
-The intended persistent design is a ghost `QueryShape` owned by
-`QueriesTreap`, initialized to `QueryEmpty`, with an invariant tying its root
-to `root` and requiring valid, ordered, disjoint-owned, bucket-valid,
-heap-ordered nodes with nonempty buckets. All mutations must update that
-witness atomically: route insertion through `AddOwned` (or prove the optimized
-cases return equivalent witnesses), removal through `RemoveAtOwned`, and range
-update through `RangeAddKeysGreaterThanOwned`. The footprint must include both
-nodes and bucket arrays, and the engine's ownership must keep these disjoint
-from its other mutable state and the collection scratch array. Verified callers
-must preserve that invariant rather than rely on the current default argument.
-This persistent field and the engine-level framing and refinement proofs have
-not yet been implemented. `CollectInto` and `CollectForValue` are still
+`OwnedQueriesTreap` is a verified witness-owning adapter. Its ghost shape starts
+empty, is tied to the underlying root, and is maintained across insertion,
+removal and range update by the corresponding owned methods. Its contracts
+also require and preserve allocation of every witnessed node, and its mutation
+frames include the affected nodes and bucket arrays. The adapter exposes the
+underlying tree, so verified clients must not mutate it except through
+operations whose contracts re-establish the invariant.
+The adapter and a caller composing insertion, range update and removal verify
+independently; a runtime smoke exercises score changes and deletion.
+
+The adapter is not yet used by `RangeQueries` or `Engine`. Integrating it
+requires ownership and framing proofs separating the treap and its bucket
+arrays from the engine's other mutable state, and proving collection preserves
+the witness. Its insertion uses the general owned algorithm rather than the
+existing public `Add` optimizations, so performance must be measured before
+switching production callers. `CollectInto` and `CollectForValue` are still
 unchecked.
