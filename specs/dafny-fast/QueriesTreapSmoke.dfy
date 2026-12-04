@@ -196,11 +196,13 @@ module FastQueriesTreapSmoke {
     ghost var shape := QueryEmpty;
     var first, count1, shape1 := tree.AddOwned(3, 10, 4, 8, shape);
     assert count1 == 0 && first.items[0].id == 10;
+    assert ShapeHeapOrdered(shape1);
     ghost var firstEntry := first.items[0];
     ghost var firstOffset := ShapeAccumulatedAdd(shape1, 3);
 
     var second, count2, shape2 := tree.AddOwned(1, 11, 30, 15, shape1);
     assert count2 == 0 && second.items[0].id == 11;
+    assert ShapeHeapOrdered(shape2);
     assert first.items[0] == firstEntry;
     assert ShapeAccumulatedAdd(shape2, 3) == firstOffset;
     ghost var secondEntry := second.items[0];
@@ -208,6 +210,7 @@ module FastQueriesTreapSmoke {
 
     var third, count3, shape3 := tree.AddOwned(0, 12, 6, 20, shape2);
     assert count3 == 0 && third.items[0].id == 12;
+    assert ShapeHeapOrdered(shape3);
     assert first.key == 3 && second.key == 1 && third.key == 0;
     assert first in ShapeNodes(shape2) && second in ShapeNodes(shape2);
     assert first != third && second != third;
@@ -218,6 +221,7 @@ module FastQueriesTreapSmoke {
     assert third.items[0].baseScore + ShapeAccumulatedAdd(shape3, 0) == 6;
 
     var fourth, count4, shape4 := tree.AddOwned(1, 13, 40, 25, shape3);
+    assert ShapeHeapOrdered(shape4);
     assert fourth.items[count4].baseScore + ShapeAccumulatedAdd(shape4, 1) == 40;
     expect tree.root.key == 0;
     expect fourth == second && fourth.count == 2;
@@ -225,10 +229,37 @@ module FastQueriesTreapSmoke {
     expect second.items[1].id == 13 && third.items[0].id == 12;
   }
 
+  method {:isolate_assertions} VerifyHeapRebalancing(isLeft: bool, rotates: bool)
+  {
+    var tree := new QueriesTreap(0);
+    var root := new QueryNode(10, 1, 0, 20);
+    var child := new QueryNode(if isLeft then 5 else 15, 2, 0, 20);
+    root.priority := 10;
+    child.priority := if rotates then 11 else 10;
+    if isLeft {
+      root.left := child;
+    } else {
+      root.right := child;
+    }
+    ghost var leaf := QueryBranch(child, QueryEmpty, QueryEmpty);
+    ghost var shape := if isLeft then QueryBranch(root, leaf, QueryEmpty)
+      else QueryBranch(root, QueryEmpty, leaf);
+    assert ShapeValid(leaf) && ShapeHeapOrdered(leaf);
+    assert ShapeValid(shape.left) && ShapeValid(shape.right);
+    assert ShapeOrdered(leaf) && ShapeOrdered(QueryEmpty);
+    assert ShapeOrdered(shape.left) && ShapeOrdered(shape.right);
+    assert ShapeOrdered(shape) && ShapeOwned(shape) && ShapeBucketsValid(shape);
+    assert ShapeHeapRebalanceReady(shape, isLeft);
+    var result, resultShape := tree.RebalanceAfterInsertOwned(root, isLeft, shape);
+    assert ShapeRoot(resultShape) == result && ShapeHeapOrdered(resultShape);
+    assert ShapeNodes(resultShape) == {root, child};
+  }
+
   method VerifyPublicGeneralAdd(tree: QueriesTreap, key: int, id: int,
       effective: int, maxCap: int, ghost shape: QueryShape)
     requires ShapeRoot(shape) == tree.root
     requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeOwned(shape)
+    requires ShapeHeapOrdered(shape)
     requires ShapeBucketsValid(shape)
     requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0 && allocated(n)
     requires !AddUsesSpecialCase(tree.root, key)
@@ -239,7 +270,7 @@ module FastQueriesTreapSmoke {
     ghost var resultShape, target, count :|
       ShapeRoot(resultShape) == tree.root &&
       ShapeValid(resultShape) && ShapeOrdered(resultShape) && ShapeOwned(resultShape) &&
-      ShapeBucketsValid(resultShape) &&
+      ShapeBucketsValid(resultShape) && ShapeHeapOrdered(resultShape) &&
       target in ShapeNodes(resultShape) && target.key == key &&
       target.count == count + 1 &&
       target.BucketValid() && 0 <= count < target.items.Length && target.items[count] != null &&

@@ -120,7 +120,13 @@ implementation is claimed. No percentage is inferred from verifier counts.
    exact node-set growth and the new entry's effective score. `AddOwned` exposes this on a tree with
    a caller-provided ghost shape, and a verified caller composes insertions.
    Rotation accepts a stale parent cache and restores it without an extra pull.
-   The contract does not yet establish a treap heap-priority invariant.
+   `ShapeHeapOrdered` defines the treap heap-priority invariant. Lazy push
+   preserves it, and child linking and rebalancing preserve it when both
+   subtrees are heaps and the unaffected and middle subtree roots satisfy the
+   stated priority bounds. Recursive owned insertion establishes these bounds
+   and preserves heap order from an initially heap-ordered shape, including
+   rotations. `AddOwned` and the general shape-witness case of public `Add`
+   expose this conditional guarantee.
    Production `Add` uses `AddOwned` for the general recursive case with a
    caller-provided ghost shape, while retaining its existing optimized cases.
    Its general-case contract returns the resulting shape existentially. Other

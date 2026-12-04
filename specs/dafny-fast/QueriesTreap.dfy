@@ -357,6 +357,124 @@ module FastQueriesTreap {
       ShapeOrdered(left) && ShapeOrdered(right)
   }
 
+  ghost predicate ShapeHeapOrdered(shape: QueryShape)
+    reads *
+    decreases shape
+  {
+    match shape
+    case QueryEmpty => true
+    case QueryBranch(node, left, right) =>
+      (left.QueryBranch? ==> left.node.priority <= node.priority) &&
+      (right.QueryBranch? ==> right.node.priority <= node.priority) &&
+      ShapeHeapOrdered(left) && ShapeHeapOrdered(right)
+  }
+
+  ghost predicate ShapeHeapRebalanceReady(shape: QueryShape, isLeft: bool)
+    requires shape.QueryBranch?
+    reads *
+  {
+    ShapeHeapOrdered(shape.left) && ShapeHeapOrdered(shape.right) &&
+    (if isLeft then
+      (shape.right.QueryBranch? ==> shape.right.node.priority <= shape.node.priority) &&
+      (shape.left.QueryBranch? && shape.left.node.priority > shape.node.priority &&
+        shape.left.right.QueryBranch? ==>
+          shape.left.right.node.priority <= shape.node.priority)
+    else
+      (shape.left.QueryBranch? ==> shape.left.node.priority <= shape.node.priority) &&
+      (shape.right.QueryBranch? && shape.right.node.priority > shape.node.priority &&
+        shape.right.left.QueryBranch? ==>
+          shape.right.left.node.priority <= shape.node.priority))
+  }
+
+  lemma ShapeHeapPriorityBound(shape: QueryShape, bound: int)
+    requires ShapeHeapOrdered(shape)
+    requires shape.QueryBranch? ==> shape.node.priority <= bound
+    ensures forall n: QueryNode :: n in ShapeNodes(shape) ==> n.priority <= bound
+    decreases shape
+  {
+    match shape
+    case QueryEmpty =>
+    case QueryBranch(node, left, right) =>
+      ShapeHeapPriorityBound(left, bound);
+      ShapeHeapPriorityBound(right, bound);
+  }
+
+  lemma ShapeHeapRotateRight(shape: QueryShape)
+    requires shape.QueryBranch? && shape.left.QueryBranch?
+    requires ShapeHeapOrdered(shape.left) && ShapeHeapOrdered(shape.right)
+    requires shape.left.node.priority > shape.node.priority
+    requires shape.right.QueryBranch? ==> shape.right.node.priority <= shape.node.priority
+    requires shape.left.right.QueryBranch? ==>
+      shape.left.right.node.priority <= shape.node.priority
+    ensures ShapeHeapOrdered(QueryBranch(shape.left.node, shape.left.left,
+      QueryBranch(shape.node, shape.left.right, shape.right)))
+  {
+  }
+
+  lemma ShapeHeapRotateLeft(shape: QueryShape)
+    requires shape.QueryBranch? && shape.right.QueryBranch?
+    requires ShapeHeapOrdered(shape.left) && ShapeHeapOrdered(shape.right)
+    requires shape.right.node.priority > shape.node.priority
+    requires shape.left.QueryBranch? ==> shape.left.node.priority <= shape.node.priority
+    requires shape.right.left.QueryBranch? ==>
+      shape.right.left.node.priority <= shape.node.priority
+    ensures ShapeHeapOrdered(QueryBranch(shape.right.node,
+      QueryBranch(shape.node, shape.left, shape.right.left), shape.right.right))
+  {
+  }
+
+  twostate lemma ShapeHeapOrderedFramed(shape: QueryShape)
+    requires old(ShapeHeapOrdered(shape))
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> old(allocated(n))
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.priority == old(n.priority)
+    ensures ShapeHeapOrdered(shape)
+    decreases shape
+  {
+    match shape
+    case QueryEmpty =>
+    case QueryBranch(_, left, right) =>
+      assert ShapeNodes(left) <= ShapeNodes(shape);
+      assert ShapeNodes(right) <= ShapeNodes(shape);
+      ShapeHeapOrderedFramed(left);
+      ShapeHeapOrderedFramed(right);
+  }
+
+  twostate lemma ShapeHeapGraftReady(shape: QueryShape, new child: QueryShape,
+      new target: QueryNode, isLeft: bool)
+    requires shape.QueryBranch? && old(ShapeHeapOrdered(shape))
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> old(allocated(n))
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.priority == old(n.priority)
+    requires ShapeValid(child) && ShapeHeapOrdered(child)
+    requires ShapeNodes(child) <=
+      ShapeNodes(if isLeft then shape.left else shape.right) + {target}
+    requires child.QueryBranch? && child.node.priority > shape.node.priority ==> child.node == target
+    ensures ShapeHeapRebalanceReady(
+      if isLeft then QueryBranch(shape.node, child, shape.right)
+      else QueryBranch(shape.node, shape.left, child), isLeft)
+  {
+    ShapeHeapOrderedFramed(shape);
+    ShapeHeapPriorityBound(shape, shape.node.priority);
+    if isLeft {
+      assert ShapeNodes(shape.right) <= ShapeNodes(shape);
+      ShapeHeapOrderedFramed(shape.right);
+      if child.QueryBranch? && child.node.priority > shape.node.priority &&
+          child.right.QueryBranch? {
+        assert target == child.node && target !in ShapeNodes(child.right);
+        assert child.right.node in ShapeNodes(child.right);
+        assert child.right.node in ShapeNodes(shape);
+      }
+    } else {
+      assert ShapeNodes(shape.left) <= ShapeNodes(shape);
+      ShapeHeapOrderedFramed(shape.left);
+      if child.QueryBranch? && child.node.priority > shape.node.priority &&
+          child.left.QueryBranch? {
+        assert target == child.node && target !in ShapeNodes(child.left);
+        assert child.left.node in ShapeNodes(child.left);
+        assert child.left.node in ShapeNodes(shape);
+      }
+    }
+  }
+
   lemma ShapeAboveHasNoMatch(shape: QueryShape, value: int, cutoff: int, accumulated: int)
     requires ShapeValid(shape)
     requires forall node: QueryNode :: node in ShapeNodes(shape) ==> value < node.key
@@ -918,6 +1036,7 @@ module FastQueriesTreap {
         n.items == old(n.items) && n.count == old(n.count) &&
         n.items[..n.count] == old(n.items[..n.count])
       ensures forall n: QueryNode :: n in ShapeNodes(shape) ==> n.priority == old(n.priority)
+      ensures old(ShapeHeapOrdered(shape)) ==> ShapeHeapOrdered(shape)
       ensures node.add == 0 && node.localAdd == old(node.localAdd + node.add)
       ensures node.left == old(node.left) && node.right == old(node.right)
       ensures node.priority == old(node.priority) && node.items == old(node.items)
@@ -973,6 +1092,10 @@ module FastQueriesTreap {
       assert forall n: QueryNode :: n in ShapeNodes(shape) ==> n.items == old(n.items);
       assert ShapeOwned(shape);
       assert ShapeBucketsValid(shape);
+      if old(ShapeHeapOrdered(shape)) {
+        assert forall n: QueryNode :: n in ShapeNodes(shape) ==> n.priority == old(n.priority);
+        ShapeHeapOrderedFramed(shape);
+      }
       forall key: int |
           key == node.key ||
           (key < node.key && shape.left.QueryBranch?) ||
@@ -1215,6 +1338,9 @@ module FastQueriesTreap {
       modifies node, node.left, node.right
       ensures ShapeRoot(resultShape) == root
       ensures ShapeNodes(resultShape) == ShapeNodes(shape)
+      ensures root == node ||
+        (isLeft && root == old(node.left)) || (!isLeft && root == old(node.right))
+      ensures root != node ==> root.priority > node.priority
       ensures ShapeValid(resultShape) && ShapeOrdered(resultShape)
       ensures ShapeOwned(resultShape) && ShapeBucketsValid(resultShape)
       ensures root.add == 0
@@ -1222,9 +1348,11 @@ module FastQueriesTreap {
         n.items == old(n.items) && n.count == old(n.count) &&
         n.items[..n.count] == old(n.items[..n.count])
       ensures forall n: QueryNode :: n in ShapeNodes(shape) ==> n.priority == old(n.priority)
+      ensures old(ShapeHeapRebalanceReady(shape, isLeft)) ==> ShapeHeapOrdered(resultShape)
       ensures forall key: int ::
         ShapeAccumulatedAdd(resultShape, key) == old(ShapeAccumulatedAdd(shape, key))
     {
+      label Entry:
       if isLeft && node.left != null && node.left.priority > node.priority {
         assert shape.left.QueryBranch?;
         root, resultShape := this.RotateRightOwned(node, shape);
@@ -1257,6 +1385,20 @@ module FastQueriesTreap {
           ShapeAccumulatedAddFramed(shape, key);
         }
       }
+      if old@Entry(ShapeHeapRebalanceReady(shape, isLeft)) {
+        assert ShapeNodes(shape.left) <= ShapeNodes(shape);
+        assert ShapeNodes(shape.right) <= ShapeNodes(shape);
+        ShapeHeapOrderedFramed@Entry(shape.left);
+        ShapeHeapOrderedFramed@Entry(shape.right);
+        assert forall n: QueryNode :: n in ShapeNodes(shape) ==>
+          n.priority == old@Entry(n.priority);
+        assert ShapeHeapRebalanceReady(shape, isLeft);
+        if isLeft && shape.left.QueryBranch? && shape.left.node.priority > node.priority {
+          ShapeHeapRotateRight(shape);
+        } else if !isLeft && shape.right.QueryBranch? && shape.right.node.priority > node.priority {
+          ShapeHeapRotateLeft(shape);
+        }
+      }
     }
 
     method {:isolate_assertions} LinkChildAndRebalanceOwned(node: QueryNode, isLeft: bool,
@@ -1275,12 +1417,15 @@ module FastQueriesTreap {
       modifies ShapeNodes(joined)
       ensures ShapeRoot(resultShape) == root
       ensures ShapeNodes(resultShape) == ShapeNodes(joined)
+      ensures root == node || root == child
+      ensures root != node ==> root.priority > node.priority
       ensures ShapeValid(resultShape) && ShapeOrdered(resultShape)
       ensures ShapeOwned(resultShape) && ShapeBucketsValid(resultShape)
       ensures root.add == 0
       ensures forall n: QueryNode :: n in ShapeNodes(joined) ==>
         n.items == old(n.items) && n.count == old(n.count) &&
         n.items[..n.count] == old(n.items[..n.count]) && n.priority == old(n.priority)
+      ensures old(ShapeHeapRebalanceReady(joined, isLeft)) ==> ShapeHeapOrdered(resultShape)
       ensures forall k: int ::
         ShapeAccumulatedAdd(resultShape, k) == old(ShapeAccumulatedAdd(joined, k))
     {
@@ -1304,6 +1449,11 @@ module FastQueriesTreap {
       assert node.left != null ==> node.left in ShapeNodes(joined.left);
       assert node.right != null ==> node.right in ShapeNodes(joined.right);
       assert ShapeNodes(joined.left) <= ShapeNodes(joined) && ShapeNodes(joined.right) <= ShapeNodes(joined);
+      if old@Entry(ShapeHeapRebalanceReady(joined, isLeft)) {
+        ShapeHeapOrderedFramed@Entry(joined.left);
+        ShapeHeapOrderedFramed@Entry(joined.right);
+        assert ShapeHeapRebalanceReady(joined, isLeft);
+      }
       label Linked:
       root, resultShape := this.RebalanceAfterInsertOwned(node, isLeft, joined);
       forall n: QueryNode | n in ShapeNodes(joined)
@@ -1327,6 +1477,8 @@ module FastQueriesTreap {
       ensures ShapeValid(resultShape) && ShapeOrdered(resultShape) && ShapeOwned(resultShape)
       ensures ShapeBucketsValid(resultShape)
       ensures forall n: QueryNode :: n in ShapeNodes(resultShape) ==> n.count > 0
+      ensures old(ShapeHeapOrdered(shape)) ==>
+        ShapeHeapOrdered(resultShape) && (node == null || root == node || root == target)
       ensures root.add == 0
       ensures target in ShapeNodes(resultShape) && target.key == key
       ensures target.count == oldCount + 1
@@ -1376,6 +1528,12 @@ module FastQueriesTreap {
           root := node;
           target := node;
           resultShape := shape;
+          if old(ShapeHeapOrdered(shape)) {
+            assert old@AfterPush(ShapeHeapOrdered(shape));
+            assert forall n: QueryNode :: n in ShapeNodes(shape) ==>
+              n.priority == old@AfterPush(n.priority);
+            ShapeHeapOrderedFramed@AfterPush(shape);
+          }
           assert target.items[oldCount].baseScore + accumulated +
             ShapeAccumulatedAdd(resultShape, key) == effective;
           forall n: QueryNode | n in ShapeNodes(shape) && n != target
@@ -1393,6 +1551,13 @@ module FastQueriesTreap {
           var child, inserted, count, childShape :=
             this.AddAtRecursiveOwned(node.left, key, id, effective, maxCap,
               accumulated, shape.left);
+          if old(ShapeHeapOrdered(shape)) {
+            assert old@AfterPush(ShapeHeapOrdered(shape));
+            assert ShapeHeapOrdered(childShape);
+            assert child == old@AfterPush(node.left) || child == inserted;
+            assert child.priority > node.priority ==> child == inserted;
+            ShapeHeapGraftReady@AfterPush(shape, childShape, inserted, true);
+          }
           assert node !in ShapeNodes(childShape);
           ghost var childOffset := ShapeAccumulatedAdd(childShape, key);
           assert inserted.items[count].baseScore + accumulated + childOffset == effective;
@@ -1474,6 +1639,12 @@ module FastQueriesTreap {
           assert forall n: QueryNode :: n in ShapeNodes(joined) ==> allocated(n);
           label PreLink:
           root, resultShape := this.LinkChildAndRebalanceOwned(node, true, child, joined);
+          if old(ShapeHeapOrdered(shape)) {
+            assert ShapeHeapOrdered(resultShape);
+            assert root == node || root == child;
+            assert child.priority > node.priority ==> child == inserted;
+            assert root == node || root == inserted;
+          }
           assert ShapeAccumulatedAdd(resultShape, key) == old@PreLink(ShapeAccumulatedAdd(joined, key));
           assert target.items[oldCount].baseScore + accumulated +
             ShapeAccumulatedAdd(resultShape, key) == effective;
@@ -1481,6 +1652,13 @@ module FastQueriesTreap {
           var child, inserted, count, childShape :=
             this.AddAtRecursiveOwned(node.right, key, id, effective, maxCap,
               accumulated, shape.right);
+          if old(ShapeHeapOrdered(shape)) {
+            assert old@AfterPush(ShapeHeapOrdered(shape));
+            assert ShapeHeapOrdered(childShape);
+            assert child == old@AfterPush(node.right) || child == inserted;
+            assert child.priority > node.priority ==> child == inserted;
+            ShapeHeapGraftReady@AfterPush(shape, childShape, inserted, false);
+          }
           assert node !in ShapeNodes(childShape);
           ghost var childOffset := ShapeAccumulatedAdd(childShape, key);
           assert inserted.items[count].baseScore + accumulated + childOffset == effective;
@@ -1540,6 +1718,12 @@ module FastQueriesTreap {
           assert forall n: QueryNode :: n in ShapeNodes(joined) ==> allocated(n);
           label PreLink:
           root, resultShape := this.LinkChildAndRebalanceOwned(node, false, child, joined);
+          if old(ShapeHeapOrdered(shape)) {
+            assert ShapeHeapOrdered(resultShape);
+            assert root == node || root == child;
+            assert child.priority > node.priority ==> child == inserted;
+            assert root == node || root == inserted;
+          }
           assert ShapeAccumulatedAdd(resultShape, key) == old@PreLink(ShapeAccumulatedAdd(joined, key));
           assert target.items[oldCount].baseScore + accumulated +
             ShapeAccumulatedAdd(resultShape, key) == effective;
@@ -1557,6 +1741,7 @@ module FastQueriesTreap {
       ensures ShapeRoot(resultShape) == this.root
       ensures ShapeValid(resultShape) && ShapeOrdered(resultShape) && ShapeOwned(resultShape)
       ensures ShapeBucketsValid(resultShape)
+      ensures old(ShapeHeapOrdered(shape)) ==> ShapeHeapOrdered(resultShape)
       ensures forall n: QueryNode :: n in ShapeNodes(resultShape) ==> n.count > 0
       ensures this.root != null && this.root.add == 0
       ensures target in ShapeNodes(resultShape) && target.key == key
@@ -1582,6 +1767,10 @@ module FastQueriesTreap {
         this.AddAtRecursiveOwned(this.root, key, id, effective, maxCap, 0, shape);
       label BeforeRootChange:
       this.root := newRoot;
+      if old(ShapeHeapOrdered(shape)) {
+        assert unchanged@BeforeRootChange(ShapeNodes(newShape));
+        ShapeHeapOrderedFramed@BeforeRootChange(newShape);
+      }
       ShapeAccumulatedAddFramed@BeforeRootChange(newShape, key);
       forall n: QueryNode | n in ShapeNodes(shape)
         ensures ShapeAccumulatedAdd(newShape, n.key) == old(ShapeAccumulatedAdd(shape, n.key))
@@ -2720,6 +2909,7 @@ module FastQueriesTreap {
           ShapeRoot(resultShape) == this.root &&
           ShapeValid(resultShape) && ShapeOrdered(resultShape) && ShapeOwned(resultShape) &&
           ShapeBucketsValid(resultShape) &&
+          (old(ShapeHeapOrdered(shape)) ==> ShapeHeapOrdered(resultShape)) &&
           (forall n: QueryNode :: n in ShapeNodes(resultShape) ==> n.count > 0) &&
           this.root != null && this.root.add == 0 &&
           target in ShapeNodes(resultShape) && target.key == key &&
