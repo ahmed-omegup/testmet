@@ -1649,6 +1649,47 @@ module FastQueriesTreap {
       }
     }
 
+    method {:isolate_assertions} AddExistingRootKeyOwned(node: QueryNode, key: int, id: int,
+        effective: int, maxCap: int, accumulated: int, ghost shape: QueryShape)
+        returns (target: QueryNode, oldCount: nat, targetAccumulated: int)
+      requires ShapeValid(shape) && ShapeOwned(shape) && ShapeRoot(shape) == node
+      requires ShapeOrdered(shape) && key == node.key
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0 && n.BucketValid() && allocated(n)
+      modifies node, node.items
+      ensures ShapeValid(shape) && ShapeOwned(shape) && ShapeOrdered(shape)
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) ==> n.BucketValid() && n.count > 0
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) ==>
+        n.left == old(n.left) && n.right == old(n.right) &&
+        n.add == old(n.add) && n.localAdd == old(n.localAdd) &&
+        n.priority == old(n.priority)
+      ensures node.BucketValid() && node.CacheValid()
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) ==>
+        n.items == old(n.items) || fresh(n.items)
+      ensures target == node && target in ShapeNodes(shape) && target.key == key
+      ensures target.BucketValid() && old(target.BucketValid())
+      ensures oldCount == old(target.count) && target.count == oldCount + 1
+      ensures target.items[..oldCount] == old(target.items[..target.count])
+      ensures old(target.count) == old(target.items.Length) ==> fresh(target.items)
+      ensures old(target.count) < old(target.items.Length) ==> target.items == old(target.items)
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) && n != target ==>
+        n.BucketValid() && old(n.BucketValid()) &&
+        n.items == old(n.items) && n.count == old(n.count) &&
+        n.items[..n.count] == old(n.items[..n.count])
+      ensures oldCount < target.items.Length
+      ensures target.items[oldCount] != null && fresh(target.items[oldCount])
+      ensures target.items[oldCount].id == id && target.items[oldCount].maxCap == maxCap
+      ensures target.items[oldCount].baseScore +
+        target.localAdd + target.add + targetAccumulated == effective
+      ensures targetAccumulated + target.localAdd + target.add ==
+        accumulated + old(ShapeAccumulatedAdd(shape, key))
+    {
+      assert shape.QueryBranch? && shape.node == node;
+      oldCount := node.count;
+      targetAccumulated := accumulated;
+      this.InsertAtExistingKey(node, id, effective, maxCap, accumulated);
+      target := node;
+    }
+
     method {:isolate_assertions} AddExistingKeyOwned(node: QueryNode, key: int, id: int,
         effective: int, maxCap: int, accumulated: int, ghost shape: QueryShape)
         returns (target: QueryNode, oldCount: nat, targetAccumulated: int)
@@ -1689,18 +1730,61 @@ module FastQueriesTreap {
         target.localAdd + target.add + targetAccumulated == effective
       ensures targetAccumulated + target.localAdd + target.add ==
         accumulated + old(ShapeAccumulatedAdd(shape, key))
-      decreases shape
+      decreases shape, 1
     {
-      ghost var leftShape := shape.left;
-      ghost var rightShape := shape.right;
       assert shape.QueryBranch?;
       assert shape.node == node;
       if key == node.key {
-        oldCount := node.count;
-        targetAccumulated := accumulated;
-        this.InsertAtExistingKey(node, id, effective, maxCap, accumulated);
-        target := node;
-      } else if key < node.key {
+        target, oldCount, targetAccumulated :=
+          this.AddExistingRootKeyOwned(node, key, id, effective, maxCap, accumulated, shape);
+      } else {
+        target, oldCount, targetAccumulated :=
+          this.AddExistingDescendantKeyOwned(node, key, id, effective, maxCap, accumulated, shape);
+      }
+    }
+
+    method {:isolate_assertions} AddExistingDescendantKeyOwned(node: QueryNode, key: int, id: int,
+        effective: int, maxCap: int, accumulated: int, ghost shape: QueryShape)
+        returns (target: QueryNode, oldCount: nat, targetAccumulated: int)
+      requires ShapeValid(shape) && ShapeOwned(shape) && ShapeRoot(shape) == node
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.BucketValid()
+      requires exists n: QueryNode :: n in ShapeNodes(shape) && n.key == key
+      requires ShapeOrdered(shape) && key != node.key
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+      modifies ShapePathNodes(shape, key), ShapePathArrays(shape, key)
+      ensures ShapeValid(shape) && ShapeOwned(shape) && ShapeOrdered(shape)
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) ==> n.BucketValid() && n.count > 0
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) ==>
+        n.left == old(n.left) && n.right == old(n.right) &&
+        n.add == old(n.add) && n.localAdd == old(n.localAdd) &&
+        n.priority == old(n.priority)
+      ensures node.BucketValid() && node.CacheValid()
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) ==>
+        n.items == old(n.items) || fresh(n.items)
+      ensures target in ShapeNodes(shape) && target.key == key
+      ensures target.BucketValid() && old(target.BucketValid())
+      ensures oldCount == old(target.count) && target.count == oldCount + 1
+      ensures target.items[..oldCount] == old(target.items[..target.count])
+      ensures old(target.count) == old(target.items.Length) ==> fresh(target.items)
+      ensures old(target.count) < old(target.items.Length) ==> target.items == old(target.items)
+      ensures forall n: QueryNode :: n in ShapeNodes(shape) && n != target ==>
+        n.BucketValid() && old(n.BucketValid()) &&
+        n.items == old(n.items) && n.count == old(n.count) &&
+        n.items[..n.count] == old(n.items[..n.count])
+      ensures oldCount < target.items.Length
+      ensures target.items[oldCount] != null && fresh(target.items[oldCount])
+      ensures target.items[oldCount].id == id && target.items[oldCount].maxCap == maxCap
+      ensures target.items[oldCount].baseScore +
+        target.localAdd + target.add + targetAccumulated == effective
+      ensures targetAccumulated + target.localAdd + target.add ==
+        accumulated + old(ShapeAccumulatedAdd(shape, key))
+      decreases shape, 0
+    {
+      ghost var leftShape := shape.left;
+      ghost var rightShape := shape.right;
+      assert shape.QueryBranch? && shape.node == node;
+      if key < node.key {
         ShapePathWithinShape(leftShape, key);
         ShapePathLeftSubset(node, leftShape, rightShape, key);
         assert shape == QueryBranch(node, leftShape, rightShape);

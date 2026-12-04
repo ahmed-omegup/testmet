@@ -109,7 +109,10 @@ implementation is claimed. No percentage is inferred from verifier counts.
    and keys whose first search step enters an existing child. The latter
    includes all existing keys, but not every absent key: pushing into an empty
    child changes that absent key's path offset. A two-state framing lemma and
-   a verified multi-level caller support this contract. `AddAtRecursiveOwned`
+   a verified multi-level caller support this contract. Existing-key insertion
+   separates root-bucket insertion from descendant recursion and cache repair;
+   the dispatcher and both cases verify against the same ownership, bucket,
+   score and framing guarantees. `AddAtRecursiveOwned`
    composes shape-aware push, arbitrary-depth recursion and arbitrary-subtree
    rotations in both directions. Its verified contract preserves shape,
    ordering, bucket ownership, cache and bucket validity, existing bucket
