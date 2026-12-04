@@ -129,9 +129,9 @@ implementation is claimed. No percentage is inferred from verifier counts.
    expose this conditional guarantee.
    Production `Add` uses `AddOwned` for the general recursive case with a
    caller-provided ghost shape, while retaining its existing optimized cases.
-   Its general-case contract returns the resulting shape existentially. Other
-   mutations do not yet maintain a shape witness, and unchecked callers have
-   not established this new precondition. `AddAt` also routes its general case
+   Its general-case contract returns the resulting shape existentially. No
+   persistent shape witness is maintained, and unchecked callers have not
+   established this precondition. `AddAt` also routes its general case
    through verified recursive insertion when given a valid shape witness; the
    unchecked recursive insertion fallback has been removed. `ApplySubtreeAddOwned`
    proves that a whole-subtree lazy increment preserves the shape, bucket and
@@ -139,23 +139,21 @@ implementation is claimed. No percentage is inferred from verifier counts.
    `Split` now uses a verified recursive shape-witness implementation. It
    partitions nodes at the requested key, preserves bucket entries, ownership,
    caches and heap order, and preserves each existing key's accumulated score.
-   Its verified callers must supply the original valid heap shape; the unchecked
-   range-update caller has not established that precondition. `Merge` and the
-   public range-update method remain unchecked, and the subtree-add primitive
-   is not yet connected to them. `ShapeSplitMergePreconditions` proves that
+   Its verified callers must supply the original valid heap shape.
+   `ShapeSplitMergePreconditions` proves that
    the split outputs have disjoint nodes and bucket arrays and ordered keys.
    `PushMergeRootsOwned` verifies the two-root lazy push used by merge,
    preserving both shapes, buckets, heap order and existing-key offsets.
-   A verified caller composes split with this helper; the helper is not yet
-   wired into the production merge. `LinkMergeChildOwned` verifies grafting
-   an already ordered, owned heap-shaped child and repairing the parent cache,
+   A verified caller composes split with this helper. `LinkMergeChildOwned`
+   verifies grafting an already ordered, owned heap-shaped child and repairing the parent cache,
    preserving bucket contents and accumulated offsets. A focused caller tests
    both link directions with pending lazy offsets. `MergeOwned` now verifies
    the recursive merge of two key-separated owned shapes (0 errors with a
    300 s per-assertion limit, once the proof was split into explicit facts): the result is valid, ordered, owned, bucket-valid and
    heap-ordered, has exactly the union of nodes, and preserves every key's
-   accumulated offset. A smoke caller composes `Split` with it. The production
-   `Merge` is still unchecked because its callers carry no shape witness.
+   accumulated offset. A smoke caller composes `Split` with it. The public
+   range update and removal now use the owned implementations, including
+   `MergeOwned`; the previous unchecked merge and removal helpers were removed.
    `InsertNewLeftWithoutRotation` proves attachment
    of a fresh left leaf when its key is smaller and its deterministic priority
    does not exceed the parent's; it preserves the parent's bucket and recomputes
@@ -188,12 +186,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
    rotations, and cases where the new priority exceeds a non-leaf ancestor,
    remain unsupported by this older restricted entry point. The newer general
    `AddAt` path requires the shape witness described above.
-   `QueriesTreap.dfy` still contains six `{:verify false}` methods.
-   Before the general recursive insertion proof, the included query-treap smoke
-   verification passed with Dafny 4.11.0 using a 2 GB container, two cores and a
-   60-second per-batch limit. The current combined run exceeds the runner's
-   120-second limit; the new insertion, its dependencies and focused callers
-   have been verified separately. Grouping the
+   `QueriesTreap.dfy` now contains two `{:verify false}` methods:
+   `CollectInto` and `CollectForValue`.
+   The included query-treap smoke and implementation verify together with
+   Dafny 4.11.0 using a 3 GB container, two cores and a 300-second
+   per-assertion limit (7342 verified, 0 errors). Grouping the
    insertion and smoke assertions avoids the overhead of isolating each one;
    `AddExistingKeyOwned` still uses isolated assertions.
    `RotateLeft` and `RotateRight`
@@ -203,7 +200,7 @@ implementation is claimed. No percentage is inferred from verifier counts.
    `Add` proves empty-root insertion, same-key root insertion, distinct-key
    leaf insertion with or without rotation, and no-rotation insertion into an
    empty child of a non-leaf root. Existing unverified callers do not establish
-   this restriction; general insertion remains unproved.
+   this restriction; end-to-end insertion callers remain unproved.
    The restricted public precondition must be replaced with a tree-wide
    ownership invariant and a verified recursive contract. An isolated
    initial broad shape-witness experiment for existing-key descent remains
@@ -634,10 +631,28 @@ must not be interpreted as verifying them. LMDB, its C# binding, the host,
 generated code, compiler, runtime, operating system and hardware are outside
 the present Dafny proof; any claim about them requires separately justified
 contracts or evidence. The benchmark flags trade crash durability for speed.
-## Range-add and remove (owned versions)
 
-`RangeAddKeysGreaterThanOwned` and `RemoveAtOwned` (with `RemoveAtKeyOwned`,
-`ApplyHighSubtreeAddOwned`) are verified against shape witnesses. The public
-`RemoveAt`, `Remove`, `RangeAddKeysGreaterThan`, `Merge`, `CollectInto` and
-`CollectForValue` remain `{:verify false}` until a persistent shape witness is
-wired through the engine.
+## Query shape witness integration
+
+The verified public `Remove` and `RangeAddKeysGreaterThan` take a ghost input
+shape and expose an existential result shape. Their contracts preserve the
+heap, ownership, ordering, cache and bucket invariants; removal specifies the
+affected bucket and range update specifies per-node lazy offsets. The verified
+`VerifyPublicRangeThenRemove` caller chooses the result witness and passes it
+to the next mutation. Ghost arguments are erased at runtime. The default empty
+shape preserves existing source calls, but it does not establish a nonempty
+tree's preconditions: `RangeQueries` and `Engine` callers are still unchecked.
+
+The intended persistent design is a ghost `QueryShape` owned by
+`QueriesTreap`, initialized to `QueryEmpty`, with an invariant tying its root
+to `root` and requiring valid, ordered, disjoint-owned, bucket-valid,
+heap-ordered nodes with nonempty buckets. All mutations must update that
+witness atomically: route insertion through `AddOwned` (or prove the optimized
+cases return equivalent witnesses), removal through `RemoveAtOwned`, and range
+update through `RangeAddKeysGreaterThanOwned`. The footprint must include both
+nodes and bucket arrays, and the engine's ownership must keep these disjoint
+from its other mutable state and the collection scratch array. Verified callers
+must preserve that invariant rather than rely on the current default argument.
+This persistent field and the engine-level framing and refinement proofs have
+not yet been implemented. `CollectInto` and `CollectForValue` are still
+unchecked.

@@ -2369,22 +2369,6 @@ module FastQueriesTreap {
       }
     }
 
-    method {:verify false} Merge(left: QueryNode?, right: QueryNode?) returns (result: QueryNode?) {
-      if left == null { result := right; return; }
-      if right == null { result := left; return; }
-      this.Push(left);
-      this.Push(right);
-      if left.priority > right.priority {
-        left.right := this.Merge(left.right, right);
-        this.Pull(left);
-        result := left;
-      } else {
-        right.left := this.Merge(left, right.left);
-        this.Pull(right);
-        result := right;
-      }
-    }
-
     method AddAtLeaf(node: QueryNode, key: int, id: int,
         effective: int, maxCap: int, accumulated: int) returns (root: QueryNode)
       requires node.left == null && node.right == null
@@ -3858,21 +3842,38 @@ module FastQueriesTreap {
       }
     }
 
-    method {:verify false} RemoveAt(node: QueryNode?, key: int, id: int) returns (result: QueryNode?) {
-      if node == null { result := null; return; }
-      this.Push(node);
-      if key < node.key { node.left := this.RemoveAt(node.left, key, id); }
-      else if key > node.key { node.right := this.RemoveAt(node.right, key, id); }
-      else {
-        node.Delete(id);
-        if node.count == 0 { result := this.Merge(node.left, node.right); return; }
+    method Remove(key: int, id: int, ghost shape: QueryShape := QueryEmpty)
+      requires ShapeRoot(shape) == this.root
+      requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeOwned(shape)
+      requires ShapeBucketsValid(shape) && ShapeHeapOrdered(shape)
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0 && allocated(n)
+      modifies this, ShapeNodes(shape), ShapeArrays(shape)
+      ensures exists resultShape: QueryShape ::
+        ShapeRoot(resultShape) == this.root &&
+        ShapeNodes(resultShape) <= ShapeNodes(shape) &&
+        ShapeValid(resultShape) && ShapeOrdered(resultShape) && ShapeOwned(resultShape) &&
+        ShapeBucketsValid(resultShape) && ShapeHeapOrdered(resultShape) &&
+        (forall n: QueryNode :: n in ShapeNodes(resultShape) ==> n.count > 0 && allocated(n)) &&
+        (forall n: QueryNode :: n in ShapeNodes(shape) ==>
+          n.items == old(n.items) && n.priority == old(n.priority)) &&
+        (forall n: QueryNode :: n in ShapeNodes(shape) && n.key != key ==>
+          n in ShapeNodes(resultShape) && n.count == old(n.count) &&
+          n.items[..n.count] == old(n.items[..n.count])) &&
+        (forall n: QueryNode :: n in ShapeNodes(shape) && n.key == key ==>
+          ((n in ShapeNodes(resultShape)) <==> n.count > 0) &&
+          RemovedFrom(old(n.items[..n.count]), n.items[..n.count], id)) &&
+        (forall n: QueryNode :: n in ShapeNodes(resultShape) ==>
+          ShapeAccumulatedAdd(resultShape, n.key) == old(ShapeAccumulatedAdd(shape, n.key)))
+    {
+      var newRoot, resultShape := this.RemoveAtOwned(this.root, key, id, shape);
+      label BeforeRootChange:
+      this.root := newRoot;
+      ShapeHeapOrderedFramed@BeforeRootChange(resultShape);
+      forall n: QueryNode | n in ShapeNodes(resultShape)
+        ensures ShapeAccumulatedAdd(resultShape, n.key) == old(ShapeAccumulatedAdd(shape, n.key))
+      {
+        ShapeAccumulatedAddFramed@BeforeRootChange(resultShape, n.key);
       }
-      this.Pull(node);
-      result := node;
-    }
-
-    method {:verify false} Remove(key: int, id: int) {
-      this.root := this.RemoveAt(this.root, key, id);
     }
 
     method {:isolate_assertions} ApplyHighSubtreeAddOwned(high: QueryNode?, delta: int,
@@ -3970,13 +3971,26 @@ module FastQueriesTreap {
       }
     }
 
-    method {:verify false} RangeAddKeysGreaterThan(key: int, delta: int) {
-      var low, high := this.Split(this.root, key);
-      if high != null {
-        high.add := high.add + delta;
-        high.subtreeMax := high.subtreeMax + delta;
-      }
-      this.root := this.Merge(low, high);
+    method RangeAddKeysGreaterThan(key: int, delta: int, ghost shape: QueryShape := QueryEmpty)
+      requires ShapeRoot(shape) == this.root
+      requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeOwned(shape)
+      requires ShapeBucketsValid(shape) && ShapeHeapOrdered(shape)
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0 && allocated(n)
+      modifies this, ShapeNodes(shape)
+      ensures exists resultShape: QueryShape ::
+        ShapeRoot(resultShape) == this.root &&
+        ShapeNodes(resultShape) == ShapeNodes(shape) &&
+        ShapeValid(resultShape) && ShapeOrdered(resultShape) && ShapeOwned(resultShape) &&
+        ShapeBucketsValid(resultShape) && ShapeHeapOrdered(resultShape) &&
+        (forall n: QueryNode :: n in ShapeNodes(resultShape) ==> n.count > 0 && allocated(n)) &&
+        (forall n: QueryNode :: n in ShapeNodes(shape) ==>
+          n.items == old(n.items) && n.count == old(n.count) &&
+          n.items[..n.count] == old(n.items[..n.count]) && n.priority == old(n.priority)) &&
+        (forall n: QueryNode :: n in ShapeNodes(shape) ==>
+          ShapeAccumulatedAdd(resultShape, n.key) ==
+            old(ShapeAccumulatedAdd(shape, n.key)) + (if key < n.key then delta else 0))
+    {
+      ghost var resultShape := this.RangeAddKeysGreaterThanOwned(key, delta, shape);
     }
 
     method AccumulatedAddAtKey(key: int) returns (accumulated: int)

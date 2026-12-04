@@ -388,6 +388,39 @@ module FastQueriesTreapSmoke {
     assert ShapeNodes(joined) == ShapeNodes(shape);
   }
 
+  method {:isolate_assertions} VerifyPublicRangeThenRemove(tree: QueriesTreap,
+      ghost shape: QueryShape, key: int, delta: int, removeKey: int, id: int)
+    requires ShapeRoot(shape) == tree.root
+    requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeOwned(shape)
+    requires ShapeBucketsValid(shape) && ShapeHeapOrdered(shape)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0 && allocated(n)
+    modifies tree, ShapeNodes(shape), ShapeArrays(shape)
+  {
+    label BeforeRange:
+    tree.RangeAddKeysGreaterThan(key, delta, shape);
+    ghost var updated: QueryShape :|
+      ShapeRoot(updated) == tree.root && ShapeNodes(updated) == ShapeNodes(shape) &&
+      ShapeValid(updated) && ShapeOrdered(updated) && ShapeOwned(updated) &&
+      ShapeBucketsValid(updated) && ShapeHeapOrdered(updated) &&
+      (forall n: QueryNode :: n in ShapeNodes(updated) ==> n.count > 0 && allocated(n)) &&
+      (forall n: QueryNode :: n in ShapeNodes(shape) ==>
+        ShapeAccumulatedAdd(updated, n.key) ==
+          old@BeforeRange(ShapeAccumulatedAdd(shape, n.key)) + (if key < n.key then delta else 0));
+    label BeforeRemove:
+    tree.Remove(removeKey, id, updated);
+    ghost var remaining: QueryShape :|
+      ShapeRoot(remaining) == tree.root && ShapeNodes(remaining) <= ShapeNodes(updated) &&
+      ShapeValid(remaining) && ShapeOrdered(remaining) && ShapeOwned(remaining) &&
+      ShapeBucketsValid(remaining) && ShapeHeapOrdered(remaining) &&
+      (forall n: QueryNode :: n in ShapeNodes(remaining) ==> n.count > 0 && allocated(n)) &&
+      (forall n: QueryNode :: n in ShapeNodes(updated) && n.key == removeKey ==>
+        ((n in ShapeNodes(remaining)) <==> n.count > 0) &&
+        RemovedFrom(old@BeforeRemove(n.items[..n.count]), n.items[..n.count], id)) &&
+      (forall n: QueryNode :: n in ShapeNodes(remaining) ==>
+        ShapeAccumulatedAdd(remaining, n.key) == old@BeforeRemove(ShapeAccumulatedAdd(updated, n.key)));
+    assert ShapeNodes(remaining) <= ShapeNodes(shape);
+  }
+
   method {:isolate_assertions} VerifyMergeGraft(isLeft: bool)
   {
     var tree := new QueriesTreap(0);
@@ -1396,6 +1429,30 @@ module FastQueriesTreapSmoke {
     tree.Remove(10, 1);
     ids := tree.CollectForValue(12, 4);
     expect ids == [3];
+    var deletionTree := new QueriesTreap(0);
+    var deletionRoot := new QueryNode(10, 1, 10, 30);
+    var deletionLeft := new QueryNode(5, 2, 10, 30);
+    var deletionRight := new QueryNode(20, 3, 10, 30);
+    deletionRoot.priority, deletionLeft.priority, deletionRight.priority := 10, 5, 4;
+    deletionRoot.left, deletionRoot.right, deletionRoot.add := deletionLeft, deletionRight, 3;
+    deletionTree.Pull(deletionRoot);
+    deletionTree.root := deletionRoot;
+    deletionTree.RangeAddKeysGreaterThan(10, -2);
+    ids := deletionTree.CollectForValue(25, 11);
+    expect ids == [2, 1];
+    deletionTree.Remove(5, 99);
+    ids := deletionTree.CollectForValue(25, 0);
+    expect ids == [2, 1, 3];
+    deletionTree.Remove(10, 1);
+    ids := deletionTree.CollectForValue(25, 0);
+    expect ids == [2, 3];
+    accumulated := deletionTree.AccumulatedAddAtKey(5);
+    expect accumulated == 3;
+    accumulated := deletionTree.AccumulatedAddAtKey(20);
+    expect accumulated == 1;
+    deletionTree.Remove(5, 2);
+    deletionTree.Remove(20, 3);
+    expect deletionTree.root == null;
     var growing := new QueriesTreap(0);
     var index := 0;
     while index < 20 {
