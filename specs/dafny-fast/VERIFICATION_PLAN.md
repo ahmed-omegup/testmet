@@ -141,6 +141,10 @@ implementation is claimed. No percentage is inferred from verifier counts.
    is used by public `Add` outside its verified precondition; this fallback is
    not proved. `QueriesTreap.dfy` still contains eight `{:verify false}`
    methods, so this extension has not yet reduced the suppression count.
+   The included query-treap smoke verification passes with Dafny 4.11.0 using
+   a 2 GB container, two cores and a 60-second per-batch limit. Grouping the
+   insertion and smoke assertions avoids the overhead of isolating each one;
+   `AddExistingKeyOwned` still uses isolated assertions.
    `RotateLeft` and `RotateRight`
    verify as local rewiring operations after lazy offsets are pushed; they prove
    both affected nodes retain valid buckets/caches and exact links even when

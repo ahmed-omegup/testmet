@@ -1012,7 +1012,7 @@ module FastQueriesTreap {
         this.root, key, id, effective, maxCap, 0, shape);
     }
 
-    method {:isolate_assertions} AddNewLeftLeafOwned(node: QueryNode, key: int,
+    method AddNewLeftLeafOwned(node: QueryNode, key: int,
         id: int, effective: int, maxCap: int, accumulated: int,
         ghost shape: QueryShape)
         returns (inserted: QueryNode, ghost resultShape: QueryShape)
@@ -1061,7 +1061,7 @@ module FastQueriesTreap {
         QueryBranch(inserted, QueryEmpty, QueryEmpty), shape.right);
     }
 
-    method {:isolate_assertions} AddNewRightLeafOwned(node: QueryNode, key: int,
+    method AddNewRightLeafOwned(node: QueryNode, key: int,
         id: int, effective: int, maxCap: int, accumulated: int,
         ghost shape: QueryShape)
         returns (inserted: QueryNode, ghost resultShape: QueryShape)
@@ -1110,7 +1110,7 @@ module FastQueriesTreap {
         shape.left, QueryBranch(inserted, QueryEmpty, QueryEmpty));
     }
 
-    method {:isolate_assertions} AddNewKeyRightLeftOwned(node: QueryNode,
+    method AddNewKeyRightLeftOwned(node: QueryNode,
         key: int, id: int, effective: int, maxCap: int,
         ghost shape: QueryShape)
         returns (inserted: QueryNode, ghost resultShape: QueryShape,
@@ -1169,7 +1169,7 @@ module FastQueriesTreap {
       resultShape := QueryBranch(node, shape.left, rightShape);
     }
 
-    method {:isolate_assertions} AddNewKeyNoRotationOwned(node: QueryNode?,
+    method AddNewKeyNoRotationOwned(node: QueryNode?,
         key: int, id: int, effective: int, maxCap: int, accumulated: int,
         ghost shape: QueryShape)
         returns (resultRoot: QueryNode, inserted: QueryNode,
@@ -1410,7 +1410,7 @@ module FastQueriesTreap {
       assert ShapeOrdered(resultShape);
     }
 
-    method {:isolate_assertions} AddAtRightRightLeafRotationOwned(
+    method AddAtRightRightLeafRotationOwned(
         root: QueryNode, middle: QueryNode, leaf: QueryNode, key: int,
         id: int, effective: int, maxCap: int, accumulated: int,
         ghost shape: QueryShape)
@@ -1465,7 +1465,7 @@ module FastQueriesTreap {
       resultShape := QueryBranch(root, shape.left, updatedMiddle);
     }
 
-    method {:isolate_assertions} AddAtOwned(node: QueryNode?, key: int, id: int,
+    method AddAtOwned(node: QueryNode?, key: int, id: int,
         effective: int, maxCap: int, accumulated: int,
         ghost shape: QueryShape)
         returns (result: QueryNode, target: QueryNode, oldCount: nat,

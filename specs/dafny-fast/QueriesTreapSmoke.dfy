@@ -3,7 +3,7 @@ include "QueriesTreap.dfy"
 module FastQueriesTreapSmoke {
   import opened FastQueriesTreap
 
-  method {:isolate_assertions} VerifyAccumulatedAddTraversal()
+  method VerifyAccumulatedAddTraversal()
   {
     var tree := new QueriesTreap(0);
     ghost var empty := QueryEmpty;
@@ -50,7 +50,7 @@ module FastQueriesTreapSmoke {
     assert accumulated == 9;
   }
 
-  method {:isolate_assertions} VerifyBucketGrowth(node: QueryNode)
+  method VerifyBucketGrowth(node: QueryNode)
     requires node.BucketValid() && node.count == node.items.Length
     modifies node, node.items
   {
@@ -62,7 +62,7 @@ module FastQueriesTreapSmoke {
     assert node.BucketValid();
   }
 
-  method {:isolate_assertions} VerifyDuplicateRemoval(node: QueryNode)
+  method VerifyDuplicateRemoval(node: QueryNode)
     requires node.BucketValid() && node.count == 2
     requires node.items[0].id == 1 && node.items[1].id == 1
     modifies node, node.items
@@ -77,7 +77,7 @@ module FastQueriesTreapSmoke {
     assert node.count == 0 && node.BucketValid();
   }
 
-  method {:isolate_assertions} VerifyCachePropagation()
+  method VerifyCachePropagation()
   {
     var tree := new QueriesTreap(0);
     var root := new QueryNode(10, 1, 4, 8);
@@ -116,7 +116,7 @@ module FastQueriesTreapSmoke {
     assert grandchild.CacheValid() && grandchild.add == 0;
   }
 
-  method {:isolate_assertions} VerifySameKeyInsertion()
+  method VerifySameKeyInsertion()
   {
     var tree := new QueriesTreap(0);
     var root := new QueryNode(10, 1, 4, 8);
@@ -136,7 +136,7 @@ module FastQueriesTreapSmoke {
     assert root.BucketValid() && root.CacheValid();
   }
 
-  method {:isolate_assertions} VerifyNewLeftInsertionWithoutRotation()
+  method VerifyNewLeftInsertionWithoutRotation()
   {
     var tree := new QueriesTreap(0);
     var root := new QueryNode(3, 1, 4, 8);
@@ -153,7 +153,7 @@ module FastQueriesTreapSmoke {
     assert root.BucketValid() && root.CacheValid();
   }
 
-  method {:isolate_assertions} VerifyNewRightInsertionWithoutRotation()
+  method VerifyNewRightInsertionWithoutRotation()
   {
     var tree := new QueriesTreap(0);
     var root := new QueryNode(0, 1, 4, 8);
@@ -170,7 +170,7 @@ module FastQueriesTreapSmoke {
     assert root.BucketValid() && root.CacheValid();
   }
 
-  method {:isolate_assertions} VerifyTwoLevelNoRotationInsertion()
+  method VerifyTwoLevelNoRotationInsertion()
   {
     var tree := new QueriesTreap(0);
     var root := new QueryNode(-2, 1, 4, 8);
@@ -197,7 +197,7 @@ module FastQueriesTreapSmoke {
     assert root.CacheValid() && root.BucketValid();
   }
 
-  method {:isolate_assertions} VerifyPublicAddEmpty(tree: QueriesTreap)
+  method VerifyPublicAddEmpty(tree: QueriesTreap)
     requires tree.root == null
     modifies tree
   {
@@ -207,7 +207,7 @@ module FastQueriesTreapSmoke {
     assert tree.root.BucketValid() && tree.root.CacheValid();
   }
 
-  method {:isolate_assertions} VerifyPublicAddLeaf(tree: QueriesTreap, root: QueryNode)
+  method VerifyPublicAddLeaf(tree: QueriesTreap, root: QueryNode)
     requires tree.root == root
     requires root.key == 3
     requires root.BucketValid() && root.CacheValid() && root.count > 0
@@ -225,7 +225,7 @@ module FastQueriesTreapSmoke {
     assert root.BucketValid() && root.CacheValid();
   }
 
-  method {:isolate_assertions} VerifyPublicAddSameKeyLeaf(tree: QueriesTreap, root: QueryNode)
+  method VerifyPublicAddSameKeyLeaf(tree: QueriesTreap, root: QueryNode)
     requires tree.root == root
     requires root.key == 3
     requires root.BucketValid() && root.CacheValid() && root.count == 1
@@ -245,7 +245,7 @@ module FastQueriesTreapSmoke {
     assert root.BucketValid() && root.CacheValid();
   }
 
-  method {:isolate_assertions} VerifyPublicAddSameKeyBranch(tree: QueriesTreap, root: QueryNode, child: QueryNode)
+  method VerifyPublicAddSameKeyBranch(tree: QueriesTreap, root: QueryNode, child: QueryNode)
     requires tree.root == root
     requires root.key == 3 && root.left == child && root.right == null
     requires root.BucketValid() && root.CacheValid() && root.count == 1
@@ -263,7 +263,7 @@ module FastQueriesTreapSmoke {
     assert root.BucketValid() && root.CacheValid();
   }
 
-  method {:isolate_assertions} VerifyPublicAddBucketOwnership(tree: QueriesTreap, root: QueryNode)
+  method VerifyPublicAddBucketOwnership(tree: QueriesTreap, root: QueryNode)
     requires tree.root == root && root.BucketValid() && root.CacheValid()
     requires root.count > 0 && root.left != root && root.right != root
     modifies tree, root, root.items
@@ -281,7 +281,7 @@ module FastQueriesTreapSmoke {
     }
   }
 
-  method {:isolate_assertions} VerifyPublicAddLeafRotation(tree: QueriesTreap, root: QueryNode, key: int)
+  method VerifyPublicAddLeafRotation(tree: QueriesTreap, root: QueryNode, key: int)
     requires tree.root == root && root.left == null && root.right == null
     requires root.BucketValid() && root.CacheValid() && root.count > 0
     requires key != root.key
@@ -303,7 +303,7 @@ module FastQueriesTreapSmoke {
     }
   }
 
-  method {:isolate_assertions} VerifyPublicAddMissingChild(tree: QueriesTreap, root: QueryNode, key: int)
+  method VerifyPublicAddMissingChild(tree: QueriesTreap, root: QueryNode, key: int)
     requires tree.root == root && root.BucketValid() && root.CacheValid() && root.count > 0
     requires root.left != root && root.right != root
     requires key != root.key
@@ -324,7 +324,7 @@ module FastQueriesTreapSmoke {
     }
   }
 
-  method {:isolate_assertions} VerifyRotationWithStaleCaches()
+  method VerifyRotationWithStaleCaches()
   {
     var tree := new QueriesTreap(0);
     var root := new QueryNode(1, 1, 4, 8);
@@ -340,7 +340,7 @@ module FastQueriesTreapSmoke {
     assert root.subtreeCap == 8 && pivot.subtreeCap == 12;
   }
 
-  method {:isolate_assertions} VerifyTreePruning(tree: QueriesTreap, root: QueryNode, ghost shape: QueryShape)
+  method VerifyTreePruning(tree: QueriesTreap, root: QueryNode, ghost shape: QueryShape)
     requires ShapeValid(shape) && ShapeRoot(shape) == root
     requires ShapeBucketsValid(shape)
     requires root.subtreeMax == 18 && root.subtreeCap == 15
@@ -354,7 +354,7 @@ module FastQueriesTreapSmoke {
     tree.Push(root);
   }
 
-  method {:isolate_assertions} VerifyConcreteTreePruning()
+  method VerifyConcreteTreePruning()
   {
     var tree := new QueriesTreap(0);
     var root := new QueryNode(10, 1, 4, 8);
@@ -437,7 +437,7 @@ module FastQueriesTreapSmoke {
     assert forall n: QueryNode :: n in ShapeNodes(ownedShape) ==> n.BucketValid();
   }
 
-  method {:isolate_assertions} VerifyOwnedLeftLeafShapeUpdate(tree: QueriesTreap,
+  method VerifyOwnedLeftLeafShapeUpdate(tree: QueriesTreap,
       root: QueryNode, ghost shape: QueryShape)
     requires ShapeRoot(shape) == root && ShapeValid(shape)
     requires ShapeOrdered(shape)
@@ -462,7 +462,7 @@ module FastQueriesTreapSmoke {
     assert inserted.BucketValid() && inserted.CacheValid();
   }
 
-  method {:isolate_assertions} VerifyOwnedTwoLevelNoRotationInsertion()
+  method VerifyOwnedTwoLevelNoRotationInsertion()
   {
     var tree := new QueriesTreap(0);
     var root := new QueryNode(10, 30, 8, 24);
@@ -475,7 +475,6 @@ module FastQueriesTreapSmoke {
     tree.root := root;
     ghost var shape := QueryBranch(root, QueryEmpty,
       QueryBranch(child, QueryEmpty, QueryEmpty));
-
     var inserted, resultShape, pathOffset :=
       tree.AddNewKeyRightLeftOwned(root, 15, 32, 30, 18, shape);
     assert inserted.key == 15 && inserted.items[0].id == 32;
@@ -489,7 +488,7 @@ module FastQueriesTreapSmoke {
     assert root.BucketValid() && root.CacheValid();
   }
 
-  method {:isolate_assertions} VerifyOwnedRightLeafShapeUpdate()
+  method VerifyOwnedRightLeafShapeUpdate()
   {
     var tree := new QueriesTreap(0);
     var root := new QueryNode(10, 40, 8, 24);
@@ -500,7 +499,6 @@ module FastQueriesTreapSmoke {
     tree.root := root;
     ghost var shape := QueryBranch(root,
       QueryBranch(left, QueryEmpty, QueryEmpty), QueryEmpty);
-
     var inserted, resultShape :=
       tree.AddNewRightLeafOwned(root, 15, 42, 30, 18, 0, shape);
     assert inserted.key == 15 && inserted.items[0].id == 42;
@@ -513,7 +511,7 @@ module FastQueriesTreapSmoke {
     assert root.BucketValid() && root.CacheValid();
   }
 
-  method {:isolate_assertions} VerifyOwnedRecursiveNewKeyNoRotation(tree: QueriesTreap,
+  method VerifyOwnedRecursiveNewKeyNoRotation(tree: QueriesTreap,
       root: QueryNode, right: QueryNode, target: QueryNode,
       ghost shape: QueryShape)
     requires tree.root == root && ShapeRoot(shape) == root
@@ -567,7 +565,7 @@ module FastQueriesTreapSmoke {
     assert inserted.BucketValid() && inserted.CacheValid();
   }
 
-  method {:isolate_assertions} VerifyOwnedSingletonLeafRotation(
+  method VerifyOwnedSingletonLeafRotation(
       tree: QueriesTreap, root: QueryNode, ghost shape: QueryShape)
     requires tree.root == root && ShapeRoot(shape) == root
     requires root.key == 0 && root.left == null && root.right == null
@@ -596,7 +594,7 @@ module FastQueriesTreapSmoke {
     ShapeNodeCacheValid(resultShape, inserted);
   }
 
-  method {:isolate_assertions} VerifyOwnedRightChildLeafRotation(
+  method VerifyOwnedRightChildLeafRotation(
       tree: QueriesTreap, root: QueryNode, child: QueryNode,
       ghost shape: QueryShape)
     requires tree.root == root && ShapeRoot(shape) == root
@@ -643,7 +641,7 @@ module FastQueriesTreapSmoke {
     assert child.BucketValid() && child.CacheValid();
   }
 
-  method {:isolate_assertions} VerifyOwnedLeftChildLeafRotation(
+  method VerifyOwnedLeftChildLeafRotation(
       tree: QueriesTreap, root: QueryNode, child: QueryNode,
       ghost shape: QueryShape)
     requires tree.root == root && ShapeRoot(shape) == root
@@ -683,7 +681,7 @@ module FastQueriesTreapSmoke {
     assert child.BucketValid() && child.CacheValid();
   }
 
-  method {:isolate_assertions} VerifyOwnedRightRightGrandchildLeafRotation(
+  method VerifyOwnedRightRightGrandchildLeafRotation(
       tree: QueriesTreap, root: QueryNode, middle: QueryNode, leaf: QueryNode,
       ghost shape: QueryShape)
     requires tree.root == root && ShapeRoot(shape) == root
@@ -717,7 +715,7 @@ module FastQueriesTreapSmoke {
     assert ShapeValid(resultShape) && ShapeOrdered(resultShape);
   }
 
-  method {:isolate_assertions} VerifyAddAtSupportedCases()
+  method VerifyAddAtSupportedCases()
   {
     var emptyTree := new QueriesTreap(0);
     var emptyResult := emptyTree.AddAt(null, 8, 72, 90, 16, 3);
