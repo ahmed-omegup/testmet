@@ -1,5 +1,5 @@
-include "DocsTreap.dfy"
-include "QueriesTreap.dfy"
+include "treaps/DocsTreap.dfy"
+include "treaps/QueriesTreap.dfy"
 
 module FastRangeQueries {
   import opened FastDocsTreap
