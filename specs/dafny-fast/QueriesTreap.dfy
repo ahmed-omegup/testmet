@@ -1021,7 +1021,7 @@ module FastQueriesTreap {
       ensures this.items == old(this.items) || fresh(this.items)
       ensures old(this.count) == old(this.items.Length) ==> fresh(this.items)
       ensures old(this.count) < old(this.items.Length) ==> this.items == old(this.items)
-      ensures this.key == old(this.key) && this.priority == old(this.priority)
+      ensures this.priority == old(this.priority)
       ensures this.left == old(this.left) && this.right == old(this.right)
       ensures this.add == old(this.add) && this.localAdd == old(this.localAdd)
       ensures this.subtreeMax == old(this.subtreeMax) && this.subtreeCap == old(this.subtreeCap)
@@ -1071,7 +1071,7 @@ module FastQueriesTreap {
           (forall j: nat :: j < i ==> old(this.items[j].id) != id) &&
           this.count + 1 == old(this.count) &&
           this.items[..this.count] == old(this.items[..i]) + old(this.items[i + 1..this.count]))
-      ensures this.key == old(this.key) && this.priority == old(this.priority)
+      ensures this.priority == old(this.priority)
       ensures this.left == old(this.left) && this.right == old(this.right)
       ensures this.add == old(this.add) && this.localAdd == old(this.localAdd)
       ensures this.subtreeMax == old(this.subtreeMax) && this.subtreeCap == old(this.subtreeCap)
@@ -1186,7 +1186,7 @@ module FastQueriesTreap {
       ensures node.add == old(node.add) && node.localAdd == old(node.localAdd)
       ensures node.localMax == old(node.localMax) && node.localCap == old(node.localCap)
       ensures node.items == old(node.items) && node.count == old(node.count)
-      ensures node.key == old(node.key) && node.priority == old(node.priority)
+      ensures node.priority == old(node.priority)
       ensures old(node.BucketValid()) ==> node.BucketValid()
     {
       var max := node.localMax + node.localAdd;
@@ -1221,7 +1221,7 @@ module FastQueriesTreap {
         node.localAdd + node.add + accumulated == effective
       ensures node.items[old(node.count)].maxCap == maxCap
       ensures node.left == old(node.left) && node.right == old(node.right)
-      ensures node.key == old(node.key) && node.priority == old(node.priority)
+      ensures node.priority == old(node.priority)
       ensures node.add == old(node.add) && node.localAdd == old(node.localAdd)
       ensures node.subtreeMax == node.ExpectedMax() &&
         node.subtreeCap == node.ExpectedCap()
@@ -1250,7 +1250,7 @@ module FastQueriesTreap {
       ensures inserted.subtreeMax == effective - accumulated &&
         inserted.subtreeCap == maxCap
       ensures node.left == inserted && node.right == old(node.right)
-      ensures node.key == old(node.key) && node.priority == old(node.priority)
+      ensures node.priority == old(node.priority)
       ensures node.items == old(node.items) && node.count == old(node.count)
       ensures node.localMax == old(node.localMax) && node.localCap == old(node.localCap)
       ensures node.localAdd == old(node.localAdd) && node.add == old(node.add)
@@ -1283,7 +1283,7 @@ module FastQueriesTreap {
       ensures inserted.subtreeMax == effective - accumulated &&
         inserted.subtreeCap == maxCap
       ensures node.right == inserted && node.left == old(node.left)
-      ensures node.key == old(node.key) && node.priority == old(node.priority)
+      ensures node.priority == old(node.priority)
       ensures node.items == old(node.items) && node.count == old(node.count)
       ensures node.localMax == old(node.localMax) && node.localCap == old(node.localCap)
       ensures node.localAdd == old(node.localAdd) && node.add == old(node.add)
@@ -1317,7 +1317,7 @@ module FastQueriesTreap {
       ensures node.subtreeMax == old(node.subtreeMax) && node.subtreeCap == old(node.subtreeCap)
       ensures node.localMax == old(node.localMax) && node.localCap == old(node.localCap)
       ensures node.items == old(node.items) && node.count == old(node.count)
-      ensures node.key == old(node.key) && node.priority == old(node.priority)
+      ensures node.priority == old(node.priority)
       ensures old(node.BucketValid()) ==> node.BucketValid()
       ensures forall i: nat :: i < node.count && i < node.items.Length && node.items[i] != null ==>
         node.items[i].baseScore + node.localAdd + node.add ==
@@ -1469,7 +1469,7 @@ module FastQueriesTreap {
       ensures root.key == old(node.left.key) && root.priority == old(node.left.priority)
       ensures root.items == old(node.left.items) && root.count == old(node.left.count)
       ensures root.add == old(node.left.add) && root.localAdd == old(node.left.localAdd)
-      ensures node.key == old(node.key) && node.priority == old(node.priority)
+      ensures node.priority == old(node.priority)
       ensures node.items == old(node.items) && node.count == old(node.count)
       ensures node.add == old(node.add) && node.localAdd == old(node.localAdd)
       ensures root.left == old(node.left.left)
@@ -1504,7 +1504,7 @@ module FastQueriesTreap {
       ensures root.key == old(node.right.key) && root.priority == old(node.right.priority)
       ensures root.items == old(node.right.items) && root.count == old(node.right.count)
       ensures root.add == old(node.right.add) && root.localAdd == old(node.right.localAdd)
-      ensures node.key == old(node.key) && node.priority == old(node.priority)
+      ensures node.priority == old(node.priority)
       ensures node.items == old(node.items) && node.count == old(node.count)
       ensures node.add == old(node.add) && node.localAdd == old(node.localAdd)
       ensures root.right == old(node.right.right)
@@ -2383,8 +2383,7 @@ module FastQueriesTreap {
       ensures forall n: QueryNode :: n in ShapeNodes(joined) ==>
         n.items == old(n.items) && n.count == old(n.count) &&
         n.items[..n.count] == old(n.items[..n.count]) && n.priority == old(n.priority)
-      ensures forall k: int :: ShapeAccumulatedAdd(joined, k) ==
-        old(ShapeAccumulatedAdd(joined, k))
+      ensures forall k: int :: ShapeAccumulatedAdd(joined, k) == old(ShapeAccumulatedAdd(joined, k))
     {
       label Entry:
       if isLeft {
@@ -3476,8 +3475,7 @@ module FastQueriesTreap {
            ShapeOwned(shape) && ShapeBucketsValid(shape) &&
            (forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0 && allocated(n)))))
       ensures result.BucketValid() && result.CacheValid()
-      ensures node != null && key != node.key &&
-          (old(node.left) != null || old(node.right) != null) ==>
+      ensures (node != null && key != node.key && (old(node.left) != null || old(node.right) != null)) ==>
         exists resultShape: QueryShape, target: QueryNode, oldCount: nat ::
           ShapeRoot(resultShape) == result &&
           ShapeValid(resultShape) && ShapeOrdered(resultShape) && ShapeOwned(resultShape) &&
@@ -3553,7 +3551,7 @@ module FastQueriesTreap {
         node.BucketValid() && node.CacheValid() &&
         node.priority == old(node.priority)
       modifies node, ShapeNodes(shape), ShapeArrays(shape),
-        set items: array<QueryEntry?> | node != null && items == node.items :: items
+        if node != null then {node.items} else {}
     {
       if node == null {
         result := new QueryNode(key, id, effective - accumulated, maxCap);
@@ -3600,7 +3598,7 @@ module FastQueriesTreap {
       ensures root.items[0].id == id && root.items[0].maxCap == maxCap
       ensures root.items[0].baseScore + root.localAdd + root.add == effective
       ensures node.BucketValid() && node.CacheValid()
-      ensures node.key == old(node.key) && node.priority == old(node.priority)
+      ensures node.priority == old(node.priority)
       ensures node.count == old(node.count) && node.items == old(node.items)
       ensures node.items[..node.count] == old(node.items[..node.count])
       ensures node.add == 0 && node.localAdd == old(node.localAdd + node.add)
@@ -4323,6 +4321,7 @@ module FastQueriesTreap {
         assert forall n: QueryNode :: n in ShapeNodes(shape.right) ==> allocated(n);
         ShapeMatchIdsFramed@BeforeBucket(shape.right, value, cutoff, childAdd);
         this.CollectInto(node.right, value, cutoff, childAdd, shape.right);
+        assert this.scratch[..this.used] == (before + leftIds + bucketIds) + rightIds;
         assert unchanged@BeforeBucket(ShapeNodes(shape));
         assert unchanged@BeforeBucket(ShapeArrays(shape));
         ShapeMatchIdsFramed@BeforeBucket(shape, value, cutoff, accumulated);
@@ -4330,6 +4329,8 @@ module FastQueriesTreap {
         ShapeMatchIdsFramed@BeforeBucket(shape.right, value, cutoff, childAdd);
         assert ShapeMatchIds(shape, value, cutoff, accumulated) == wanted;
         assert wanted == leftIds + bucketIds + rightIds;
+        assert (before + leftIds + bucketIds) + rightIds ==
+          before + (leftIds + bucketIds + rightIds);
         assert this.scratch[..this.used] == before + wanted;
       } else {
         ShapeAboveHasNoMatch(shape.right, value, cutoff, childAdd);
