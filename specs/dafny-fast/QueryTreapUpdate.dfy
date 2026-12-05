@@ -149,6 +149,12 @@ module FastQueryTreapUpdate refines FastQueryTreapInsertRotations {
       if key == node.key {
         root, resultShape := this.RemoveAtKeyOwned(node, id, shape);
         assert forall n: QueryNode :: n in ShapeNodes(shape) && n != node ==> n.key != key;
+        forall n: QueryNode | n in ShapeNodes(shape) && n.key == key
+          ensures ((n in ShapeNodes(resultShape)) <==> n.count > 0) &&
+            RemovedFrom(old(n.items[..n.count]), n.items[..n.count], id)
+        {
+          assert n == node;
+        }
         forall n: QueryNode | n in ShapeNodes(resultShape)
           ensures ShapeAccumulatedAdd(resultShape, n.key) == old(ShapeAccumulatedAdd(shape, n.key))
         {
@@ -182,6 +188,14 @@ module FastQueryTreapUpdate refines FastQueryTreapInsertRotations {
         root := node;
         resultShape := joined;
         assert ShapeNodes(joined) <= ShapeNodes(shape);
+        forall n: QueryNode | n in ShapeNodes(shape) && n.key == key
+          ensures ((n in ShapeNodes(resultShape)) <==> n.count > 0) &&
+            RemovedFrom(old(n.items[..n.count]), n.items[..n.count], id)
+        {
+          assert n in ShapeNodes(shape.left);
+          assert (n in ShapeNodes(joined)) <==> (n in ShapeNodes(childShape));
+          assert old@BeforeChild(n.items[..n.count]) == old(n.items[..n.count]);
+        }
         forall n: QueryNode | n in ShapeNodes(joined)
           ensures ShapeAccumulatedAdd(joined, n.key) == old(ShapeAccumulatedAdd(shape, n.key))
         {
@@ -236,6 +250,14 @@ module FastQueryTreapUpdate refines FastQueryTreapInsertRotations {
         root := node;
         resultShape := joined;
         assert ShapeNodes(joined) <= ShapeNodes(shape);
+        forall n: QueryNode | n in ShapeNodes(shape) && n.key == key
+          ensures ((n in ShapeNodes(resultShape)) <==> n.count > 0) &&
+            RemovedFrom(old(n.items[..n.count]), n.items[..n.count], id)
+        {
+          assert n in ShapeNodes(shape.right);
+          assert (n in ShapeNodes(joined)) <==> (n in ShapeNodes(childShape));
+          assert old@BeforeChild(n.items[..n.count]) == old(n.items[..n.count]);
+        }
         forall n: QueryNode | n in ShapeNodes(joined)
           ensures ShapeAccumulatedAdd(joined, n.key) == old(ShapeAccumulatedAdd(shape, n.key))
         {
