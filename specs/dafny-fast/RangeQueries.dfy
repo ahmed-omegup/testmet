@@ -3,6 +3,8 @@ include "QueriesTreap.dfy"
 
 module FastRangeQueries {
   import opened FastDocsTreap
+  import opened FastQueryNodes
+  import opened FastQueryShapes
   import opened FastQueriesTreap
 
   lemma RangeIdsCount(entries: seq<(int, int)>, minScore: int, maxScore: int)

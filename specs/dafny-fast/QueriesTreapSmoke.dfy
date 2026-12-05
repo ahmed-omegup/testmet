@@ -1,6 +1,8 @@
 include "QueriesTreap.dfy"
 
 module FastQueriesTreapSmoke {
+  import opened FastQueryNodes
+  import opened FastQueryShapes
   import opened FastQueriesTreap
 
   method VerifyAccumulatedAddTraversal()

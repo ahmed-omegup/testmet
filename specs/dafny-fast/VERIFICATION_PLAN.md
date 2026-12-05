@@ -188,11 +188,19 @@ implementation is claimed. No percentage is inferred from verifier counts.
    `AddAt` path requires the shape witness described above.
    `CollectInto` and `CollectForValue` now verify exact in-order query-ID
    sequences against `ShapeMatchIds`, including bucket filtering, lazy offsets,
-   cache pruning and ordered-tree pruning. `QueriesTreap.dfy` has no remaining
-   `{:verify false}` methods.
+   cache pruning and ordered-tree pruning. The query treap is split into
+   `QueryNodes.dfy` (nodes and buckets), `QueryShapes.dfy` (ghost models and
+   lemmas), and `QueriesTreap.dfy` (treap operations). None has remaining
+   `{:verify false}` methods. To verify all three together, run
+   `dafny verify specs/dafny-fast/QueriesTreap.dfy --verify-included-files`.
+   Clients using node or shape declarations import `FastQueryNodes` or
+   `FastQueryShapes` as well as `FastQueriesTreap`. `CollectInto` states the
+   result of the right recursive collection and sequence associativity
+   separately, keeping its final output proof smaller without changing the
+   contract.
    The included query-treap smoke and implementation verify together with
    Dafny 4.11.0 using a 4 GB container, two cores and a 300-second
-   per-assertion limit (8170 verified, 0 errors). Grouping the
+   per-assertion limit (8207 verified, 0 errors). Grouping the
    insertion and smoke assertions avoids the overhead of isolating each one;
    `AddExistingKeyOwned` still uses isolated assertions.
    `RotateLeft` and `RotateRight`
