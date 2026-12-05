@@ -516,6 +516,14 @@ module FastQueriesTreap {
       ShapeOrdered(left) && ShapeOrdered(right)
   }
 
+  lemma ShapeOrderedBranch(node: QueryNode, left: QueryShape, right: QueryShape)
+    requires ShapeOrdered(left) && ShapeOrdered(right)
+    requires forall child: QueryNode :: child in ShapeNodes(left) ==> child.key < node.key
+    requires forall child: QueryNode :: child in ShapeNodes(right) ==> node.key < child.key
+    ensures ShapeOrdered(QueryBranch(node, left, right))
+  {
+  }
+
   ghost predicate ShapeHeapOrdered(shape: QueryShape)
     reads *
     decreases shape
@@ -650,6 +658,51 @@ module FastQueriesTreap {
     ensures ShapeHeapOrdered(QueryBranch(shape.right.node,
       QueryBranch(shape.node, shape.left, shape.right.left), shape.right.right))
   {
+  }
+
+  lemma ShapeValidBranch(node: QueryNode, left: QueryShape, right: QueryShape)
+    requires node.left == ShapeRoot(left) && node.right == ShapeRoot(right)
+    requires node !in ShapeNodes(left) && node !in ShapeNodes(right)
+    requires ShapeNodes(left) * ShapeNodes(right) == {}
+    requires node.CacheValid()
+    requires ShapeValid(left) && ShapeValid(right)
+    ensures ShapeValid(QueryBranch(node, left, right))
+  {
+  }
+
+  twostate lemma ShapeArraysFramed(shape: QueryShape)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> old(allocated(n))
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.items == old(n.items)
+    ensures ShapeArrays(shape) == old(ShapeArrays(shape))
+  {
+    forall a: array<QueryEntry?>
+      ensures a in ShapeArrays(shape) <==> a in old(ShapeArrays(shape))
+    {
+      if a in ShapeArrays(shape) {
+        var n :| n in ShapeNodes(shape) && n.items == a;
+        assert a in old(ShapeArrays(shape));
+      }
+      if a in old(ShapeArrays(shape)) {
+        var n :| n in ShapeNodes(shape) && old(n.items) == a;
+        assert a in ShapeArrays(shape);
+      }
+    }
+  }
+
+  twostate lemma ShapeValidFramed(shape: QueryShape)
+    requires old(ShapeValid(shape))
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> old(allocated(n))
+    requires unchanged(ShapeNodes(shape))
+    ensures ShapeValid(shape)
+    decreases shape
+  {
+    match shape
+    case QueryEmpty =>
+    case QueryBranch(_, left, right) =>
+      assert ShapeNodes(left) <= ShapeNodes(shape);
+      assert ShapeNodes(right) <= ShapeNodes(shape);
+      ShapeValidFramed(left);
+      ShapeValidFramed(right);
   }
 
   twostate lemma ShapeHeapOrderedFramed(shape: QueryShape)
@@ -2123,10 +2176,12 @@ module FastQueriesTreap {
           var leftLow, leftHigh, leftLowShape, leftHighShape :=
             this.SplitOwned(node.left, key, shape.left);
           label AfterSplitLeft:
+          assert ShapeOrdered(leftHighShape) && ShapeOrdered(shape.right);
           node.left := leftHigh;
           this.Pull(node);
           ShapeHeapOrderedFramed@AfterSplitLeft(leftLowShape);
           ShapeHeapOrderedFramed@AfterSplitLeft(leftHighShape);
+          ShapeValidFramed@BeforeSplitLeft(shape.right);
           ShapeHeapOrderedFramed@BeforeSplitLeft(shape.right);
           assert ShapeBucketsValid(leftLowShape) && ShapeBucketsValid(leftHighShape);
           assert ShapeBucketsValid(shape.right) && node.BucketValid();
@@ -2135,6 +2190,14 @@ module FastQueriesTreap {
           low, high := leftLow, node;
           lowShape := leftLowShape;
           highShape := QueryBranch(node, leftHighShape, shape.right);
+          assert ShapeOrdered(leftHighShape) && ShapeOrdered(shape.right);
+          ShapeOrderedBranch(node, leftHighShape, shape.right);
+          assert node.left == ShapeRoot(leftHighShape) && node.right == ShapeRoot(shape.right);
+          assert node !in ShapeNodes(leftHighShape) && node !in ShapeNodes(shape.right);
+          assert ShapeNodes(leftHighShape) * ShapeNodes(shape.right) == {};
+          assert node.CacheValid();
+          assert ShapeValid(leftHighShape) && ShapeValid(shape.right);
+          ShapeValidBranch(node, leftHighShape, shape.right);
           assert ShapeHeapOrdered(highShape);
           assert ShapeBucketsValid(highShape);
           forall n: QueryNode | n in ShapeNodes(lowShape)
@@ -2166,6 +2229,7 @@ module FastQueriesTreap {
           this.Pull(node);
           ShapeHeapOrderedFramed@AfterSplitRight(rightLowShape);
           ShapeHeapOrderedFramed@AfterSplitRight(rightHighShape);
+          ShapeValidFramed@BeforeSplitRight(shape.left);
           ShapeHeapOrderedFramed@BeforeSplitRight(shape.left);
           assert ShapeBucketsValid(rightLowShape) && ShapeBucketsValid(rightHighShape);
           assert ShapeBucketsValid(shape.left) && node.BucketValid();
@@ -2174,6 +2238,14 @@ module FastQueriesTreap {
           low, high := node, rightHigh;
           lowShape := QueryBranch(node, shape.left, rightLowShape);
           highShape := rightHighShape;
+          assert ShapeOrdered(rightLowShape) && ShapeOrdered(shape.left);
+          ShapeOrderedBranch(node, shape.left, rightLowShape);
+          assert node.left == ShapeRoot(shape.left) && node.right == ShapeRoot(rightLowShape);
+          assert node !in ShapeNodes(shape.left) && node !in ShapeNodes(rightLowShape);
+          assert ShapeNodes(shape.left) * ShapeNodes(rightLowShape) == {};
+          assert node.CacheValid();
+          assert ShapeValid(shape.left) && ShapeValid(rightLowShape);
+          ShapeValidBranch(node, shape.left, rightLowShape);
           assert ShapeHeapOrdered(lowShape);
           assert ShapeBucketsValid(lowShape);
           forall n: QueryNode | n in ShapeNodes(highShape)
@@ -2196,6 +2268,8 @@ module FastQueriesTreap {
             }
           }
         }
+        assert forall n: QueryNode :: n in ShapeNodes(shape) ==> n.items == old(n.items);
+        ShapeArraysFramed(shape);
       }
     }
 
