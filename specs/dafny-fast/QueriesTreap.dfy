@@ -370,7 +370,7 @@ module FastQueriesTreap {
   }
 
   ghost predicate ShapeBucketsValid(shape: QueryShape)
-    reads *
+    reads ShapeNodes(shape), ShapeArrays(shape)
   {
     forall node: QueryNode :: node in ShapeNodes(shape) ==> node.BucketValid()
   }
@@ -401,6 +401,107 @@ module FastQueriesTreap {
           node.items[i].baseScore + node.localAdd + node.add + accumulated > cutoff)) ||
       ShapeHasMatch(left, value, cutoff, accumulated + node.add) ||
       ShapeHasMatch(right, value, cutoff, accumulated + node.add)
+  }
+
+  ghost function BucketMatchIds(entries: seq<QueryEntry?>, value: int, cutoff: int,
+      accumulated: int): seq<int>
+    requires forall i: nat :: i < |entries| ==> entries[i] != null
+    decreases |entries|
+  {
+    if |entries| == 0 then []
+    else
+      (if entries[0].maxCap >= value && entries[0].baseScore + accumulated > cutoff
+       then [entries[0].id] else []) +
+      BucketMatchIds(entries[1..], value, cutoff, accumulated)
+  }
+
+  ghost function ShapeMatchIds(shape: QueryShape, value: int, cutoff: int,
+      accumulated: int): seq<int>
+    requires ShapeValid(shape) && ShapeBucketsValid(shape)
+    reads ShapeNodes(shape), ShapeArrays(shape)
+    decreases shape
+  {
+    match shape
+    case QueryEmpty => []
+    case QueryBranch(node, left, right) =>
+      assert node in ShapeNodes(shape);
+      assert node.BucketValid();
+      ShapeMatchIds(left, value, cutoff, accumulated + node.add) +
+      (if node.key <= value then
+        BucketMatchIds(node.items[..node.count], value, cutoff,
+          accumulated + node.add + node.localAdd)
+       else []) +
+      ShapeMatchIds(right, value, cutoff, accumulated + node.add)
+  }
+
+  lemma BucketMatchIdsEmpty(entries: seq<QueryEntry?>, value: int, cutoff: int,
+      accumulated: int)
+    requires forall i: nat :: i < |entries| ==> entries[i] != null
+    requires forall i: nat :: i < |entries| ==>
+      entries[i].maxCap < value || entries[i].baseScore + accumulated <= cutoff
+    ensures BucketMatchIds(entries, value, cutoff, accumulated) == []
+    decreases |entries|
+  {
+    if |entries| > 0 {
+      BucketMatchIdsEmpty(entries[1..], value, cutoff, accumulated);
+    }
+  }
+
+  lemma BucketMatchIdsAppend(entries: seq<QueryEntry?>, item: QueryEntry,
+      value: int, cutoff: int, accumulated: int)
+    requires forall i: nat :: i < |entries| ==> entries[i] != null
+    ensures BucketMatchIds(entries + [item], value, cutoff, accumulated) ==
+      BucketMatchIds(entries, value, cutoff, accumulated) +
+        (if item.maxCap >= value && item.baseScore + accumulated > cutoff
+         then [item.id] else [])
+    decreases |entries|
+  {
+    if |entries| > 0 {
+      assert (entries + [item])[1..] == entries[1..] + [item];
+      BucketMatchIdsAppend(entries[1..], item, value, cutoff, accumulated);
+      assert BucketMatchIds(entries + [item], value, cutoff, accumulated) ==
+        (if entries[0].maxCap >= value && entries[0].baseScore + accumulated > cutoff
+         then [entries[0].id] else []) +
+          BucketMatchIds(entries[1..] + [item], value, cutoff, accumulated);
+    }
+  }
+
+  lemma ShapeNoMatchIds(shape: QueryShape, value: int, cutoff: int, accumulated: int)
+    requires ShapeValid(shape) && ShapeBucketsValid(shape)
+    requires !ShapeHasMatch(shape, value, cutoff, accumulated)
+    ensures ShapeMatchIds(shape, value, cutoff, accumulated) == []
+    decreases shape
+  {
+    match shape
+    case QueryEmpty =>
+    case QueryBranch(node, left, right) =>
+      ShapeNoMatchIds(left, value, cutoff, accumulated + node.add);
+      ShapeNoMatchIds(right, value, cutoff, accumulated + node.add);
+      if node.key <= value {
+        assert node in ShapeNodes(shape);
+        assert node.BucketValid();
+        BucketMatchIdsEmpty(node.items[..node.count], value, cutoff,
+          accumulated + node.add + node.localAdd);
+      }
+  }
+
+  twostate lemma ShapeMatchIdsFramed(shape: QueryShape, value: int, cutoff: int,
+      accumulated: int)
+    requires old(ShapeValid(shape) && ShapeBucketsValid(shape))
+    requires ShapeValid(shape) && ShapeBucketsValid(shape)
+    requires forall n: QueryNode :: n in ShapeNodes(shape) ==> old(allocated(n))
+    requires unchanged(ShapeNodes(shape), old(ShapeArrays(shape)))
+    ensures ShapeMatchIds(shape, value, cutoff, accumulated) ==
+      old(ShapeMatchIds(shape, value, cutoff, accumulated))
+    decreases shape
+  {
+    match shape
+    case QueryEmpty =>
+    case QueryBranch(node, left, right) =>
+      assert ShapeNodes(left) <= ShapeNodes(shape) && ShapeNodes(right) <= ShapeNodes(shape);
+      assert ShapeArrays(left) <= ShapeArrays(shape) && ShapeArrays(right) <= ShapeArrays(shape);
+      ShapeMatchIdsFramed(left, value, cutoff, accumulated + node.add);
+      ShapeMatchIdsFramed(right, value, cutoff, accumulated + node.add);
   }
 
   ghost predicate ShapeOrdered(shape: QueryShape)
@@ -790,7 +891,7 @@ module FastQueriesTreap {
     }
 
     ghost predicate BucketValid()
-      reads this, this.items, this.items[..]
+      reads this, this.items
     {
       0 < this.items.Length && this.count <= this.items.Length &&
       (forall i: nat :: i < this.count ==> this.items[i] != null) &&
@@ -1250,6 +1351,9 @@ module FastQueriesTreap {
         assert ShapeValid(left) && ShapeOrdered(left);
         assert ShapeValid(left.left) && ShapeValid(left.right);
         assert ShapeOrdered(left.left) && ShapeOrdered(left.right);
+        assert ShapeNodes(left.left) <= ShapeNodes(shape);
+        assert ShapeNodes(left.right) <= ShapeNodes(shape);
+        assert forall n: QueryNode :: n in ShapeNodes(left.left) + ShapeNodes(left.right) ==> allocated(n);
         assert ShapeNodes(left.left) * {node, left.node, node.right} == {};
         assert ShapeNodes(left.right) * {node, left.node, node.right} == {};
       }
@@ -1257,6 +1361,9 @@ module FastQueriesTreap {
         assert ShapeValid(right) && ShapeOrdered(right);
         assert ShapeValid(right.left) && ShapeValid(right.right);
         assert ShapeOrdered(right.left) && ShapeOrdered(right.right);
+        assert ShapeNodes(right.left) <= ShapeNodes(shape);
+        assert ShapeNodes(right.right) <= ShapeNodes(shape);
+        assert forall n: QueryNode :: n in ShapeNodes(right.left) + ShapeNodes(right.right) ==> allocated(n);
         assert ShapeNodes(right.left) * {node, node.left, right.node} == {};
         assert ShapeNodes(right.right) * {node, node.left, right.node} == {};
       }
@@ -4028,37 +4135,156 @@ module FastQueriesTreap {
       }
     }
 
-    method {:verify false} CollectInto(node: QueryNode?, value: int, cutoff: int, accumulated: int) {
-      if node == null || node.subtreeCap < value || node.subtreeMax + accumulated <= cutoff { return; }
-      var childAdd := accumulated + node.add;
-      this.CollectInto(node.left, value, cutoff, childAdd);
-      if node.key <= value {
-        var index := 0;
-        while index < node.count {
-          var item := node.items[index];
-          if item.maxCap >= value && item.baseScore + childAdd + node.localAdd > cutoff {
-            if this.used == this.scratch.Length {
-              var expanded := new int[2 * this.scratch.Length + 1];
-              var copyIndex := 0;
-              while copyIndex < this.used {
-                expanded[copyIndex] := this.scratch[copyIndex];
-                copyIndex := copyIndex + 1;
-              }
-              this.scratch := expanded;
-            }
-            this.scratch[this.used] := item.id;
-            this.used := this.used + 1;
-          }
-          index := index + 1;
+    method AppendScratch(id: int)
+      requires this.used <= this.scratch.Length
+      modifies this, this.scratch
+      ensures this.used <= this.scratch.Length
+      ensures this.root == old(this.root)
+      ensures this.scratch == old(this.scratch) || fresh(this.scratch)
+      ensures this.scratch[..this.used] == old(this.scratch[..this.used]) + [id]
+    {
+      if this.used == this.scratch.Length {
+        var expanded := new int[2 * this.scratch.Length + 1];
+        var copyIndex := 0;
+        while copyIndex < this.used
+          modifies expanded
+          invariant 0 <= copyIndex <= this.used
+          invariant this.used <= this.scratch.Length
+          invariant expanded.Length == 2 * this.scratch.Length + 1
+          invariant expanded[..copyIndex] == this.scratch[..copyIndex]
+        {
+          expanded[copyIndex] := this.scratch[copyIndex];
+          copyIndex := copyIndex + 1;
         }
-        this.CollectInto(node.right, value, cutoff, childAdd);
+        this.scratch := expanded;
+      }
+      this.scratch[this.used] := id;
+      this.used := this.used + 1;
+    }
+
+    method {:isolate_assertions} CollectBucket(node: QueryNode, value: int, cutoff: int,
+        accumulated: int)
+      requires node.BucketValid() && allocated(node)
+      requires this.used <= this.scratch.Length
+      modifies this, this.scratch
+      ensures this.used <= this.scratch.Length
+      ensures this.root == old(this.root)
+      ensures node.BucketValid()
+      ensures this.scratch == old(this.scratch) || fresh(this.scratch)
+      ensures this.scratch[..this.used] ==
+        old(this.scratch[..this.used]) +
+        old(BucketMatchIds(node.items[..node.count], value, cutoff, accumulated))
+    {
+      var index := 0;
+      ghost var prefix := this.scratch[..this.used];
+      while index < node.count
+        invariant 0 <= index <= node.count
+        invariant this.used <= this.scratch.Length
+        invariant this.root == old(this.root)
+        invariant node.BucketValid()
+        invariant this.scratch == old(this.scratch) || fresh(this.scratch)
+        invariant this.scratch[..this.used] == prefix +
+          BucketMatchIds(node.items[..index], value, cutoff, accumulated)
+      {
+        var item := node.items[index];
+        ghost var before := this.scratch[..this.used];
+        if item.maxCap >= value && item.baseScore + accumulated > cutoff {
+          this.AppendScratch(item.id);
+          assert this.scratch[..this.used] == before + [item.id];
+        } else {
+          assert this.scratch[..this.used] == before;
+        }
+        BucketMatchIdsAppend(node.items[..index], item, value, cutoff, accumulated);
+        assert node.items[..index + 1] == node.items[..index] + [item];
+        assert this.scratch[..this.used] == prefix +
+          BucketMatchIds(node.items[..index + 1], value, cutoff, accumulated);
+        index := index + 1;
       }
     }
 
-    method {:verify false} CollectForValue(value: int, cutoff: int) returns (ids: seq<int>) {
+    method {:isolate_assertions} CollectInto(node: QueryNode?, value: int, cutoff: int,
+        accumulated: int, ghost shape: QueryShape := QueryEmpty)
+      requires ShapeRoot(shape) == node
+      requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeBucketsValid(shape)
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+      requires this.used <= this.scratch.Length
+      modifies this, this.scratch
+      decreases shape
+      ensures this.used <= this.scratch.Length
+      ensures this.root == old(this.root)
+      ensures ShapeValid(shape) && ShapeOrdered(shape) && ShapeBucketsValid(shape)
+      ensures this.scratch == old(this.scratch) || fresh(this.scratch)
+      ensures this.scratch[..this.used] ==
+        old(this.scratch[..this.used]) + old(ShapeMatchIds(shape, value, cutoff, accumulated))
+    {
+      if node == null { return; }
+      assert shape.QueryBranch? && shape.node == node;
+      if node.subtreeCap < value || node.subtreeMax + accumulated <= cutoff {
+        ShapePrunes(shape, value, cutoff, accumulated);
+        ShapeNoMatchIds(shape, value, cutoff, accumulated);
+        return;
+      }
+      var childAdd := accumulated + node.add;
+      assert ShapeNodes(shape.left) <= ShapeNodes(shape);
+      assert ShapeNodes(shape.right) <= ShapeNodes(shape);
+      assert forall n: QueryNode :: n in ShapeNodes(shape.left) ==> allocated(n);
+      ghost var before := this.scratch[..this.used];
+      ghost var wanted := ShapeMatchIds(shape, value, cutoff, accumulated);
+      ghost var leftIds := ShapeMatchIds(shape.left, value, cutoff, childAdd);
+      label BeforeLeft:
+      this.CollectInto(node.left, value, cutoff, childAdd, shape.left);
+      assert unchanged@BeforeLeft(ShapeNodes(shape));
+      assert unchanged@BeforeLeft(ShapeArrays(shape));
+      ShapeMatchIdsFramed@BeforeLeft(shape, value, cutoff, accumulated);
+      ShapeMatchIdsFramed@BeforeLeft(shape.left, value, cutoff, childAdd);
+      assert ShapeMatchIds(shape.left, value, cutoff, childAdd) == leftIds;
+      assert ShapeMatchIds(shape, value, cutoff, accumulated) == wanted;
+      if node.key <= value {
+        ghost var bucketIds :=
+          BucketMatchIds(node.items[..node.count], value, cutoff, childAdd + node.localAdd);
+        ghost var rightIds := ShapeMatchIds(shape.right, value, cutoff, childAdd);
+        label BeforeBucket:
+        this.CollectBucket(node, value, cutoff, childAdd + node.localAdd);
+        assert this.scratch[..this.used] == before + leftIds + bucketIds;
+        assert forall n: QueryNode :: n in ShapeNodes(shape.right) ==> allocated(n);
+        ShapeMatchIdsFramed@BeforeBucket(shape.right, value, cutoff, childAdd);
+        this.CollectInto(node.right, value, cutoff, childAdd, shape.right);
+        assert unchanged@BeforeBucket(ShapeNodes(shape));
+        assert unchanged@BeforeBucket(ShapeArrays(shape));
+        ShapeMatchIdsFramed@BeforeBucket(shape, value, cutoff, accumulated);
+        ShapeMatchIdsFramed@BeforeBucket(shape.left, value, cutoff, childAdd);
+        ShapeMatchIdsFramed@BeforeBucket(shape.right, value, cutoff, childAdd);
+        assert ShapeMatchIds(shape, value, cutoff, accumulated) == wanted;
+        assert wanted == leftIds + bucketIds + rightIds;
+        assert this.scratch[..this.used] == before + wanted;
+      } else {
+        ShapeAboveHasNoMatch(shape.right, value, cutoff, childAdd);
+        ShapeNoMatchIds(shape.right, value, cutoff, childAdd);
+        assert wanted == leftIds;
+        assert this.scratch[..this.used] == before + leftIds;
+      }
+    }
+
+    method CollectForValue(value: int, cutoff: int, ghost shape: QueryShape := QueryEmpty)
+        returns (ids: seq<int>)
+      requires ShapeRoot(shape) == this.root
+      requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeBucketsValid(shape)
+      requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
+      modifies this, this.scratch
+      ensures this.root == old(this.root)
+      ensures ShapeValid(shape) && ShapeOrdered(shape) && ShapeBucketsValid(shape)
+      ensures this.scratch == old(this.scratch) || fresh(this.scratch)
+      ensures ids == old(ShapeMatchIds(shape, value, cutoff, 0))
+    {
+      ghost var wanted := ShapeMatchIds(shape, value, cutoff, 0);
+      label BeforeReset:
       this.used := 0;
-      this.CollectInto(this.root, value, cutoff, 0);
+      assert unchanged@BeforeReset(ShapeNodes(shape), ShapeArrays(shape));
+      ShapeMatchIdsFramed@BeforeReset(shape, value, cutoff, 0);
+      assert ShapeMatchIds(shape, value, cutoff, 0) == wanted;
+      this.CollectInto(this.root, value, cutoff, 0, shape);
       ids := this.scratch[..this.used];
+      assert ids == wanted;
     }
   }
 
@@ -4178,6 +4404,19 @@ module FastQueriesTreap {
       {
         ShapeAccumulatedAddFramed@BeforeShape(newShape, n.key);
       }
+    }
+
+    method CollectForValue(value: int, cutoff: int) returns (ids: seq<int>)
+      requires this.Valid()
+      requires forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
+      modifies this.tree, this.tree.scratch
+      ensures this.Valid()
+      ensures forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
+      ensures ids == old(ShapeMatchIds(this.shape, value, cutoff, 0))
+    {
+      label BeforeCollect:
+      ids := this.tree.CollectForValue(value, cutoff, this.shape);
+      ShapeHeapOrderedFramed@BeforeCollect(this.shape);
     }
   }
 }

@@ -186,11 +186,13 @@ implementation is claimed. No percentage is inferred from verifier counts.
    rotations, and cases where the new priority exceeds a non-leaf ancestor,
    remain unsupported by this older restricted entry point. The newer general
    `AddAt` path requires the shape witness described above.
-   `QueriesTreap.dfy` now contains two `{:verify false}` methods:
-   `CollectInto` and `CollectForValue`.
+   `CollectInto` and `CollectForValue` now verify exact in-order query-ID
+   sequences against `ShapeMatchIds`, including bucket filtering, lazy offsets,
+   cache pruning and ordered-tree pruning. `QueriesTreap.dfy` has no remaining
+   `{:verify false}` methods.
    The included query-treap smoke and implementation verify together with
-   Dafny 4.11.0 using a 3 GB container, two cores and a 300-second
-   per-assertion limit (7342 verified, 0 errors). Grouping the
+   Dafny 4.11.0 using a 4 GB container, two cores and a 300-second
+   per-assertion limit (8170 verified, 0 errors). Grouping the
    insertion and smoke assertions avoids the overhead of isolating each one;
    `AddExistingKeyOwned` still uses isolated assertions.
    `RotateLeft` and `RotateRight`
@@ -337,8 +339,8 @@ implementation is claimed. No percentage is inferred from verifier counts.
   ordering. `ShapePushPreconditions` derives `Push`'s structural non-aliasing
   assumptions from the witness. A concrete three-node construction verifies
   a nonempty match and both pruning bounds. These ghost witnesses are not yet
-  maintained by `Add`, `Remove`, `Push`, or other tree operations, and
-  `CollectInto` remains unverified. Combined verification of the query-treap
+  maintained by `Add`, `Remove`, `Push`, or other tree operations at that
+  stage, and `CollectInto` was still unverified. Combined verification of the query-treap
   smoke and included file passed (840 obligations, 0 errors); runtime smoke
   passed with `--no-verify`. Production changes are ghost-only.
 - `QueriesTreap.dfy` verifies its enabled declarations (212 obligations, 0
@@ -655,8 +657,9 @@ independently; a runtime smoke exercises score changes and deletion.
 
 The adapter is not yet used by `RangeQueries` or `Engine`. Integrating it
 requires ownership and framing proofs separating the treap and its bucket
-arrays from the engine's other mutable state, and proving collection preserves
-the witness. Its insertion uses the general owned algorithm rather than the
+arrays from the engine's other mutable state. The adapter's verified collection
+preserves its witness and returns the precise filtered in-order sequence.
+Its insertion uses the general owned algorithm rather than the
 existing public `Add` optimizations, so performance must be measured before
-switching production callers. `CollectInto` and `CollectForValue` are still
-unchecked.
+switching production callers. Existing unchecked callers do not yet establish
+the collection witness preconditions.

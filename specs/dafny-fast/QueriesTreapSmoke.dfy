@@ -433,6 +433,51 @@ module FastQueriesTreapSmoke {
     assert owned.Valid();
   }
 
+  method {:isolate_assertions} VerifyCollectionResults()
+  {
+    var tree := new QueriesTreap(0);
+    var ids := tree.CollectForValue(10, 0, QueryEmpty);
+    assert ids == [];
+    var first := new QueryNode(10, 1, 5, 20);
+    tree.root := first;
+    ghost var shape := QueryBranch(first, QueryEmpty, QueryEmpty);
+    assert ShapeValid(shape) && ShapeBucketsValid(shape);
+    assert first.items[..first.count] == [first.items[0]];
+    assert first.add == 0 && first.localAdd == 0 && first.key == 10;
+    assert first.items[0].id == 1 && first.items[0].baseScore == 5 && first.items[0].maxCap == 20;
+    assert BucketMatchIds(first.items[..first.count], 10, 4, 0) == [1] by {
+      reveal BucketMatchIds();
+    }
+    assert ShapeMatchIds(shape, 10, 4, 0) == [1] by {
+      reveal ShapeMatchIds();
+      reveal BucketMatchIds();
+    }
+    label BeforeCollection:
+    ids := tree.CollectForValue(10, 4, shape);
+    assert unchanged@BeforeCollection(first, first.items);
+    assert ids == [1];
+    assert BucketMatchIds(first.items[..first.count], 10, 5, 0) == [] by {
+      reveal BucketMatchIds();
+    }
+    assert ShapeMatchIds(shape, 10, 5, 0) == [] by {
+      reveal ShapeMatchIds();
+      reveal BucketMatchIds();
+    }
+    label BeforeSecondCollection:
+    ids := tree.CollectForValue(10, 5, shape);
+    assert unchanged@BeforeSecondCollection(first, first.items);
+    assert ids == [];
+    assert BucketMatchIds(first.items[..first.count], 21, 0, 0) == [] by {
+      reveal BucketMatchIds();
+    }
+    assert ShapeMatchIds(shape, 21, 0, 0) == [] by {
+      reveal ShapeMatchIds();
+      reveal BucketMatchIds();
+    }
+    ids := tree.CollectForValue(21, 0, shape);
+    assert ids == [];
+  }
+
   method {:isolate_assertions} VerifyMergeGraft(isLeft: bool)
   {
     var tree := new QueriesTreap(0);
@@ -1133,6 +1178,7 @@ module FastQueriesTreapSmoke {
 
   method {:verify false} Main() {
     VerifyPersistentWitness();
+    VerifyCollectionResults();
     var ownedSmoke := new OwnedQueriesTreap(0);
     var ownedFirst := ownedSmoke.Add(10, 1, 5, 30);
     var ownedSecond := ownedSmoke.Add(20, 2, 8, 30);
