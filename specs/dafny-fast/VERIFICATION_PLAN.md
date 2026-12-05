@@ -85,6 +85,16 @@ implementation is claimed. No percentage is inferred from verifier counts.
   behavior and membership in the view's pair set. Rank, count, selection and
   range collection are related to the ordered in-order sequence. Composition
   with range-query callers remains unproved.
+  The document treap is split into view-model, model-proof, core, insertion,
+  removal, and rank/range refinement files; `FastDocsTreap` remains the public
+  module. Verify all stages with `dafny verify
+  specs/dafny-fast/treaps/DocsTreap.dfy --verify-included-files`.
+  With Dafny 4.11.0, two CPUs/solver cores, 3 GiB and a 20-second per-batch
+  limit, included-file verification passed with 3,446 verified and 0 errors.
+  In single runs on the shared machine, whole verification took about 4m 59s,
+  versus 4m 54s before the split. The largest batch fell from 17.58s
+  (`RotateLeft`) to 11.88s (`Merge`); the isolated `RotateLeft` batches peaked
+  at 4.36s. These are batch limits, not limits on a whole method's runtime.
   Gate: all exported
   index operations refine their contracts,
   including ties, duplicates, empty trees and absent removals.
@@ -197,7 +207,7 @@ implementation is claimed. No percentage is inferred from verifier counts.
    `InsertRotations`, then `Update`. Each stage adds methods to the same treap
    class; it does not introduce another runtime object.
    None has remaining `{:verify false}` methods. To verify them together, run
-   `dafny verify specs/dafny-fast/QueriesTreap.dfy --verify-included-files`.
+   `dafny verify specs/dafny-fast/treaps/QueriesTreap.dfy --verify-included-files`.
    Clients using node or shape declarations import `FastQueryNodes` or
    `FastQueryShapes` as well as `FastQueriesTreap`. `CollectInto` states the
    result of the right recursive collection and sequence associativity

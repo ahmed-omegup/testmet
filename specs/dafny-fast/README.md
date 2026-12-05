@@ -7,6 +7,11 @@ This independent port leaves the existing Dafny engines unchanged. It contains
 mutable document and query treaps, a mutable query registry and document table,
 change/eviction/refill processing, and a pending/processing retrieval state
 machine. The .NET replay host supplies the trace and controls retrieval batches.
+Treap sources and their smoke tests are in [treaps/](treaps/).
+The document treap separates its view model and proofs, node/core operations,
+insertion, removal, and rank/range operations into refinement modules.
+Verify all stages with
+`dafny verify specs/dafny-fast/treaps/DocsTreap.dfy --verify-included-files`.
 
 The engine uses Dafny `int`, compiled to .NET `BigInteger`. The replay host
 accepts integer scores and IDs within signed 64-bit range; the TS score type also
