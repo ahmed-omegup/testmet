@@ -190,8 +190,13 @@ implementation is claimed. No percentage is inferred from verifier counts.
    sequences against `ShapeMatchIds`, including bucket filtering, lazy offsets,
    cache pruning and ordered-tree pruning. The query treap is split into
    `QueryNodes.dfy` (nodes and buckets), `QueryShapes.dfy` (ghost models and
-   lemmas), and `QueriesTreap.dfy` (treap operations). None has remaining
-   `{:verify false}` methods. To verify all three together, run
+   lemmas), and a chain of `QueryTreap*.dfy` refinement modules for core
+   operations, insertion, split/merge, and updates. `QueriesTreap.dfy` adds
+   collection and the owned wrapper; it remains the entry point for clients.
+   The refinement order is `Core`, `RecursiveInsert`, `SplitMerge`, `Insert`,
+   `InsertRotations`, then `Update`. Each stage adds methods to the same treap
+   class; it does not introduce another runtime object.
+   None has remaining `{:verify false}` methods. To verify them together, run
    `dafny verify specs/dafny-fast/QueriesTreap.dfy --verify-included-files`.
    Clients using node or shape declarations import `FastQueryNodes` or
    `FastQueryShapes` as well as `FastQueriesTreap`. `CollectInto` states the
