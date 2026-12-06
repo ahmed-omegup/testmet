@@ -142,16 +142,19 @@ module FastRangeQueries {
          then 2 * old(this.queries.Length) else old(this.queries.Length))
       ensures forall index: nat :: index < old(this.queries.Length) ==>
         this.queries[index] == old(this.queries[index])
+      ensures forall index: nat :: old(this.queries.Length) <= index < this.queries.Length ==>
+        this.queries[index] == null
       ensures this.queries == old(this.queries) || fresh(this.queries)
     {
       if this.nextId == this.queries.Length {
-        var expanded := new QueryInfo?[2 * this.queries.Length];
+        var expanded := new QueryInfo?[2 * this.queries.Length](_ => null);
         var index := 0;
         while index < this.queries.Length
           modifies expanded
           invariant 0 <= index <= this.queries.Length
           invariant expanded.Length == 2 * this.queries.Length
           invariant forall i: nat :: i < index ==> expanded[i] == this.queries[i]
+          invariant forall i: nat :: index <= i < expanded.Length ==> expanded[i] == null
         {
           expanded[index] := this.queries[index];
           index := index + 1;
@@ -192,6 +195,7 @@ module FastRangeQueries {
       requires this.docs.Repr * this.queryIndex.Repr == {}
       modifies this, this.queries, this.queryIndex.Repr
       ensures this.RegistryValid() && this.docs.Valid() && this.queryIndex.Valid()
+      ensures old(this.IndexesReady()) ==> this.IndexesReady()
       ensures id == old(this.nextId)
       ensures id < this.queries.Length && this.queries[id] != null
       ensures this.queries.Length >= old(this.queries.Length)
@@ -207,6 +211,11 @@ module FastRangeQueries {
           EntriesBeforeRank(this.docs.Entries(), minScore, false, 0) + limit)}
     {
       ghost var docRepr := this.docs.Repr;
+      ghost var indexRepr := this.queryIndex.Repr;
+      ghost var beforeQueries := this.queries[..];
+      ghost var beforeObjects := this.QueryObjects();
+      ghost var wasReady := this.IndexesReady();
+      assert wasReady ==> beforeObjects * docRepr == {} && beforeObjects * indexRepr == {};
       forall obj: object | obj in docRepr
         ensures obj !in this.queryIndex.Repr && obj != this && obj != this.queries
       {
@@ -223,6 +232,41 @@ module FastRangeQueries {
       assert unchanged@BeforeInsert(docRepr);
       assert this.queries !in this.queryIndex.Repr;
       this.StoreQueryInfo(id, minScore, maxScore, limit, matches);
+      if wasReady {
+        forall i: nat | i < this.queries.Length && this.queries[i] != null
+          ensures this.queries[i] in beforeObjects || fresh(this.queries[i])
+        {
+          if i != id {
+            assert i < |beforeQueries|;
+            assert this.queries[i] == beforeQueries[i];
+            assert beforeQueries[i] in beforeObjects;
+          }
+        }
+        forall query: QueryInfo | query in this.QueryObjects()
+          ensures query !in this.docs.Repr && query !in this.queryIndex.Repr
+        {
+          var i: nat :| i < this.queries.Length && this.queries[i] == query;
+          if query in beforeObjects {
+            if query in docRepr {
+              assert query in beforeObjects * docRepr;
+              assert false;
+            }
+            if query in indexRepr {
+              assert query in beforeObjects * indexRepr;
+              assert false;
+            }
+          }
+        }
+        forall i: nat, j: nat | i < j < this.queries.Length &&
+          this.queries[i] != null && this.queries[j] != null
+          ensures this.queries[i] != this.queries[j]
+        {
+          if i != id && j != id {
+            assert i < |beforeQueries| && j < |beforeQueries|;
+            assert this.queries[i] == beforeQueries[i] && this.queries[j] == beforeQueries[j];
+          }
+        }
+      }
     }
 
     method {:isolate_assertions} RemoveQuery(id: nat)

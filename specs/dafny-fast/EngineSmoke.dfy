@@ -4,6 +4,63 @@ module FastEngineSmoke {
   import opened FastEngine
   import opened FastIndexes
 
+  method {:isolate_assertions} InitialChanges()
+  {
+    var engine := new Engine(0, 0);
+    var first := engine.Change(1, false, 0, true, 10);
+    assert engine.TableValid() && engine.ranges.IndexesReady();
+    assert PairsOf(engine.ranges.docs.Entries()) == {(10, 1)};
+    var second := engine.Change(2, false, 0, true, 20);
+    assert PairsOf(engine.ranges.docs.Entries()) == {(10, 1), (20, 2)};
+  }
+
+  method {:isolate_assertions} InitialQuery()
+  {
+    var engine := new Engine(0, 0);
+    var id, retrievals := engine.AddQuery(0, 100, 2);
+    assert id == 1 && retrievals == [];
+    assert engine.TableValid() && engine.ranges.IndexesReady();
+  }
+
+  method {:isolate_assertions} EmptyRetrieval()
+  {
+    var engine := new Engine(0, 0);
+    var started, batchNumber, ids := engine.BeginRetrieval();
+    assert !started && batchNumber == 0 && ids == [];
+    var docs := engine.FinishRetrieval([]);
+    assert docs == [] && engine.retrievalWorker.Valid();
+  }
+
+  method {:isolate_assertions} SingleRetrieval(engine: Engine, score: int)
+    requires engine.retrievalWorker.Valid() && !engine.retrievalWorker.exhausted
+    requires engine.retrievalWorker.processing.count == 0 && engine.retrievalWorker.pending.count == 1
+    modifies engine.retrievalWorker
+  {
+    var pending := engine.retrievalWorker.pending;
+    var entry := pending.entries[0];
+    var id := entry.docId;
+    var queries := entry.queries[..entry.count];
+    var started, batchNumber, ids := engine.BeginRetrieval();
+    assert started && ids == [id];
+    assert engine.retrievalWorker.processing == pending && pending.count == 1;
+    label BeforeFinish:
+    var docs := engine.FinishRetrieval([LoadedDocument(id, score)]);
+    assert 0 < old@BeforeFinish(engine.retrievalWorker.processing.count);
+    assert old@BeforeFinish(engine.retrievalWorker.processing.entries[0].docId) == id;
+    assert [LoadedDocument(id, score)][0].docId == old@BeforeFinish(engine.retrievalWorker.processing.entries[0].docId);
+    assert exists j: nat :: (j < 1 &&
+      [LoadedDocument(id, score)][j].docId == old@BeforeFinish(engine.retrievalWorker.processing.entries[0].docId));
+    assert exists doc: RetrievedDocument :: doc in docs && doc.docId == id;
+    assert |docs| == 1;
+    assert docs[0] in docs;
+    assert exists i: nat, j: nat :: (i < old@BeforeFinish(engine.retrievalWorker.processing.count) &&
+      j < 1 && docs[0].docId == old@BeforeFinish(engine.retrievalWorker.processing.entries[i].docId) &&
+      docs[0].queries == old@BeforeFinish(engine.retrievalWorker.processing.entries[i].queries[..engine.retrievalWorker.processing.entries[i].count]) &&
+      docs[0].docId == [LoadedDocument(id, score)][j].docId &&
+      docs[0].score == [LoadedDocument(id, score)][j].score);
+    assert docs == [RetrievedDocument(id, score, queries)];
+  }
+
   method {:isolate_assertions} TwoChanges(engine: Engine, firstId: int, secondId: int, score: int)
     requires firstId != secondId
     requires engine.TableValid() && engine.ranges.IndexesReady()
@@ -71,6 +128,12 @@ module FastEngineSmoke {
   }
 
   method {:verify false} Main() {
+    var growth := new Engine(0, 0);
+    var growthId1, growthDocs1 := growth.AddQuery(0, 100, 2);
+    var growthId2, growthDocs2 := growth.AddQuery(0, 100, 2);
+    var growthId3, growthDocs3 := growth.AddQuery(0, 100, 2);
+    expect growthId1 == 1 && growthId2 == 2 && growthId3 == 3;
+    expect growthDocs1 == [] && growthDocs2 == [] && growthDocs3 == [];
     var engine := new Engine(1, 8);
     engine.Seed(1, 10);
     engine.Seed(2, 20);

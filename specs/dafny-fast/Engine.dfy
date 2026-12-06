@@ -6,6 +6,7 @@ include "QueryIndex.dfy"
 module FastEngine {
   import opened FastRangeQueries
   import opened FastIndexes
+  import opened FastIndexSpec
   import opened FastRetrievalWorker
   import opened FastDocsIndex
   import opened FastQueryIndex
@@ -15,6 +16,12 @@ module FastEngine {
   datatype Result = Result(docId: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int, matchedOld: seq<int>, matchedNew: seq<int>, evictions: seq<Eviction>, retrievals: seq<Retrieval>)
   datatype LoadedDocument = LoadedDocument(docId: int, score: int)
   datatype RetrievedDocument = RetrievedDocument(docId: int, score: int, queries: seq<int>)
+
+  lemma FourOutside<T>(a: T, b: T, c: T, d: T, frame: set<T>)
+    requires a !in frame && b !in frame && c !in frame && d !in frame
+    ensures {a, b, c, d} * frame == {}
+  {
+  }
 
   ghost function SlotRange(length: nat): set<nat>
     ensures forall slot: nat :: slot in SlotRange(length) <==> slot < length
@@ -84,15 +91,51 @@ module FastEngine {
       ensures this.TableValid()
       ensures this.ActiveSlots() == {}
       ensures forall slot: nat :: slot < this.slots.Length ==> this.slots[slot] == 0
+      ensures this.ranges.IndexesReady()
+      ensures this.ranges.docs.Entries() == []
+      ensures this.ranges.queryIndex.Entries() == {} && this.ranges.RegistryValid()
+      ensures this.ranges.nextId == 1
+      ensures this.ranges.nextId !in EntryIdsOf(this.ranges.queryIndex.Entries())
+      ensures this.ranges.QueryObjects() == {}
+      ensures fresh(this.ranges) && fresh(this.ranges.queries) &&
+        fresh(this.ranges.docs.Repr) && fresh(this.ranges.queryIndex.Repr)
+      ensures this.retrievalWorker.Valid()
+      ensures this.retrievalWorker.pending.count == 0 && this.retrievalWorker.processing.count == 0
+      ensures fresh(this.retrievalWorker) && fresh(this.retrievalWorker.pending) &&
+        fresh(this.retrievalWorker.processing)
+      ensures {this, this.keys, this.values, this.slots} *
+        (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+      ensures {this, this.keys, this.values, this.slots} *
+        ({this.ranges, this.ranges.queries} + this.ranges.queryIndex.Repr) == {}
     {
       var docs := new DocsTreapIndex();
       var queries := new QueryTreapIndex(queryCapacity);
-      this.ranges := new RangeQueries(docs, queries, queryCapacity);
+      var ranges := new RangeQueries(docs, queries, queryCapacity);
+      assert ranges.IndexesReady() && ranges.docs.Entries() == [];
+      assert ranges.QueryObjects() == {};
+      this.ranges := ranges;
       this.retrievalWorker := new RetrievalWorker();
+      ghost var indexFrame := docs.Repr + queries.Repr;
+      label BeforeArrays:
       this.keys := new int[2 * documentCapacity + 1];
       this.values := new int[2 * documentCapacity + 1];
       this.slots := new int[2 * documentCapacity + 1](i => 0);
       this.documentCount := 0;
+      new;
+      assert unchanged@BeforeArrays(indexFrame);
+      assert this.keys !in indexFrame && this.values !in indexFrame && this.slots !in indexFrame;
+      assert this !in indexFrame;
+      assert this.ranges.docs.Repr + this.ranges.queryIndex.Repr == indexFrame;
+      assert this.ranges.QueryObjects() == {};
+      FourOutside<object>(this, this.keys, this.values, this.slots, indexFrame);
+      assert {this, this.keys, this.values, this.slots} *
+        (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {};
+      assert this !in {this.ranges, this.ranges.queries};
+      assert this.keys !in {this.ranges, this.ranges.queries};
+      assert this.values !in {this.ranges, this.ranges.queries};
+      assert this.slots !in {this.ranges, this.ranges.queries};
+      assert {this, this.keys, this.values, this.slots} *
+        ({this.ranges, this.ranges.queries} + this.ranges.queryIndex.Repr) == {};
     }
 
     ghost predicate ProbePathClear(id: int, position: nat)
@@ -536,12 +579,41 @@ module FastEngine {
       this.ranges.SeedDocument(score, id);
     }
 
-    method {:verify false} AddQuery(minScore: int, maxScore: int, limit: nat) returns (id: nat, retrievals: seq<Retrieval>) {
+    method {:isolate_assertions} AddQuery(minScore: int, maxScore: int, limit: nat) returns (id: nat, retrievals: seq<Retrieval>)
+      requires this.TableValid()
+      requires this.ranges.RegistryValid() && this.ranges.docs.Valid() && this.ranges.queryIndex.Valid()
+      requires this.ranges.nextId !in EntryIdsOf(this.ranges.queryIndex.Entries())
+      requires this.ranges !in this.ranges.docs.Repr && this.ranges !in this.ranges.queryIndex.Repr
+      requires this.ranges.queries !in this.ranges.docs.Repr && this.ranges.queries !in this.ranges.queryIndex.Repr
+      requires this.ranges.docs.Repr * this.ranges.queryIndex.Repr == {}
+      requires {this, this.keys, this.values, this.slots} *
+        ({this.ranges, this.ranges.queries} + this.ranges.queryIndex.Repr) == {}
+      requires forall doc: int ::
+        doc in TakeIds(RangeIds(this.ranges.docs.Entries(), minScore, maxScore), limit) ==> this.Contains(doc)
+      modifies this.ranges, this.ranges.queries, this.ranges.queryIndex.Repr
+      ensures this.TableValid()
+      ensures old(this.ranges.IndexesReady()) ==> this.ranges.IndexesReady()
+      ensures id == old(this.ranges.nextId)
+      ensures |retrievals| == |TakeIds(RangeIds(old(this.ranges.docs.Entries()), minScore, maxScore), limit)|
+      ensures forall i: nat :: i < |retrievals| ==>
+        retrievals[i].queryId == id &&
+        retrievals[i].docId == TakeIds(RangeIds(old(this.ranges.docs.Entries()), minScore, maxScore), limit)[i] &&
+        this.HasValue(retrievals[i].docId, retrievals[i].score)
+    {
       id := this.ranges.AddQuery(minScore, maxScore, limit);
       var docs := this.ranges.GetDocs(id);
       var output := new Retrieval[|docs|];
       var index := 0;
-      while index < |docs| {
+      while index < |docs|
+        modifies output
+        invariant 0 <= index <= |docs| == output.Length
+        invariant this.TableValid()
+        invariant docs == TakeIds(RangeIds(old(this.ranges.docs.Entries()), minScore, maxScore), limit)
+        invariant forall doc: int :: doc in docs ==> this.Contains(doc)
+        invariant forall i: nat :: i < index ==>
+          output[i].queryId == id && output[i].docId == docs[i] &&
+          this.HasValue(output[i].docId, output[i].score)
+      {
         var found, score := this.Lookup(docs[index]);
         assert found;
         output[index] := Retrieval(docs[index], score, id);
@@ -598,33 +670,84 @@ module FastEngine {
       result := Result(change.docId, change.hasOld, change.oldScore, change.hasNew, change.newScore, change.matchedOld, change.matchedNew, change.evictions, []);
     }
 
-    method {:verify false} BeginRetrieval() returns (started: bool, batchNumber: nat, docs: seq<int>) {
+    method {:isolate_assertions} BeginRetrieval() returns (started: bool, batchNumber: nat, docs: seq<int>)
+      requires this.retrievalWorker.Valid()
+      modifies this.retrievalWorker
+      ensures this.retrievalWorker.Valid()
+      ensures batchNumber == this.retrievalWorker.processingNumber
+      ensures started <==> (old(this.retrievalWorker.processing.count) == 0 &&
+        old(this.retrievalWorker.pending.count) > 0 && !old(this.retrievalWorker.exhausted))
+      ensures !started ==> (this.retrievalWorker.processing == old(this.retrievalWorker.processing) &&
+        batchNumber == old(this.retrievalWorker.processingNumber))
+      ensures started ==> this.retrievalWorker.processing == old(this.retrievalWorker.pending)
+      ensures |docs| == this.retrievalWorker.processing.count
+      ensures forall i: nat :: i < |docs| ==> docs[i] == this.retrievalWorker.processing.entries[i].docId
+    {
       started := this.retrievalWorker.Begin();
       batchNumber := this.retrievalWorker.processingNumber;
       var batch := this.retrievalWorker.processing;
       var ids := new int[batch.count];
       var index := 0;
-      while index < batch.count {
+      while index < batch.count
+        modifies ids
+        invariant 0 <= index <= batch.count == ids.Length
+        invariant this.retrievalWorker.Valid() && batch == this.retrievalWorker.processing
+        invariant forall i: nat :: i < index ==> ids[i] == batch.entries[i].docId
+      {
         ids[index] := batch.entries[index].docId;
         index := index + 1;
       }
       docs := ids[..];
     }
 
-    method {:verify false} FinishRetrieval(loaded: seq<LoadedDocument>) returns (docs: seq<RetrievedDocument>) {
+    method {:isolate_assertions} FinishRetrieval(loaded: seq<LoadedDocument>) returns (docs: seq<RetrievedDocument>)
+      requires this.retrievalWorker.Valid()
+      modifies this.retrievalWorker
+      ensures this.retrievalWorker.Valid()
+      ensures this.retrievalWorker.processing.count == 0 && this.retrievalWorker.processingNumber == 0
+      ensures |docs| <= old(this.retrievalWorker.processing.count)
+      ensures forall doc: RetrievedDocument :: doc in docs ==>
+        exists i: nat, j: nat :: i < old(this.retrievalWorker.processing.count) && j < |loaded| &&
+          doc.docId == old(this.retrievalWorker.processing.entries[i].docId) &&
+          doc.queries == old(this.retrievalWorker.processing.entries[i].queries[..this.retrievalWorker.processing.entries[i].count]) &&
+          doc.docId == loaded[j].docId && doc.score == loaded[j].score
+      ensures forall i: nat :: (i < old(this.retrievalWorker.processing.count) &&
+        (exists j: nat :: j < |loaded| && loaded[j].docId == old(this.retrievalWorker.processing.entries[i].docId))) ==>
+        exists doc: RetrievedDocument :: doc in docs &&
+          doc.docId == old(this.retrievalWorker.processing.entries[i].docId)
+    {
       var batch := this.retrievalWorker.processing;
       var output := new RetrievedDocument[batch.count];
       var used := 0;
       var index := 0;
-      while index < batch.count {
+      while index < batch.count
+        modifies output
+        invariant 0 <= used <= index <= batch.count == output.Length
+        invariant this.retrievalWorker.Valid() && batch == this.retrievalWorker.processing
+        invariant forall k: nat :: k < used ==>
+          exists i: nat, j: nat :: i < index && j < |loaded| &&
+            output[k].docId == batch.entries[i].docId &&
+            output[k].queries == batch.entries[i].queries[..batch.entries[i].count] &&
+            output[k].docId == loaded[j].docId && output[k].score == loaded[j].score
+        invariant forall i: nat :: (i < index &&
+          (exists j: nat :: j < |loaded| && loaded[j].docId == batch.entries[i].docId)) ==>
+            exists k: nat :: k < used && output[k].docId == batch.entries[i].docId
+      {
         var entry := batch.entries[index];
         var loadedIndex := 0;
-        while loadedIndex < |loaded| && loaded[loadedIndex].docId != entry.docId {
+        while loadedIndex < |loaded| && loaded[loadedIndex].docId != entry.docId
+          invariant 0 <= loadedIndex <= |loaded|
+          invariant forall j: nat :: j < loadedIndex ==> loaded[j].docId != entry.docId
+        {
           loadedIndex := loadedIndex + 1;
         }
         if loadedIndex < |loaded| {
+          label BeforeAppend:
           output[used] := RetrievedDocument(entry.docId, loaded[loadedIndex].score, entry.queries[..entry.count]);
+          assert output[..used] == old@BeforeAppend(output[..used]);
           used := used + 1;
+        } else {
+          assert forall j: nat :: j < |loaded| ==> loaded[j].docId != entry.docId;
         }
         index := index + 1;
       }

@@ -330,10 +330,18 @@ implementation is claimed. No percentage is inferred from verifier counts.
   `ChangeCore` and synchronous `Change` verify under explicit table/index
   ownership, document membership, and removal-readiness preconditions.
   They preserve table and structural index validity, ownership separation,
-  the result's input fields, and the exact document pair-set update. A smoke
-  proof composes two additions from a suitable initial state; construction and
-  other callers have not yet established the necessary preconditions, and
-  top-k/event refinement remains unproved. `GrowStore` now proves
+  the result's input fields, and the exact document pair-set update. Construction
+  establishes the ownership and index state needed for initial additions, and
+  a smoke proof composes two such changes. Synchronous `AddQuery` verifies under
+  explicit registry, ownership and selected-document table-membership
+  preconditions and preserves structural index readiness. Registry growth
+  initializes new slots to null to prove preservation of that invariant.
+  `BeginRetrieval` and `FinishRetrieval` verify under worker validity, with
+  soundness and coverage contracts for loaded documents; their contracts do not
+  yet specify full ordering or duplicate-score selection. Smoke proofs cover
+  empty and single-document retrieval. Deferred callers, full top-k/event
+  refinement and reachable-state establishment of all preconditions remain
+  unproved. `GrowStore` now proves
   termination of cyclic probing, exact preservation of every key/value
   association, count and table invariants across rehash. `Put` proves
   insertion or replacement, exact count change, preservation of other entries
