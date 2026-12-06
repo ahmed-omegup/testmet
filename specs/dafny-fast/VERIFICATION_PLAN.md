@@ -42,6 +42,9 @@ implementation is claimed. No percentage is inferred from verifier counts.
   worker `Register` and `Cancel`, including unrelated-association preservation,
   stale-batch no-op behavior, and pending/processing ownership. The complete
   included-file verification still needs to pass within the resource cap.
+  A current focused check of `Batch.Resolve` fails: its unconditional
+  `Snapshot` postcondition requires `Valid`, which its preconditions do not
+  establish. `Batch.Register` also timed out at the 20-second limit.
   Gate: all methods preserve the invariant and refine a finite-map/set model;
   verified callers establish all preconditions.
 
@@ -287,8 +290,10 @@ implementation is claimed. No percentage is inferred from verifier counts.
    by the engine. All `RangeQueries` methods now verify under explicit
    framing, registry and input preconditions. Document updates prove their
    pair-set changes, query-index score shifts, affected query IDs and counter
-   updates. Engine callers do not yet establish these preconditions; the
-   complete lifecycle and top-k refinement remain unproved.
+   updates. The engine's `Seed`, `SeedExternal`, and `RemoveQuery` verify under
+   explicit framing and validity preconditions. The other engine callers do
+   not yet establish these preconditions; the complete lifecycle and top-k
+   refinement remain unproved.
    Connect both indexes to the query registry. Prove ID allocation/removal,
    visible selection, limits, gap filling and eviction, with score/ID ties,
    zero limits and boundaries.

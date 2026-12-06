@@ -73,8 +73,8 @@ module FastRangeQueries {
       (forall i: nat, j: nat ::
         i < j < this.queries.Length && this.queries[i] != null && this.queries[j] != null ==>
           this.queries[i] != this.queries[j]) &&
-      (forall entry: IndexEntry :: entry in this.queryIndex.Entries() &&
-        EntryMatches(entry, score, EntriesBeforeRank(this.docs.Entries(), score, true, id)) ==>
+      (forall entry: IndexEntry :: (entry in this.queryIndex.Entries() &&
+        EntryMatches(entry, score, EntriesBeforeRank(this.docs.Entries(), score, true, id))) ==>
           0 <= entry.id < this.queries.Length && this.queries[entry.id] != null &&
           (!removing || this.queries[entry.id].matches > 0))
     }
@@ -321,9 +321,9 @@ module FastRangeQueries {
           (!removing || this.queries[matched[i]].matches > 0)
       {
         assert matched[i] in matched;
-        assert exists entry: IndexEntry :: entry in this.queryIndex.Entries() &&
+        assert exists entry: IndexEntry :: (entry in this.queryIndex.Entries() &&
           entry.id == matched[i] &&
-          EntryMatches(entry, score, EntriesBeforeRank(this.docs.Entries(), score, true, id));
+          EntryMatches(entry, score, EntriesBeforeRank(this.docs.Entries(), score, true, id)));
         var entry: IndexEntry :| entry in this.queryIndex.Entries() && entry.id == matched[i] &&
           EntryMatches(entry, score, EntriesBeforeRank(this.docs.Entries(), score, true, id));
         assert entry in old@BeforeCover(this.queryIndex.Entries());
@@ -519,8 +519,8 @@ module FastRangeQueries {
           |this.docs.Entries()| &&
         this.docs.Entries()[EntriesBeforeRank(this.docs.Entries(), query.minScore, false, 0) + offset].0 <=
           query.maxScore
-      ensures found ==> docId ==
-        this.docs.Entries()[EntriesBeforeRank(this.docs.Entries(), query.minScore, false, 0) + offset].1
+      ensures found ==> (docId ==
+        this.docs.Entries()[EntriesBeforeRank(this.docs.Entries(), query.minScore, false, 0) + offset].1)
       ensures !found ==> docId == 0
     {
       var start := this.docs.Rank(query.minScore, false, 0);
@@ -535,16 +535,16 @@ module FastRangeQueries {
         this.queries[id] !in this.docs.Repr
       modifies if id < this.queries.Length && this.queries[id] != null then {this.queries[id]} else {}
       ensures this.docs.Valid()
-      ensures id >= this.queries.Length || this.queries[id] == null ||
-        old(this.queries[id].matches) >= this.queries[id].limit ==> !found && docId == 0
+      ensures (id >= this.queries.Length || this.queries[id] == null ||
+        old(this.queries[id].matches) >= this.queries[id].limit) ==> !found && docId == 0
       ensures id < this.queries.Length && this.queries[id] != null ==>
         this.queries[id].matches == old(this.queries[id].matches) + (if found then 1 else 0)
-      ensures found ==> id < this.queries.Length && this.queries[id] != null &&
+      ensures found ==> (id < this.queries.Length && this.queries[id] != null &&
         var index := EntriesBeforeRank(this.docs.Entries(),
           this.queries[id].minScore, false, 0) + old(this.queries[id].matches);
         index < |this.docs.Entries()| &&
         this.docs.Entries()[index].0 <= this.queries[id].maxScore &&
-        docId == this.docs.Entries()[index].1
+        docId == this.docs.Entries()[index].1)
     {
       found, docId := false, 0;
       if id >= this.queries.Length || this.queries[id] == null { return; }
@@ -556,15 +556,15 @@ module FastRangeQueries {
 
     method PickOverflowDoc(id: nat) returns (found: bool, docId: int)
       requires this.docs.Valid()
-      ensures id >= this.queries.Length || this.queries[id] == null ||
-        this.queries[id].matches < this.queries[id].limit ==> !found && docId == 0
-      ensures found ==> id < this.queries.Length && this.queries[id] != null &&
+      ensures (id >= this.queries.Length || this.queries[id] == null ||
+        this.queries[id].matches < this.queries[id].limit) ==> !found && docId == 0
+      ensures found ==> (id < this.queries.Length && this.queries[id] != null &&
         this.queries[id].matches >= this.queries[id].limit &&
         var index := EntriesBeforeRank(this.docs.Entries(),
           this.queries[id].minScore, false, 0) + this.queries[id].limit;
         index < |this.docs.Entries()| &&
         this.docs.Entries()[index].0 <= this.queries[id].maxScore &&
-        docId == this.docs.Entries()[index].1
+        docId == this.docs.Entries()[index].1)
     {
       found, docId := false, 0;
       if id >= this.queries.Length || this.queries[id] == null { return; }

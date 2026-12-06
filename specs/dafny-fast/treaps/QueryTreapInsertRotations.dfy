@@ -403,12 +403,12 @@ module FastQueryTreapInsertRotations refines FastQueryTreapInsert {
            node.left.items[0] != null && node.left.items[0].id == id &&
            node.left.items[0].baseScore + old(node.add) + accumulated == effective &&
            node.left.items[0].maxCap == maxCap
-         else result.key == key && result.priority > old(node.priority) &&
+         else (result.key == key && result.priority > old(node.priority) &&
            result.items[0] != null && result.items[0].id == id &&
            result.items[0].baseScore + result.localAdd + result.add + accumulated == effective &&
            result.items[0].maxCap == maxCap &&
            result.left == null && result.right == node &&
-           node.left == null && node.right == null)
+           node.left == null && node.right == null))
       ensures (node != null && key > node.key && old(node.left) == null &&
           old(node.right) == null) ==>
         (if ((key + 1) * 1103515245 + 12345) % 2147483647 <= old(node.priority)
@@ -417,12 +417,12 @@ module FastQueryTreapInsertRotations refines FastQueryTreapInsert {
            node.right.items[0] != null && node.right.items[0].id == id &&
            node.right.items[0].baseScore + old(node.add) + accumulated == effective &&
            node.right.items[0].maxCap == maxCap
-         else result.key == key && result.priority > old(node.priority) &&
+         else (result.key == key && result.priority > old(node.priority) &&
            result.items[0] != null && result.items[0].id == id &&
            result.items[0].baseScore + result.localAdd + result.add + accumulated == effective &&
            result.items[0].maxCap == maxCap &&
            result.left == node && result.right == null &&
-           node.left == null && node.right == null)
+           node.left == null && node.right == null))
       ensures (node != null && key < node.key && old(node.left) == null &&
           old(node.right) == null &&
           ((key + 1) * 1103515245 + 12345) % 2147483647 <= old(node.priority)) ==>
@@ -540,8 +540,8 @@ module FastQueryTreapInsertRotations refines FastQueryTreapInsert {
           (forall n: QueryNode :: n in ShapeNodes(shape) && n != target ==>
             n.items == old(n.items) && n.count == old(n.count) &&
             n.items[..n.count] == old(n.items[..n.count])) &&
-          (target in ShapeNodes(shape) ==> oldCount == old(target.count) &&
-            target.items[..oldCount] == old(target.items[..target.count])) &&
+          (target in ShapeNodes(shape) ==> (oldCount == old(target.count) &&
+            target.items[..oldCount] == old(target.items[..target.count]))) &&
           (forall n: QueryNode :: n in ShapeNodes(shape) ==>
             ShapeAccumulatedAdd(resultShape, n.key) == old(ShapeAccumulatedAdd(shape, n.key)))
       ensures old(this.root) == null ==>

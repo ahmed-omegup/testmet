@@ -7,8 +7,10 @@ module FastDocsTreapModel {
   datatype Selection = NoSelection | Selected(score: int, id: int)
 
   ghost function NatRange(length: nat): set<nat>
+    ensures forall index: nat :: index in NatRange(length) <==> index < length
+    decreases length
   {
-    set index: nat | index < length
+    if length == 0 then {} else NatRange(length - 1) + {length - 1}
   }
 
   lemma NatRangeSize(length: nat)

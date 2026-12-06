@@ -10,9 +10,24 @@ module FastRetrievalWorker {
   }
 
   lemma QuerySetAfterAdd(ids: seq<int>, queryId: int)
-    ensures (set query: int | query in (if queryId in ids then ids else ids + [queryId]) :: query) ==
-      (set query: int | query in ids :: query) + {queryId}
+    ensures var result := if queryId in ids then ids else ids + [queryId];
+      (set query: int | query in result :: query) == (set query: int | query in ids :: query) + {queryId}
   {
+    ghost var result := if queryId in ids then ids else ids + [queryId];
+    ghost var before := set item: int | item in ids :: item;
+    ghost var after := set item: int | item in result :: item;
+    forall query: int | query in after
+      ensures query in before + {queryId}
+    {
+      assert query in result;
+      assert query in ids || query == queryId;
+    }
+    forall query: int | query in before + {queryId}
+      ensures query in after
+    {
+      assert query in ids || query == queryId;
+      assert query in result;
+    }
   }
 
   lemma SingletonQuerySet(queryId: int)
@@ -39,8 +54,8 @@ module FastRetrievalWorker {
   }
 
   lemma RemovingQueryPreservesOthers(before: seq<int>, after: seq<int>, queryId: int)
-    requires after == before || (exists index :: 0 <= index < |before| && before[index] == queryId &&
-      after == before[..index] + before[index + 1..])
+    requires after == before || (exists index :: (0 <= index < |before| && before[index] == queryId &&
+      after == before[..index] + before[index + 1..]))
     ensures forall other: int :: other != queryId ==> (other in after <==> other in before)
   {
     if after != before {
@@ -378,8 +393,8 @@ module FastRetrievalWorker {
       ensures fresh(this.QueryArrays() - old(this.QueryArrays()))
       ensures forall entry :: entry in this.EntryObjects() ==> entry in old(this.EntryObjects()) || fresh(entry)
       ensures forall queries :: queries in this.QueryArrays() ==> queries in old(this.QueryArrays()) || fresh(queries)
-      ensures exists position :: 0 <= position < this.count && this.entries[position] != null &&
-        this.entries[position].docId == docId && queryId in this.entries[position].queries[..this.entries[position].count]
+      ensures exists position :: (0 <= position < this.count && this.entries[position] != null &&
+        this.entries[position].docId == docId && queryId in this.entries[position].queries[..this.entries[position].count])
       ensures forall otherDoc: int, otherQuery: int :: otherDoc != docId ==>
         (this.Contains(otherDoc, otherQuery) <==> old(this.Contains(otherDoc, otherQuery)))
       ensures forall otherQuery: int :: otherQuery != queryId ==>
@@ -538,9 +553,9 @@ module FastRetrievalWorker {
       ensures removed <==> exists position :: 0 <= position < old(this.count) && old(this.entries[position]) != null && old(this.entries[position].docId) == docId
       ensures !removed ==> this.entries[..this.count] == old(this.entries[..this.count])
       ensures removed ==> docId !in this.Snapshot()
-      ensures removed ==> (exists position :: 0 <= position < old(this.count) &&
+      ensures removed ==> (exists position :: (0 <= position < old(this.count) &&
         old(this.entries[position]) != null && old(this.entries[position].docId) == docId &&
-        this.entries[..this.count] == old(this.entries[..this.count])[..position] + old(this.entries[..this.count])[position + 1..])
+        this.entries[..this.count] == old(this.entries[..this.count])[..position] + old(this.entries[..this.count])[position + 1..]))
     {
       var found, index := this.Find(docId);
       removed := found;
@@ -622,8 +637,8 @@ module FastRetrievalWorker {
         assert (otherQuery in beforeSnapshot[docId]) <==> (otherQuery in beforeQueries);
       }
       forall previous | 0 <= previous < old(this.count) && old(this.entries[previous].docId) != docId
-        ensures exists current :: 0 <= current < this.count && this.entries[current] == old(this.entries[previous]) &&
-          unchanged(old(this.entries[previous]), old(this.entries[previous].queries))
+        ensures exists current :: (0 <= current < this.count && this.entries[current] == old(this.entries[previous]) &&
+          unchanged(old(this.entries[previous]), old(this.entries[previous].queries)))
       {
         assert previous != index;
         var current := if removedEntry && previous > index then previous - 1 else previous;
@@ -636,8 +651,8 @@ module FastRetrievalWorker {
         assert unchanged(old(this.entries[previous]), old(this.entries[previous].queries));
       }
       forall current | 0 <= current < this.count && this.entries[current].docId != docId
-        ensures exists previous :: 0 <= previous < old(this.count) && this.entries[current] == old(this.entries[previous]) &&
-          unchanged(old(this.entries[previous]), old(this.entries[previous].queries))
+        ensures exists previous :: (0 <= previous < old(this.count) && this.entries[current] == old(this.entries[previous]) &&
+          unchanged(old(this.entries[previous]), old(this.entries[previous].queries)))
       {
         var previous := if removedEntry && current >= index then current + 1 else current;
         assert 0 <= previous < old(this.count) && previous != index;
@@ -703,8 +718,8 @@ module FastRetrievalWorker {
       ensures this.processingNumber == old(this.processingNumber)
       ensures this.processing == old(this.processing)
       ensures this.stopped == old(this.stopped) && this.exhausted == old(this.exhausted)
-      ensures exists position :: 0 <= position < this.pending.count && this.pending.entries[position] != null &&
-        this.pending.entries[position].docId == docId && queryId in this.pending.entries[position].queries[..this.pending.entries[position].count]
+      ensures exists position :: (0 <= position < this.pending.count && this.pending.entries[position] != null &&
+        this.pending.entries[position].docId == docId && queryId in this.pending.entries[position].queries[..this.pending.entries[position].count])
     {
       this.pending.Register(docId, queryId);
       assert this.pending.Valid();

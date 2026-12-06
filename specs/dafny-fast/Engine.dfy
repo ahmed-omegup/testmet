@@ -5,6 +5,7 @@ include "QueryIndex.dfy"
 
 module FastEngine {
   import opened FastRangeQueries
+  import opened FastIndexes
   import opened FastRetrievalWorker
   import opened FastDocsIndex
   import opened FastQueryIndex
@@ -16,8 +17,10 @@ module FastEngine {
   datatype RetrievedDocument = RetrievedDocument(docId: int, score: int, queries: seq<int>)
 
   ghost function SlotRange(length: nat): set<nat>
+    ensures forall slot: nat :: slot in SlotRange(length) <==> slot < length
+    decreases length
   {
-    set slot: nat | slot < length
+    if length == 0 then {} else SlotRange(length - 1) + {length - 1}
   }
 
   lemma SlotRangeSize(length: nat)
@@ -42,9 +45,9 @@ module FastEngine {
     requires start < slots.Length && target < slots.Length
     reads slots
   {
-    forall before: nat :: before < slots.Length &&
+    forall before: nat :: (before < slots.Length &&
       (if target >= start then start <= before < target
-       else start <= before || before < target) ==> slots[before] != 0
+       else start <= before || before < target)) ==> slots[before] != 0
   }
 
   method {:isolate_assertions} FindEmptySlot(slots: array<int>, start: nat) returns (target: nat)
@@ -97,9 +100,9 @@ module FastEngine {
       reads this, this.slots
     {
       var start := id % this.slots.Length;
-      forall before: nat :: before < this.slots.Length &&
+      forall before: nat :: (before < this.slots.Length &&
         (if position >= start then start <= before < position
-         else start <= before || before < position) ==>
+         else start <= before || before < position)) ==>
         this.slots[before] != 0
     }
 
@@ -107,8 +110,8 @@ module FastEngine {
       requires this.slots.Length > 0 && this.keys.Length == this.slots.Length
       reads this, this.keys, this.slots
     {
-      forall position: nat :: position < this.slots.Length &&
-        this.slots[position] == 1 && this.keys[position] == id ==>
+      forall position: nat :: (position < this.slots.Length &&
+        this.slots[position] == 1 && this.keys[position] == id) ==>
         this.ProbePathClear(id, position)
     }
 
@@ -267,8 +270,8 @@ module FastEngine {
         invariant processed == (set i: nat | i < index && this.slots[i] == 1)
         invariant |occupied| == |processed|
         invariant forall i: nat :: i < slots.Length ==> slots[i] == 0 || slots[i] == 1
-        invariant forall i: nat, j: nat :: i < slots.Length && j < slots.Length && i != j &&
-          slots[i] == 1 && slots[j] == 1 ==> keys[i] != keys[j]
+        invariant forall i: nat, j: nat :: (i < slots.Length && j < slots.Length && i != j &&
+          slots[i] == 1 && slots[j] == 1) ==> keys[i] != keys[j]
         invariant forall i: nat :: i < slots.Length && slots[i] == 1 ==>
           EmptyProbePath(slots, keys[i] % slots.Length, i)
         invariant forall i: nat :: i < slots.Length && slots[i] == 1 ==>
@@ -298,8 +301,8 @@ module FastEngine {
           occupied := occupied + {target};
           processed := processed + {index};
           forall source: nat | source <= index && this.slots[source] == 1
-            ensures exists i: nat :: i < slots.Length && slots[i] == 1 &&
-              this.keys[source] == keys[i] && this.values[source] == values[i]
+            ensures exists i: nat :: (i < slots.Length && slots[i] == 1 &&
+              this.keys[source] == keys[i] && this.values[source] == values[i])
           {
             if source == index {
               assert slots[target] == 1 && keys[target] == this.keys[source] &&
@@ -352,12 +355,12 @@ module FastEngine {
       ensures forall other: nat :: other < this.slots.Length && other != slot ==>
         this.keys[other] == old(this.keys[other]) && this.values[other] == old(this.values[other]) && this.slots[other] == old(this.slots[other])
       ensures forall key: int :: old(this.ProbeReachable(key)) ==> this.ProbeReachable(key)
-      ensures old(this.UniqueKeys()) &&
-        (forall other: nat :: other < this.slots.Length && old(this.slots[other]) == 1 ==> old(this.keys[other]) != id) ==>
+      ensures (old(this.UniqueKeys()) &&
+        (forall other: nat :: other < this.slots.Length && old(this.slots[other]) == 1 ==> old(this.keys[other]) != id)) ==>
         this.UniqueKeys()
       ensures old(this.ValidSlotStates()) ==> this.ValidSlotStates()
-      ensures old(this.TableValid()) &&
-        (forall other: nat :: other < this.slots.Length && old(this.slots[other]) == 1 ==> old(this.keys[other]) != id) ==>
+      ensures (old(this.TableValid()) &&
+        (forall other: nat :: other < this.slots.Length && old(this.slots[other]) == 1 ==> old(this.keys[other]) != id)) ==>
         this.TableValid()
       ensures this.HasValue(id, score)
       ensures forall key: int, value: int :: key != id ==> this.HasValue(key, value) == old(this.HasValue(key, value))
@@ -427,6 +430,25 @@ module FastEngine {
       } else if reusable {
         this.StoreAt(id, score, slot);
       }
+      forall key: int | key != id
+        ensures this.Contains(key) == old(this.Contains(key))
+      {
+        if this.Contains(key) {
+          var position: nat :| position < this.slots.Length &&
+            this.slots[position] == 1 && this.keys[position] == key;
+          var value := this.values[position];
+          assert this.HasValue(key, value);
+          assert old(this.HasValue(key, value));
+          assert old(this.Contains(key));
+        }
+        if old(this.Contains(key)) {
+          var position: nat :| position < old(this.slots.Length) &&
+            old(this.slots[position]) == 1 && old(this.keys[position]) == key;
+          assert old(this.HasValue(key, this.values[position]));
+          assert this.HasValue(key, old(this.values[position]));
+          assert this.Contains(key);
+        }
+      }
     }
 
     method {:isolate_assertions} Delete(id: int) returns (removed: bool, removedSlot: nat)
@@ -484,12 +506,33 @@ module FastEngine {
       score := if present then this.values[slot] else 0;
     }
 
-    method {:verify false} Seed(id: int, score: int) {
+    method Seed(id: int, score: int)
+      requires this.TableValid()
+      requires this.ranges.docs.Valid()
+      requires this !in this.ranges.docs.Repr && this.ranges !in this.ranges.docs.Repr
+      requires this.keys !in this.ranges.docs.Repr && this.values !in this.ranges.docs.Repr &&
+        this.slots !in this.ranges.docs.Repr
+      modifies this, this.keys, this.values, this.slots, this.ranges.docs.Repr
+      ensures this.TableValid() && this.HasValue(id, score)
+      ensures this.ranges.docs.Valid()
+      ensures PairsOf(this.ranges.docs.Entries()) ==
+        PairsOf(old(this.ranges.docs.Entries())) + {(score, id)}
+    {
       this.Put(id, score);
       this.ranges.SeedDocument(score, id);
     }
 
-    method {:verify false} SeedExternal(id: int, score: int) {
+    method SeedExternal(id: int, score: int)
+      requires this.ranges.docs.Valid()
+      requires this.ranges !in this.ranges.docs.Repr
+      requires this !in this.ranges.docs.Repr
+      modifies this.ranges.docs.Repr
+      ensures this.ranges.docs.Valid()
+      ensures PairsOf(this.ranges.docs.Entries()) ==
+        PairsOf(old(this.ranges.docs.Entries())) + {(score, id)}
+      ensures fresh(this.ranges.docs.Repr - old(this.ranges.docs.Repr))
+      ensures this.ranges !in this.ranges.docs.Repr
+    {
       this.ranges.SeedDocument(score, id);
     }
 
@@ -507,7 +550,21 @@ module FastEngine {
       retrievals := output[..];
     }
 
-    method {:verify false} RemoveQuery(id: nat) {
+    method RemoveQuery(id: nat)
+      requires this.ranges.queryIndex.Valid()
+      requires this !in this.ranges.queryIndex.Repr
+      requires this.ranges !in this.ranges.queryIndex.Repr
+      requires this.ranges.queries !in this.ranges.queryIndex.Repr
+      modifies this.ranges.queries, this.ranges.queryIndex.Repr
+      ensures this.ranges.queryIndex.Valid()
+      ensures id >= this.ranges.queries.Length || old(this.ranges.queries[id]) == null ==>
+        this.ranges.queryIndex.Entries() == old(this.ranges.queryIndex.Entries())
+      ensures id < this.ranges.queries.Length && old(this.ranges.queries[id]) != null ==>
+        this.ranges.queries[id] == null &&
+        this.ranges.queryIndex.Entries() ==
+          old(set entry: IndexEntry | entry in this.ranges.queryIndex.Entries() &&
+            !(entry.id == id && entry.key == this.ranges.queries[id].minScore))
+    {
       this.ranges.RemoveQuery(id);
     }
 

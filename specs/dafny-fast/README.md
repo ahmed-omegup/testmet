@@ -14,8 +14,9 @@ Treap sources and their smoke tests are in [treaps/](treaps/).
 The adapters and every `RangeQueries` method verify under explicit
 preconditions. Construction establishes document-update readiness for the empty
 registry, and a verified smoke test exercises the first document insertion.
-Engine callers remain unverified and do not yet establish or preserve those
-preconditions or prove the complete range-query lifecycle.
+The engine's `Seed`, `SeedExternal`, and `RemoveQuery` verify under explicit
+preconditions. Other engine callers remain unverified and do not yet establish
+or preserve those preconditions or prove the complete range-query lifecycle.
 The document treap separates its view model and proofs, node/core operations,
 insertion, removal, and rank/range operations into refinement modules.
 Verify all stages with
