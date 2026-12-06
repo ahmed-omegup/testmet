@@ -309,7 +309,42 @@ module FastRetrievalWorker {
       docId in this.Snapshot() && queryId in this.Snapshot()[docId]
     }
 
-    twostate lemma {:isolate_assertions} {:timeLimitMultiplier 5} PreserveOtherAssociations(changedDoc: int)
+    twostate lemma {:isolate_assertions} PreserveAssociationForward(docId: int, queryId: int)
+      requires old(this.Valid()) && this.Valid()
+      requires old(this.Contains(docId, queryId))
+      requires forall previous :: 0 <= previous < old(this.count) && old(this.entries[previous].docId) == docId ==>
+        exists current :: 0 <= current < this.count && this.entries[current] == old(this.entries[previous]) &&
+          unchanged(old(this.entries[previous]), old(this.entries[previous].queries))
+      ensures this.Contains(docId, queryId)
+    {
+      var previous: int :| 0 <= previous < old(this.count) &&
+        old(this.entries[previous].docId) == docId &&
+        queryId in old(this.entries[previous].queries[..this.entries[previous].count]);
+      var current: int :| 0 <= current < this.count && this.entries[current] == old(this.entries[previous]) &&
+        unchanged(old(this.entries[previous]), old(this.entries[previous].queries));
+      UnchangedEntryQueries(this.entries[current]);
+      assert this.ArrayContains(docId, queryId);
+      this.SnapshotContains(docId, queryId);
+    }
+
+    twostate lemma {:isolate_assertions} PreserveAssociationBackward(docId: int, queryId: int)
+      requires old(this.Valid()) && this.Valid()
+      requires this.Contains(docId, queryId)
+      requires forall current :: 0 <= current < this.count && this.entries[current].docId == docId ==>
+        exists previous :: 0 <= previous < old(this.count) && this.entries[current] == old(this.entries[previous]) &&
+          unchanged(old(this.entries[previous]), old(this.entries[previous].queries))
+      ensures old(this.Contains(docId, queryId))
+    {
+      this.SnapshotContains(docId, queryId);
+      var current: int :| 0 <= current < this.count && this.entries[current].docId == docId &&
+        queryId in this.entries[current].queries[..this.entries[current].count];
+      var previous: int :| 0 <= previous < old(this.count) && this.entries[current] == old(this.entries[previous]) &&
+        unchanged(old(this.entries[previous]), old(this.entries[previous].queries));
+      UnchangedEntryQueries(this.entries[current]);
+      assert old(this.ArrayContains(docId, queryId));
+    }
+
+    twostate lemma {:isolate_assertions} PreserveOtherAssociations(changedDoc: int)
       requires old(this.Valid()) && this.Valid()
       requires forall previous :: 0 <= previous < old(this.count) && old(this.entries[previous].docId) != changedDoc ==>
         exists current :: 0 <= current < this.count && this.entries[current] == old(this.entries[previous]) &&
@@ -323,27 +358,11 @@ module FastRetrievalWorker {
       forall otherDoc: int, otherQuery: int | otherDoc != changedDoc
         ensures this.Contains(otherDoc, otherQuery) <==> old(this.Contains(otherDoc, otherQuery))
       {
-        this.SnapshotContains(otherDoc, otherQuery);
         if old(this.Contains(otherDoc, otherQuery)) {
-          var previous: int :| 0 <= previous < old(this.count) &&
-            old(this.entries[previous].docId) == otherDoc &&
-            otherQuery in old(this.entries[previous].queries[..this.entries[previous].count]);
-          var current: int :| 0 <= current < this.count && this.entries[current] == old(this.entries[previous]) &&
-            unchanged(old(this.entries[previous]), old(this.entries[previous].queries));
-          assert this.entries[current].docId == old(this.entries[previous].docId);
-          UnchangedEntryQueries(this.entries[current]);
-          assert this.entries[current].queries[..this.entries[current].count] ==
-            old(this.entries[previous].queries[..this.entries[previous].count]);
-          assert otherQuery in this.entries[current].queries[..this.entries[current].count];
-          assert this.ArrayContains(otherDoc, otherQuery);
+          this.PreserveAssociationForward(otherDoc, otherQuery);
         }
         if this.Contains(otherDoc, otherQuery) {
-          var current: int :| 0 <= current < this.count && this.entries[current].docId == otherDoc &&
-            otherQuery in this.entries[current].queries[..this.entries[current].count];
-          var previous: int :| 0 <= previous < old(this.count) && this.entries[current] == old(this.entries[previous]) &&
-            unchanged(old(this.entries[previous]), old(this.entries[previous].queries));
-          UnchangedEntryQueries(this.entries[current]);
-          assert old(this.ArrayContains(otherDoc, otherQuery));
+          this.PreserveAssociationBackward(otherDoc, otherQuery);
         }
       }
     }

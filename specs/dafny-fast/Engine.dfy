@@ -75,7 +75,7 @@ module FastEngine {
     var slots: array<int>
     var documentCount: nat
 
-    constructor(documentCapacity: nat, queryCapacity: nat)
+    constructor {:isolate_assertions} (documentCapacity: nat, queryCapacity: nat)
       ensures this.slots.Length > 0
       ensures this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
       ensures this.keys != this.values && this.keys != this.slots && this.values != this.slots

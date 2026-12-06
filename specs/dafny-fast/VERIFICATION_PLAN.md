@@ -42,9 +42,12 @@ implementation is claimed. No percentage is inferred from verifier counts.
   worker `Register` and `Cancel`, including unrelated-association preservation,
   stale-batch no-op behavior, and pending/processing ownership. The complete
   included-file verification still needs to pass within the resource cap.
-  A current focused check of `Batch.Resolve` fails: its unconditional
-  `Snapshot` postcondition requires `Valid`, which its preconditions do not
-  establish. `Batch.Register` also timed out at the 20-second limit.
+  `Batch.Resolve` proves document absence from the snapshot when its original
+  state is valid; the weaker structural preconditions do not imply snapshot
+  validity or unique document IDs. The full worker file verified at the
+  20-second base limit with 4 cores: 2,149 verified, 0 errors.
+  Unrelated-association preservation is split into forward and backward
+  witness lemmas; all focused assertion batches verified under 20 seconds.
   Gate: all methods preserve the invariant and refine a finite-map/set model;
   verified callers establish all preconditions.
 
@@ -57,8 +60,8 @@ implementation is claimed. No percentage is inferred from verifier counts.
   current pending hint prefers pending. Both priority lemmas and runtime smoke
   cases pass. Resolution selects one target from initial membership using
   batch-specific helpers, which verify independently. Result and structural
-  postconditions pass in isolation, but the complete composed worker `Resolve`
-  method still times out under the strict resource cap.
+  postconditions and the complete composed worker `Resolve` verify at the
+  5-second base limit using its existing time-limit multiplier.
   `LoadFailed`, `RetryFailed` and `Stop` have checked transition contracts; a
   verified smoke helper establishes exhaustion after four failures when
   processing is nonempty and the initial failure count is zero. Next recheck
@@ -307,7 +310,8 @@ implementation is claimed. No percentage is inferred from verifier counts.
   that every active key has no empty predecessor. Under this explicit condition,
   `Find` and `Lookup` prove that an unsuccessful search means the key is absent;
   a successful lookup returns a score from an active slot. The constructor
-  proves the table starts empty and satisfies `TableValid`, which
+  proves the table starts empty and satisfies `TableValid`; its assertions are
+  isolated to keep each verification batch under 20 seconds. `TableValid`
   combines array shape and distinctness, valid slot states, key uniqueness,
   probe reachability and an exact count of occupied slots. `Find` proves a
   valid non-full table has a reusable slot. `Delete` proves it tombstones only
@@ -321,10 +325,10 @@ implementation is claimed. No percentage is inferred from verifier counts.
   and preserve the ID/score associations of other keys. Lookup returns the
   unique value associated with a present key. A verified lifecycle caller
   composes construction, insertion, update, deletion and tombstone reuse.
-  `ChangeCore` and public synchronous `Change` prove that the result carries the
-  input document ID and before/after scores, and that absent old/new states have
-  no corresponding matches. These are local guarantees, not yet proof of
-  matching, eviction, or store/index consistency. `GrowStore` now proves
+  `ChangeCore` currently does not verify: its frame and preconditions do not
+  establish the injected indexes' ownership, validity and update requirements,
+  including readiness after removing an old document. The public synchronous
+  `Change` likewise needs a verified composition. `GrowStore` now proves
   termination of cyclic probing, exact preservation of every key/value
   association, count and table invariants across rehash. `Put` proves
   insertion or replacement, exact count change, preservation of other entries
