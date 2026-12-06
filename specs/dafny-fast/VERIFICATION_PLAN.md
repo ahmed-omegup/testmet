@@ -337,9 +337,10 @@ implementation is claimed. No percentage is inferred from verifier counts.
   preconditions and preserves structural index readiness. Registry growth
   initializes new slots to null to prove preservation of that invariant.
   `BeginRetrieval` and `FinishRetrieval` verify under worker validity, with
-  soundness and coverage contracts for loaded documents; their contracts do not
-  yet specify full ordering or duplicate-score selection. Smoke proofs cover
-  empty and single-document retrieval. The deferred callers verify under worker
+  soundness, coverage, unique output IDs, and first-loaded-score selection for
+  duplicate document IDs; output ordering is not yet specified. Smoke proofs
+  cover empty, single-document, and duplicate-loaded-document retrieval.
+  The deferred callers verify under worker
   validity and `RetrievalWorker.Footprint` separation from index and table
   state (`RegisterAll`, `RegisterAndResolve`). Full top-k/event
   refinement and reachable-state establishment of all preconditions remain

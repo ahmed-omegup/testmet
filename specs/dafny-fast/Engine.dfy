@@ -812,11 +812,13 @@ module FastEngine {
         exists i: nat, j: nat :: i < old(this.retrievalWorker.processing.count) && j < |loaded| &&
           doc.docId == old(this.retrievalWorker.processing.entries[i].docId) &&
           doc.queries == old(this.retrievalWorker.processing.entries[i].queries[..this.retrievalWorker.processing.entries[i].count]) &&
-          doc.docId == loaded[j].docId && doc.score == loaded[j].score
+          doc.docId == loaded[j].docId && doc.score == loaded[j].score &&
+          (forall earlier: nat :: earlier < j ==> loaded[earlier].docId != doc.docId)
       ensures forall i: nat :: (i < old(this.retrievalWorker.processing.count) &&
         (exists j: nat :: j < |loaded| && loaded[j].docId == old(this.retrievalWorker.processing.entries[i].docId))) ==>
         exists doc: RetrievedDocument :: doc in docs &&
           doc.docId == old(this.retrievalWorker.processing.entries[i].docId)
+      ensures forall k: nat, l: nat :: k < l < |docs| ==> docs[k].docId != docs[l].docId
     {
       var batch := this.retrievalWorker.processing;
       var output := new RetrievedDocument[batch.count];
@@ -830,10 +832,12 @@ module FastEngine {
           exists i: nat, j: nat :: i < index && j < |loaded| &&
             output[k].docId == batch.entries[i].docId &&
             output[k].queries == batch.entries[i].queries[..batch.entries[i].count] &&
-            output[k].docId == loaded[j].docId && output[k].score == loaded[j].score
+            output[k].docId == loaded[j].docId && output[k].score == loaded[j].score &&
+            (forall earlier: nat :: earlier < j ==> loaded[earlier].docId != output[k].docId)
         invariant forall i: nat :: (i < index &&
           (exists j: nat :: j < |loaded| && loaded[j].docId == batch.entries[i].docId)) ==>
             exists k: nat :: k < used && output[k].docId == batch.entries[i].docId
+        invariant forall k: nat, l: nat :: k < l < used ==> output[k].docId != output[l].docId
       {
         var entry := batch.entries[index];
         var loadedIndex := 0;

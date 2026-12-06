@@ -61,6 +61,39 @@ module FastEngineSmoke {
     assert docs == [RetrievedDocument(id, score, queries)];
   }
 
+  method {:isolate_assertions} DuplicateLoadedDocument(engine: Engine, score: int, laterScore: int)
+    requires engine.retrievalWorker.Valid()
+    requires engine.retrievalWorker.processing.count == 1
+    modifies engine.retrievalWorker
+  {
+    var entry := engine.retrievalWorker.processing.entries[0];
+    var id := entry.docId;
+    var queries := entry.queries[..entry.count];
+    var loaded := [LoadedDocument(id + 1, 0), LoadedDocument(id, score), LoadedDocument(id, laterScore)];
+    label BeforeFinish:
+    var docs := engine.FinishRetrieval(loaded);
+    assert 0 < old@BeforeFinish(engine.retrievalWorker.processing.count);
+    assert old@BeforeFinish(engine.retrievalWorker.processing.entries[0].docId) == id;
+    assert loaded[1].docId == old@BeforeFinish(engine.retrievalWorker.processing.entries[0].docId);
+    assert exists j: nat :: (j < |loaded| &&
+      loaded[j].docId == old@BeforeFinish(engine.retrievalWorker.processing.entries[0].docId));
+    assert exists doc: RetrievedDocument :: doc in docs && doc.docId == id;
+    assert |docs| == 1;
+    assert docs[0].docId == id;
+    assert exists i: nat, j: nat :: (i < old@BeforeFinish(engine.retrievalWorker.processing.count) &&
+      j < |loaded| && docs[0].docId == old@BeforeFinish(engine.retrievalWorker.processing.entries[i].docId) &&
+      docs[0].queries == old@BeforeFinish(engine.retrievalWorker.processing.entries[i].queries[..engine.retrievalWorker.processing.entries[i].count]) &&
+      docs[0].docId == loaded[j].docId && docs[0].score == loaded[j].score &&
+      (forall earlier: nat :: earlier < j ==> loaded[earlier].docId != docs[0].docId));
+    ghost var i: nat, j: nat :| i < old@BeforeFinish(engine.retrievalWorker.processing.count) &&
+      j < |loaded| && docs[0].docId == old@BeforeFinish(engine.retrievalWorker.processing.entries[i].docId) &&
+      docs[0].queries == old@BeforeFinish(engine.retrievalWorker.processing.entries[i].queries[..engine.retrievalWorker.processing.entries[i].count]) &&
+      docs[0].docId == loaded[j].docId && docs[0].score == loaded[j].score &&
+      (forall earlier: nat :: earlier < j ==> loaded[earlier].docId != docs[0].docId);
+    assert i == 0 && j == 1;
+    assert docs == [RetrievedDocument(id, score, queries)];
+  }
+
   method {:isolate_assertions} TwoChanges(engine: Engine, firstId: int, secondId: int, score: int)
     requires firstId != secondId
     requires engine.TableValid() && engine.ranges.IndexesReady()
