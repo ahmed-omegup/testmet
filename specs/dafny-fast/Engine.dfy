@@ -114,7 +114,9 @@ module FastEngine {
       assert ranges.IndexesReady() && ranges.docs.Entries() == [];
       assert ranges.QueryObjects() == {};
       this.ranges := ranges;
-      this.retrievalWorker := new RetrievalWorker();
+      var worker := new RetrievalWorker();
+      assert worker.Valid() && worker.pending.count == 0 && worker.processing.count == 0;
+      this.retrievalWorker := worker;
       ghost var indexFrame := docs.Repr + queries.Repr;
       label BeforeArrays:
       this.keys := new int[2 * documentCapacity + 1];
@@ -122,6 +124,8 @@ module FastEngine {
       this.slots := new int[2 * documentCapacity + 1](i => 0);
       this.documentCount := 0;
       new;
+      assert this.retrievalWorker == worker;
+      assert worker.Valid() && worker.pending.count == 0 && worker.processing.count == 0;
       assert unchanged@BeforeArrays(indexFrame);
       assert this.keys !in indexFrame && this.values !in indexFrame && this.slots !in indexFrame;
       assert this !in indexFrame;
