@@ -509,7 +509,7 @@ module FastQueryTreapInsertRotations refines FastQueryTreapInsert {
       }
     }
 
-    method Add(key: int, id: int, effective: int, maxCap: int,
+    method {:isolate_assertions} Add(key: int, id: int, effective: int, maxCap: int,
         ghost shape: QueryShape := QueryEmpty)
       requires this.root == null ||
         (this.root.BucketValid() && this.root.CacheValid() && this.root.count > 0 &&

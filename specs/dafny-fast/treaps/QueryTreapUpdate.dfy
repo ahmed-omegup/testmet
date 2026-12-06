@@ -286,7 +286,7 @@ module FastQueryTreapUpdate refines FastQueryTreapInsertRotations {
       }
     }
 
-    method Remove(key: int, id: int, ghost shape: QueryShape := QueryEmpty)
+    method {:isolate_assertions} Remove(key: int, id: int, ghost shape: QueryShape := QueryEmpty)
       requires ShapeRoot(shape) == this.root
       requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeOwned(shape)
       requires ShapeBucketsValid(shape) && ShapeHeapOrdered(shape)

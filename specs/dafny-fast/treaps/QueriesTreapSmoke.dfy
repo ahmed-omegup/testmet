@@ -5,7 +5,7 @@ module FastQueriesTreapSmoke {
   import opened FastQueryShapes
   import opened FastQueriesTreap
 
-  method VerifyAccumulatedAddTraversal()
+  method {:isolate_assertions} VerifyAccumulatedAddTraversal()
   {
     var tree := new QueriesTreap(0);
     ghost var empty := QueryEmpty;
@@ -79,7 +79,7 @@ module FastQueriesTreapSmoke {
     assert node.count == 0 && node.BucketValid();
   }
 
-  method VerifyCachePropagation()
+  method {:isolate_assertions} VerifyCachePropagation()
   {
     var tree := new QueriesTreap(0);
     var root := new QueryNode(10, 1, 4, 8);
@@ -543,7 +543,7 @@ module FastQueriesTreapSmoke {
     expect rightOffset == 7;
   }
 
-  method VerifySameKeyInsertion()
+  method {:isolate_assertions} VerifySameKeyInsertion()
   {
     var tree := new QueriesTreap(0);
     var root := new QueryNode(10, 1, 4, 8);
@@ -1142,7 +1142,7 @@ module FastQueriesTreapSmoke {
     assert ShapeValid(resultShape) && ShapeOrdered(resultShape);
   }
 
-  method VerifyAddAtSupportedCases()
+  method {:isolate_assertions} VerifyAddAtSupportedCases()
   {
     var emptyTree := new QueriesTreap(0);
     var emptyResult := emptyTree.AddAt(null, 8, 72, 90, 16, 3);

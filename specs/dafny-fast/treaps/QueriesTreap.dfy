@@ -220,7 +220,7 @@ module FastQueriesTreap refines FastQueryTreapUpdate {
       this.shape := QueryEmpty;
     }
 
-    method Add(key: int, id: int, effective: int, maxCap: int) returns (target: QueryNode)
+    method {:isolate_assertions} Add(key: int, id: int, effective: int, maxCap: int) returns (target: QueryNode)
       requires this.Valid()
       requires forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
       modifies this, this.tree, ShapeNodes(this.shape), ShapeArrays(this.shape)
