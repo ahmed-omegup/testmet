@@ -511,6 +511,8 @@ module FastQueriesTreapSmoke {
     expect node.subtreeMax == 10 && node.subtreeCap == 25;
   }
 
+  // Runtime-only sanity check of the compiled output; split correctness for any
+  // shape and key is proved by VerifySplit and the VerifySplitThen* methods.
   method {:verify false} CheckSplitRuntime(key: int) {
     var tree := new QueriesTreap(0);
     var root := new QueryNode(10, 1, 4, 20);

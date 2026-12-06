@@ -2,6 +2,7 @@ include "DocsTreap.dfy"
 
 module FastDocsTreapSmoke {
   import opened FastDocsTreap
+  import opened FastIndexSpec
 
   method VerifyBucketLifecycle(bucket: DocNode)
     requires bucket.SortedIds()
