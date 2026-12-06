@@ -2,6 +2,25 @@ include "Engine.dfy"
 
 module FastEngineSmoke {
   import opened FastEngine
+  import opened FastIndexes
+
+  method {:isolate_assertions} TwoChanges(engine: Engine, firstId: int, secondId: int, score: int)
+    requires firstId != secondId
+    requires engine.TableValid() && engine.ranges.IndexesReady()
+    requires (score, firstId) !in PairsOf(engine.ranges.docs.Entries())
+    requires (score, secondId) !in PairsOf(engine.ranges.docs.Entries())
+    requires {engine, engine.keys, engine.values, engine.slots} *
+      (engine.ranges.docs.Repr + engine.ranges.queryIndex.Repr + engine.ranges.QueryObjects()) == {}
+    modifies engine`keys, engine`values, engine`slots, engine`documentCount,
+      engine.keys, engine.values, engine.slots,
+      engine.ranges.docs.Repr, engine.ranges.queryIndex.Repr, engine.ranges.QueryObjects()
+    ensures engine.TableValid() && engine.ranges.IndexesReady()
+    ensures PairsOf(engine.ranges.docs.Entries()) ==
+      PairsOf(old(engine.ranges.docs.Entries())) + {(score, firstId), (score, secondId)}
+  {
+    var first := engine.Change(firstId, false, 0, true, score);
+    var second := engine.Change(secondId, false, 0, true, score);
+  }
 
   method TableLifecycle()
   {

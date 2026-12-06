@@ -634,27 +634,88 @@ module FastEngine {
 
     method Change(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result)
       requires this.TableValid()
-      modifies this`keys, this`values, this`slots, this`documentCount, this.keys, this.values, this.slots, this.ranges
+      requires this.ranges.IndexesReady()
+      requires hasOld && !(hasNew && oldScore == newScore) ==>
+        this.ranges.UpdateReady(oldScore, id, true) &&
+        (oldScore, id) in PairsOf(this.ranges.docs.Entries())
+      requires hasNew && !(hasOld && oldScore == newScore) ==>
+        (newScore, id) !in PairsOf(this.ranges.docs.Entries())
+      requires {this, this.keys, this.values, this.slots} *
+        (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+      modifies this`keys, this`values, this`slots, this`documentCount, this.keys, this.values, this.slots,
+        this.ranges.docs.Repr, this.ranges.queryIndex.Repr, this.ranges.QueryObjects()
       ensures result.docId == id
       ensures result.hasOld == hasOld && result.oldScore == oldScore
       ensures result.hasNew == hasNew && result.newScore == newScore
+      ensures this.ranges.IndexesReady()
+      ensures this.TableValid()
+      ensures {this, this.keys, this.values, this.slots} *
+        (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+      ensures this.keys == old(this.keys) || fresh(this.keys)
+      ensures this.values == old(this.values) || fresh(this.values)
+      ensures this.slots == old(this.slots) || fresh(this.slots)
+      ensures fresh(this.ranges.docs.Repr - old(this.ranges.docs.Repr))
+      ensures fresh(this.ranges.queryIndex.Repr - old(this.ranges.queryIndex.Repr))
+      ensures this.ranges.QueryObjects() == old(this.ranges.QueryObjects())
+      ensures PairsOf(this.ranges.docs.Entries()) ==
+        (if hasOld && hasNew && oldScore == newScore then PairsOf(old(this.ranges.docs.Entries()))
+         else ((PairsOf(old(this.ranges.docs.Entries())) - (if hasOld then {(oldScore, id)} else {})) +
+           (if hasNew then {(newScore, id)} else {})))
     {
       result := this.ChangeCore(id, hasOld, oldScore, hasNew, newScore, true);
     }
 
     method {:isolate_assertions} ChangeCore(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int, inMemory: bool) returns (result: Result)
       requires !inMemory || this.TableValid()
-      modifies this`keys, this`values, this`slots, this`documentCount, this.keys, this.values, this.slots, this.ranges
+      requires this.ranges.IndexesReady()
+      requires hasOld && !(hasNew && oldScore == newScore) ==>
+        this.ranges.UpdateReady(oldScore, id, true) &&
+        (oldScore, id) in PairsOf(this.ranges.docs.Entries())
+      requires hasNew && !(hasOld && oldScore == newScore) ==>
+        (newScore, id) !in PairsOf(this.ranges.docs.Entries())
+      requires {this, this.keys, this.values, this.slots} *
+        (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+      modifies this`keys, this`values, this`slots, this`documentCount, this.keys, this.values, this.slots,
+        this.ranges.docs.Repr, this.ranges.queryIndex.Repr, this.ranges.QueryObjects()
       ensures result.docId == id
       ensures result.hasOld == hasOld && result.oldScore == oldScore
       ensures result.hasNew == hasNew && result.newScore == newScore
       ensures !hasOld ==> result.matchedOld == []
       ensures !hasNew ==> result.matchedNew == []
       ensures this.retrievalWorker == old(this.retrievalWorker)
+      ensures this.ranges.IndexesReady()
+      ensures !inMemory || this.TableValid()
+      ensures {this, this.keys, this.values, this.slots} *
+        (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+      ensures this.keys == old(this.keys) || fresh(this.keys)
+      ensures this.values == old(this.values) || fresh(this.values)
+      ensures this.slots == old(this.slots) || fresh(this.slots)
+      ensures fresh(this.ranges.docs.Repr - old(this.ranges.docs.Repr))
+      ensures fresh(this.ranges.queryIndex.Repr - old(this.ranges.queryIndex.Repr))
+      ensures this.ranges.QueryObjects() == old(this.ranges.QueryObjects())
+      ensures PairsOf(this.ranges.docs.Entries()) ==
+        (if hasOld && hasNew && oldScore == newScore then PairsOf(old(this.ranges.docs.Entries()))
+         else ((PairsOf(old(this.ranges.docs.Entries())) - (if hasOld then {(oldScore, id)} else {})) +
+           (if hasNew then {(newScore, id)} else {})))
     {
+      ghost var docFrame := this.ranges.docs.Repr;
+      ghost var indexFrame := this.ranges.queryIndex.Repr;
+      ghost var queryFrame := this.ranges.QueryObjects();
+      forall obj: object | obj in docFrame + indexFrame + queryFrame
+        ensures obj != this && obj != this.keys && obj != this.values && obj != this.slots
+      {
+        if obj == this || obj == this.keys || obj == this.values || obj == this.slots {
+          assert obj in {this, this.keys, this.values, this.slots} *
+            (docFrame + indexFrame + queryFrame);
+          assert false;
+        }
+      }
+      label BeforeTable:
       if inMemory {
         if hasNew { this.Put(id, newScore); } else { var removed, removedSlot := this.Delete(id); }
       }
+      assert unchanged@BeforeTable(this.ranges, this.ranges.queries, docFrame, indexFrame, queryFrame);
+      assert this.ranges.IndexesReady();
       if hasOld && hasNew && oldScore == newScore {
         var covering := this.ranges.Covering(oldScore, id);
         result := Result(id, hasOld, oldScore, hasNew, newScore, covering, covering, [], []);
@@ -664,19 +725,44 @@ module FastEngine {
       var newMatches: seq<int> := [];
       var blocked: seq<int> := [];
       if hasOld { oldMatches := this.ranges.RemoveDocument(oldScore, id); }
-      if hasNew { newMatches, blocked := this.ranges.AddDocument(newScore, id); }
+      if hasNew {
+        this.ranges.ReadyToAdd(newScore, id);
+        newMatches, blocked := this.ranges.AddDocument(newScore, id);
+      }
 
       var retrievals := new Retrieval[|oldMatches|];
       var retrievalCount := 0;
       var index := 0;
+      forall query: QueryInfo | query in this.ranges.QueryObjects()
+        ensures query !in this.ranges.docs.Repr && query !in this.ranges.queryIndex.Repr
+      {
+        if query in this.ranges.docs.Repr {
+          assert query in this.ranges.QueryObjects() * this.ranges.docs.Repr;
+          assert false;
+        }
+        if query in this.ranges.queryIndex.Repr {
+          assert query in this.ranges.QueryObjects() * this.ranges.queryIndex.Repr;
+          assert false;
+        }
+      }
       while index < |oldMatches|
+        modifies retrievals, this.ranges.QueryObjects()
         invariant index <= |oldMatches|
         invariant retrievalCount <= index
         invariant inMemory ==> this.TableValid()
+        invariant this.ranges.docs.Valid()
+        invariant this.ranges.IndexesReady()
+        invariant forall query: QueryInfo :: query in this.ranges.QueryObjects() ==>
+          query !in this.ranges.docs.Repr
       {
         var queryId := oldMatches[index];
         if queryId >= 0 && !(queryId in newMatches) {
+          if queryId < this.ranges.queries.Length && this.ranges.queries[queryId] != null {
+            assert this.ranges.queries[queryId] in this.ranges.QueryObjects();
+          }
+          label BeforeRefill:
           var hasReplacement, replacement := this.ranges.FillGap(queryId as nat);
+          assert unchanged@BeforeRefill(this, this.keys, this.values, this.slots);
           if hasReplacement {
             var found, score := true, 0;
             if inMemory { found, score := this.Lookup(replacement); }
@@ -693,8 +779,10 @@ module FastEngine {
       var evictionCount := 0;
       index := 0;
       while index < |blocked|
+        modifies evictions
         invariant index <= |blocked|
         invariant evictionCount <= index
+        invariant this.ranges.docs.Valid()
       {
         var queryId := blocked[index];
         if queryId >= 0 && !(queryId in oldMatches) {

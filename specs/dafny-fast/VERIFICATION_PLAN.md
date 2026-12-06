@@ -294,9 +294,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
    framing, registry and input preconditions. Document updates prove their
    pair-set changes, query-index score shifts, affected query IDs and counter
    updates. The engine's `Seed`, `SeedExternal`, and `RemoveQuery` verify under
-   explicit framing and validity preconditions. The other engine callers do
-   not yet establish these preconditions; the complete lifecycle and top-k
-   refinement remain unproved.
+   explicit framing and validity preconditions. Document removal, insertion
+   and gap filling preserve `IndexesReady`, a structural ownership and registry
+   invariant that implies readiness to add. The other engine callers do not yet
+   establish all preconditions; the complete lifecycle and top-k refinement
+   remain unproved.
    Connect both indexes to the query registry. Prove ID allocation/removal,
    visible selection, limits, gap filling and eviction, with score/ID ties,
    zero limits and boundaries.
@@ -325,10 +327,13 @@ implementation is claimed. No percentage is inferred from verifier counts.
   and preserve the ID/score associations of other keys. Lookup returns the
   unique value associated with a present key. A verified lifecycle caller
   composes construction, insertion, update, deletion and tombstone reuse.
-  `ChangeCore` currently does not verify: its frame and preconditions do not
-  establish the injected indexes' ownership, validity and update requirements,
-  including readiness after removing an old document. The public synchronous
-  `Change` likewise needs a verified composition. `GrowStore` now proves
+  `ChangeCore` and synchronous `Change` verify under explicit table/index
+  ownership, document membership, and removal-readiness preconditions.
+  They preserve table and structural index validity, ownership separation,
+  the result's input fields, and the exact document pair-set update. A smoke
+  proof composes two additions from a suitable initial state; construction and
+  other callers have not yet established the necessary preconditions, and
+  top-k/event refinement remains unproved. `GrowStore` now proves
   termination of cyclic probing, exact preservation of every key/value
   association, count and table invariants across rehash. `Put` proves
   insertion or replacement, exact count change, preservation of other entries

@@ -15,8 +15,12 @@ The adapters and every `RangeQueries` method verify under explicit
 preconditions. Construction establishes document-update readiness for the empty
 registry, and a verified smoke test exercises the first document insertion.
 The engine's `Seed`, `SeedExternal`, and `RemoveQuery` verify under explicit
-preconditions. Other engine callers remain unverified and do not yet establish
-or preserve those preconditions or prove the complete range-query lifecycle.
+preconditions. `Change` and `ChangeCore` also verify under explicit ownership,
+registry, document membership and removal-readiness preconditions, preserving
+table and index validity and the exact document pair-set update. A verified
+smoke composes two additions from a state satisfying those preconditions. Other
+engine callers remain unverified and do not yet establish those preconditions
+or prove the complete range-query lifecycle.
 The document treap separates its view model and proofs, node/core operations,
 insertion, removal, and rank/range operations into refinement modules.
 Verify all stages with

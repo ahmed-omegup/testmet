@@ -46,6 +46,20 @@ module FastRangeQueriesSmoke {
     assert PairsOf(engine.docs.Entries()) == {(10, 1)};
   }
 
+  method {:isolate_assertions} VerifyReplaceDocument(engine: RangeQueries, id: int, oldScore: int, newScore: int)
+    requires engine.IndexesReady() && engine.UpdateReady(oldScore, id, true)
+    requires (oldScore, id) in PairsOf(engine.docs.Entries())
+    requires (newScore, id) !in PairsOf(engine.docs.Entries())
+    modifies engine.docs.Repr, engine.queryIndex.Repr, engine.QueryObjects()
+    ensures engine.IndexesReady()
+    ensures PairsOf(engine.docs.Entries()) ==
+      (PairsOf(old(engine.docs.Entries())) - {(oldScore, id)}) + {(newScore, id)}
+  {
+    var removed := engine.RemoveDocument(oldScore, id);
+    engine.ReadyToAdd(newScore, id);
+    var added, blocked := engine.AddDocument(newScore, id);
+  }
+
   method {:isolate_assertions} VerifySelectionComposition(engine: RangeQueries, id: nat)
     requires engine.docs.Valid()
     requires id < engine.queries.Length && engine.queries[id] != null

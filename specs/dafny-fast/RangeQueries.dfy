@@ -36,6 +36,7 @@ module FastRangeQueries {
       ensures fresh(this.queries) && this !in this.docs.Repr
       ensures this.RegistryValid()
       ensures this.QueryObjects() == {}
+      ensures this.IndexesReady()
       ensures forall score: int, id: int, removing: bool :: this.UpdateReady(score, id, removing)
       ensures this.nextId !in EntryIdsOf(this.queryIndex.Entries())
     {
@@ -60,6 +61,23 @@ module FastRangeQueries {
       set i: nat | i < this.queries.Length && this.queries[i] != null :: this.queries[i]
     }
 
+    ghost predicate IndexesReady()
+      reads this, this.queries, this.docs, this.docs.Repr,
+        this.queryIndex, this.queryIndex.Repr
+    {
+      this.docs.Valid() && this.queryIndex.Valid() &&
+      this !in this.docs.Repr && this !in this.queryIndex.Repr &&
+      this.queries !in this.docs.Repr && this.queries !in this.queryIndex.Repr &&
+      this.docs.Repr * this.queryIndex.Repr == {} &&
+      this.QueryObjects() * this.docs.Repr == {} &&
+      this.QueryObjects() * this.queryIndex.Repr == {} &&
+      (forall i: nat, j: nat ::
+        i < j < this.queries.Length && this.queries[i] != null && this.queries[j] != null ==>
+          this.queries[i] != this.queries[j]) &&
+      (forall entry: IndexEntry :: entry in this.queryIndex.Entries() ==>
+        0 <= entry.id < this.queries.Length && this.queries[entry.id] != null)
+    }
+
     ghost predicate UpdateReady(score: int, id: int, removing: bool)
       reads this, this.queries, this.docs, this.docs.Repr,
         this.queryIndex, this.queryIndex.Repr, this.QueryObjects()
@@ -77,6 +95,12 @@ module FastRangeQueries {
         EntryMatches(entry, score, EntriesBeforeRank(this.docs.Entries(), score, true, id))) ==>
           0 <= entry.id < this.queries.Length && this.queries[entry.id] != null &&
           (!removing || this.queries[entry.id].matches > 0))
+    }
+
+    lemma ReadyToAdd(score: int, id: int)
+      requires this.IndexesReady()
+      ensures this.UpdateReady(score, id, false)
+    {
     }
 
     method SeedDocument(score: int, id: int)
@@ -228,6 +252,7 @@ module FastRangeQueries {
       requires this.docs.Repr * this.queryIndex.Repr == {}
       modifies this.queryIndex.Repr
       ensures this.docs.Valid() && this.queryIndex.Valid()
+      ensures old(this.IndexesReady()) ==> this.IndexesReady()
       ensures this.docs.Repr == old(this.docs.Repr)
       ensures this.docs.Entries() == old(this.docs.Entries())
       ensures this.queryIndex.Entries() == old(this.queryIndex.Entries())
@@ -352,6 +377,9 @@ module FastRangeQueries {
       requires (score, id) in PairsOf(this.docs.Entries())
       modifies this.docs.Repr, this.queryIndex.Repr, this.QueryObjects()
       ensures this.docs.Valid() && this.queryIndex.Valid()
+      ensures old(this.IndexesReady()) ==> this.IndexesReady()
+      ensures this.docs.Repr <= old(this.docs.Repr)
+      ensures fresh(this.queryIndex.Repr - old(this.queryIndex.Repr))
       ensures PairsOf(this.docs.Entries()) == PairsOf(old(this.docs.Entries())) - {(score, id)}
       ensures this.queryIndex.Entries() ==
         old(set entry: IndexEntry | entry in this.queryIndex.Entries() :: ShiftEntry(entry, score, -1))
@@ -449,6 +477,9 @@ module FastRangeQueries {
       requires (score, id) !in PairsOf(this.docs.Entries())
       modifies this.docs.Repr, this.queryIndex.Repr, this.QueryObjects()
       ensures this.docs.Valid() && this.queryIndex.Valid()
+      ensures old(this.IndexesReady()) ==> this.IndexesReady()
+      ensures fresh(this.docs.Repr - old(this.docs.Repr))
+      ensures fresh(this.queryIndex.Repr - old(this.queryIndex.Repr))
       ensures PairsOf(this.docs.Entries()) == PairsOf(old(this.docs.Entries())) + {(score, id)}
       ensures this.queryIndex.Entries() ==
         old(set entry: IndexEntry | entry in this.queryIndex.Entries() :: ShiftEntry(entry, score, 1))
@@ -535,6 +566,7 @@ module FastRangeQueries {
         this.queries[id] !in this.docs.Repr
       modifies if id < this.queries.Length && this.queries[id] != null then {this.queries[id]} else {}
       ensures this.docs.Valid()
+      ensures old(this.IndexesReady()) ==> this.IndexesReady()
       ensures (id >= this.queries.Length || this.queries[id] == null ||
         old(this.queries[id].matches) >= this.queries[id].limit) ==> !found && docId == 0
       ensures id < this.queries.Length && this.queries[id] != null ==>
@@ -550,6 +582,13 @@ module FastRangeQueries {
       if id >= this.queries.Length || this.queries[id] == null { return; }
       var query := this.queries[id];
       if query.matches >= query.limit { return; }
+      if old(this.IndexesReady()) {
+        assert query in this.QueryObjects();
+        if query in this.queryIndex.Repr {
+          assert query in this.QueryObjects() * this.queryIndex.Repr;
+          assert false;
+        }
+      }
       found, docId := this.DocForQueryAt(query, query.matches);
       if found { query.matches := query.matches + 1; }
     }
