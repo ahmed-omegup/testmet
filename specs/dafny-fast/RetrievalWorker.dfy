@@ -747,6 +747,82 @@ module FastRetrievalWorker {
       (this.processingNumber != 0 ==> this.processingNumber < this.pendingNumber)
     }
 
+    ghost function Footprint(): set<object>
+      reads this, this.pending, this.processing, this.pending.entries, this.processing.entries,
+        this.pending.entries[..], this.processing.entries[..]
+    {
+      {this, this.pending, this.processing, this.pending.entries, this.processing.entries} +
+      (set entry: BatchEntry | entry in this.pending.entries[..] :: entry) +
+      (set entry: BatchEntry | entry in this.processing.entries[..] :: entry) +
+      (set entry: BatchEntry | entry in this.pending.entries[..] :: entry.queries) +
+      (set entry: BatchEntry | entry in this.processing.entries[..] :: entry.queries)
+    }
+
+    ghost function CoreFootprint(): set<object>
+      reads this, this.pending, this.processing, this.pending.entries, this.processing.entries,
+        this.pending.EntryObjects(), this.processing.EntryObjects()
+    {
+      {this, this.pending, this.processing, this.pending.entries, this.processing.entries} +
+      this.pending.EntryObjects() + this.processing.EntryObjects() +
+      this.pending.QueryArrays() + this.processing.QueryArrays()
+    }
+
+    lemma CoreInFootprint()
+      requires this.Valid()
+      ensures this.CoreFootprint() <= this.Footprint()
+    {
+      forall o: object | o in this.CoreFootprint()
+        ensures o in this.Footprint()
+      {
+        if o in this.pending.EntryObjects() {
+          var entry := o as BatchEntry;
+          assert entry in this.pending.entries[..];
+        } else if o in this.processing.EntryObjects() {
+          var entry := o as BatchEntry;
+          assert entry in this.processing.entries[..];
+        } else if o in this.pending.QueryArrays() {
+          var entry :| entry in this.pending.EntryObjects() && entry.queries == o;
+          assert entry in this.pending.entries[..];
+        } else if o in this.processing.QueryArrays() {
+          var entry :| entry in this.processing.EntryObjects() && entry.queries == o;
+          assert entry in this.processing.entries[..];
+        }
+      }
+    }
+
+    lemma RegisterWithinCore()
+      requires this.Valid()
+      ensures this.pending in this.CoreFootprint() && this.pending.entries in this.CoreFootprint()
+      ensures forall position: int :: 0 <= position < this.pending.count ==>
+        this.pending.entries[position] in this.CoreFootprint() &&
+        this.pending.entries[position].queries in this.CoreFootprint()
+    {
+      forall position: int | 0 <= position < this.pending.count
+        ensures this.pending.entries[position] in this.CoreFootprint() &&
+          this.pending.entries[position].queries in this.CoreFootprint()
+      {
+        assert this.pending.entries[position] in this.pending.EntryObjects();
+        assert this.pending.entries[position].queries in this.pending.QueryArrays();
+      }
+    }
+
+    twostate lemma FootprintUnchanged()
+      requires old(this.Valid())
+      requires unchanged(old(this.Footprint()))
+      ensures this.Valid()
+      ensures this.Footprint() == old(this.Footprint())
+      ensures this.pending == old(this.pending) && this.processing == old(this.processing)
+      ensures this.stopped == old(this.stopped) && this.exhausted == old(this.exhausted)
+    {
+      assert this.pending == old(this.pending) && this.processing == old(this.processing);
+      assert this.pending.entries == old(this.pending.entries) && this.processing.entries == old(this.processing.entries);
+      assert this.pending.entries[..] == old(this.pending.entries[..]);
+      assert this.processing.entries[..] == old(this.processing.entries[..]);
+      assert forall entry: BatchEntry :: entry in this.pending.entries[..] ==> entry.queries == old(entry.queries);
+      assert forall entry: BatchEntry :: entry in this.processing.entries[..] ==> entry.queries == old(entry.queries);
+      assert this.Footprint() == old(this.Footprint());
+    }
+
     constructor()
       ensures this.Valid()
       ensures this.pending.count == 0 && this.processing.count == 0
@@ -764,7 +840,7 @@ module FastRetrievalWorker {
 
     method {:isolate_assertions} Register(docId: int, queryId: int) returns (batchNumber: nat)
       requires this.Valid() && !this.stopped && !this.exhausted
-      modifies this.pending, this.pending.entries, this.pending.entries[..]
+      modifies this.pending, this.pending.entries, this.pending.entries[..this.pending.count]
       modifies set position: int | 0 <= position < this.pending.count && this.pending.entries[position] != null :: this.pending.entries[position].queries
       ensures this.Valid()
       ensures this.pending == old(this.pending)
@@ -773,6 +849,7 @@ module FastRetrievalWorker {
       ensures this.processingNumber == old(this.processingNumber)
       ensures this.processing == old(this.processing)
       ensures this.stopped == old(this.stopped) && this.exhausted == old(this.exhausted)
+      ensures forall o: object :: o in this.CoreFootprint() ==> o in old(this.CoreFootprint()) || fresh(o)
       ensures exists position :: (0 <= position < this.pending.count && this.pending.entries[position] != null &&
         this.pending.entries[position].docId == docId && queryId in this.pending.entries[position].queries[..this.pending.entries[position].count])
     {
@@ -791,6 +868,68 @@ module FastRetrievalWorker {
       assert this.pending.EntryObjects() !! this.processing.EntryObjects();
       assert this.pending.QueryArrays() !! this.processing.QueryArrays();
       batchNumber := this.pendingNumber;
+    }
+
+    method {:isolate_assertions} RegisterAll(docs: seq<int>, queries: seq<int>)
+      requires this.Valid() && !this.stopped && !this.exhausted && |docs| == |queries|
+      modifies this.Footprint()
+      ensures this.Valid()
+      ensures this.pending == old(this.pending) && this.processing == old(this.processing)
+      ensures this.pendingNumber == old(this.pendingNumber) && this.processingNumber == old(this.processingNumber)
+      ensures this.stopped == old(this.stopped) && this.exhausted == old(this.exhausted)
+      ensures forall o: object :: o in this.CoreFootprint() ==> o in old(this.Footprint()) || fresh(o)
+    {
+      this.CoreInFootprint();
+      var index := 0;
+      while index < |docs|
+        invariant this.Valid() && !this.stopped && !this.exhausted
+        invariant this.pending == old(this.pending) && this.processing == old(this.processing)
+        invariant this.pendingNumber == old(this.pendingNumber) && this.processingNumber == old(this.processingNumber)
+        invariant forall o: object :: o in this.CoreFootprint() ==> o in old(this.Footprint()) || fresh(o)
+      {
+        this.RegisterWithinCore();
+        var ignored := this.Register(docs[index], queries[index]);
+        index := index + 1;
+      }
+    }
+
+    lemma ResolveWithinCore()
+      requires this.Valid()
+      ensures this.pending in this.CoreFootprint() && this.processing in this.CoreFootprint()
+      ensures this.pending.entries in this.CoreFootprint() && this.processing.entries in this.CoreFootprint()
+      ensures forall position: int :: 0 <= position < this.pending.count ==>
+        this.pending.entries[position] in this.CoreFootprint() &&
+        this.pending.entries[position].queries in this.CoreFootprint()
+      ensures forall position: int :: 0 <= position < this.processing.count ==>
+        this.processing.entries[position] in this.CoreFootprint() &&
+        this.processing.entries[position].queries in this.CoreFootprint()
+    {
+      forall position: int | 0 <= position < this.pending.count
+        ensures this.pending.entries[position] in this.CoreFootprint() &&
+          this.pending.entries[position].queries in this.CoreFootprint()
+      {
+        assert this.pending.entries[position] in this.pending.EntryObjects();
+        assert this.pending.entries[position].queries in this.pending.QueryArrays();
+      }
+      forall position: int | 0 <= position < this.processing.count
+        ensures this.processing.entries[position] in this.CoreFootprint() &&
+          this.processing.entries[position].queries in this.CoreFootprint()
+      {
+        assert this.processing.entries[position] in this.processing.EntryObjects();
+        assert this.processing.entries[position].queries in this.processing.QueryArrays();
+      }
+    }
+
+    method {:isolate_assertions} RegisterAndResolve(docs: seq<int>, queries: seq<int>, resolvedDoc: int)
+      requires this.Valid() && !this.stopped && !this.exhausted && |docs| == |queries|
+      modifies this.Footprint()
+      ensures this.Valid()
+      ensures this.pending == old(this.pending) && this.processing == old(this.processing)
+      ensures this.stopped == old(this.stopped) && this.exhausted == old(this.exhausted)
+    {
+      this.RegisterAll(docs, queries);
+      this.ResolveWithinCore();
+      var removed := this.Resolve(resolvedDoc, 0);
     }
 
     method {:isolate_assertions} Cancel(docId: int, queryId: int, batchNumber: nat) returns (removed: bool)

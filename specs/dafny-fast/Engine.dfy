@@ -644,34 +644,132 @@ module FastEngine {
       this.ranges.RemoveQuery(id);
     }
 
-    method {:verify false} AddQueryDeferred(minScore: int, maxScore: int, limit: nat) returns (id: nat) {
+    method {:isolate_assertions} AddQueryDeferred(minScore: int, maxScore: int, limit: nat) returns (id: nat)
+      requires this.ranges.RegistryValid() && this.ranges.docs.Valid() && this.ranges.queryIndex.Valid()
+      requires this.ranges.nextId !in EntryIdsOf(this.ranges.queryIndex.Entries())
+      requires this.ranges !in this.ranges.docs.Repr && this.ranges !in this.ranges.queryIndex.Repr
+      requires this.ranges.queries !in this.ranges.docs.Repr && this.ranges.queries !in this.ranges.queryIndex.Repr
+      requires this.ranges.docs.Repr * this.ranges.queryIndex.Repr == {}
+      requires this.retrievalWorker.Valid() && !this.retrievalWorker.stopped && !this.retrievalWorker.exhausted
+      requires this !in {this.ranges, this.ranges.queries} + this.ranges.docs.Repr + this.ranges.queryIndex.Repr
+      requires this.retrievalWorker.Footprint() *
+        ({this, this.ranges, this.ranges.queries} + this.ranges.docs.Repr +
+         this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+      modifies this.ranges, this.ranges.queries, this.ranges.queryIndex.Repr
+      modifies this.retrievalWorker.Footprint()
+      ensures old(this.ranges.IndexesReady()) ==> this.ranges.IndexesReady()
+      ensures id == old(this.ranges.nextId)
+      ensures this.retrievalWorker == old(this.retrievalWorker) && this.retrievalWorker.Valid()
+    {
+      ghost var entryFootprint := this.retrievalWorker.Footprint();
+      ghost var oldQueryObjects := this.ranges.QueryObjects();
       id := this.ranges.AddQuery(minScore, maxScore, limit);
+      this.retrievalWorker.FootprintUnchanged();
       var docs := this.ranges.GetDocs(id);
-      var index := 0;
-      while index < |docs| {
-        var ignored := this.retrievalWorker.Register(docs[index], id);
-        index := index + 1;
-      }
+      var queries := seq(|docs|, i => id);
+      ghost var docFrame := this.ranges.docs.Repr;
+      ghost var indexFrame := this.ranges.queryIndex.Repr;
+      ghost var queryFrame := this.ranges.QueryObjects();
+      assert forall o: object :: o in queryFrame ==> o !in entryFootprint;
+      assert forall o: object :: o in docFrame + indexFrame ==> o !in entryFootprint;
+      label AfterAdd:
+      this.retrievalWorker.RegisterAll(docs, queries);
+      assert unchanged@AfterAdd(docFrame);
+      assert unchanged@AfterAdd(indexFrame);
+      assert unchanged@AfterAdd(queryFrame);
+      assert unchanged@AfterAdd(this.ranges, this.ranges.queries);
+      assert old(this.ranges.IndexesReady()) ==> this.ranges.IndexesReady();
     }
 
-    method {:verify false} ChangeDeferred(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result) {
+    method {:isolate_assertions} ChangeDeferredCore(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int, inMemory: bool) returns (result: Result)
+      requires !inMemory || this.TableValid()
+      requires this.ranges.IndexesReady()
+      requires hasOld && !(hasNew && oldScore == newScore) ==>
+        this.ranges.UpdateReady(oldScore, id, true) &&
+        (oldScore, id) in PairsOf(this.ranges.docs.Entries())
+      requires hasNew && !(hasOld && oldScore == newScore) ==>
+        (newScore, id) !in PairsOf(this.ranges.docs.Entries())
+      requires {this, this.keys, this.values, this.slots} *
+        (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+      requires this.retrievalWorker.Valid() && !this.retrievalWorker.stopped && !this.retrievalWorker.exhausted
+      requires this.retrievalWorker.Footprint() *
+        ({this, this.keys, this.values, this.slots} + this.ranges.docs.Repr +
+         this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+      modifies this`keys, this`values, this`slots, this`documentCount, this.keys, this.values, this.slots,
+        this.ranges.docs.Repr, this.ranges.queryIndex.Repr, this.ranges.QueryObjects()
+      modifies this.retrievalWorker.Footprint()
+      ensures result.docId == id
+      ensures result.hasOld == hasOld && result.oldScore == oldScore
+      ensures result.hasNew == hasNew && result.newScore == newScore
+      ensures this.retrievalWorker == old(this.retrievalWorker)
+      ensures this.retrievalWorker.Valid()
+      ensures this.ranges.IndexesReady()
+      ensures !inMemory || this.TableValid()
+      ensures PairsOf(this.ranges.docs.Entries()) ==
+        (if hasOld && hasNew && oldScore == newScore then PairsOf(old(this.ranges.docs.Entries()))
+         else ((PairsOf(old(this.ranges.docs.Entries())) - (if hasOld then {(oldScore, id)} else {})) +
+           (if hasNew then {(newScore, id)} else {})))
+    {
+      var change := this.ChangeCore(id, hasOld, oldScore, hasNew, newScore, inMemory);
+      this.retrievalWorker.FootprintUnchanged();
+      var docs := seq(|change.retrievals|, i requires 0 <= i < |change.retrievals| => change.retrievals[i].docId);
+      var queries := seq(|change.retrievals|, i requires 0 <= i < |change.retrievals| => change.retrievals[i].queryId);
+      ghost var docFrame := this.ranges.docs.Repr;
+      ghost var indexFrame := this.ranges.queryIndex.Repr;
+      ghost var queryFrame := this.ranges.QueryObjects();
+      label AfterChange:
+      this.retrievalWorker.RegisterAndResolve(docs, queries, id);
+      assert unchanged@AfterChange(this, this.keys, this.values, this.slots, this.ranges, this.ranges.queries,
+        docFrame, indexFrame, queryFrame);
+      assert this.ranges.IndexesReady();
+      result := Result(change.docId, change.hasOld, change.oldScore, change.hasNew, change.newScore, change.matchedOld, change.matchedNew, change.evictions, []);
+    }
+
+    method ChangeDeferred(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result)
+      requires this.TableValid()
+      requires this.ranges.IndexesReady()
+      requires hasOld && !(hasNew && oldScore == newScore) ==>
+        this.ranges.UpdateReady(oldScore, id, true) &&
+        (oldScore, id) in PairsOf(this.ranges.docs.Entries())
+      requires hasNew && !(hasOld && oldScore == newScore) ==>
+        (newScore, id) !in PairsOf(this.ranges.docs.Entries())
+      requires {this, this.keys, this.values, this.slots} *
+        (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+      requires this.retrievalWorker.Valid() && !this.retrievalWorker.stopped && !this.retrievalWorker.exhausted
+      requires this.retrievalWorker.Footprint() *
+        ({this, this.keys, this.values, this.slots} + this.ranges.docs.Repr +
+         this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+      modifies this`keys, this`values, this`slots, this`documentCount, this.keys, this.values, this.slots,
+        this.ranges.docs.Repr, this.ranges.queryIndex.Repr, this.ranges.QueryObjects()
+      modifies this.retrievalWorker.Footprint()
+      ensures result.docId == id
+      ensures this.retrievalWorker == old(this.retrievalWorker) && this.retrievalWorker.Valid()
+      ensures this.ranges.IndexesReady() && this.TableValid()
+    {
       result := this.ChangeDeferredCore(id, hasOld, oldScore, hasNew, newScore, true);
     }
 
-    method {:verify false} ChangeDeferredExternal(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result) {
+    method ChangeDeferredExternal(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result)
+      requires this.ranges.IndexesReady()
+      requires hasOld && !(hasNew && oldScore == newScore) ==>
+        this.ranges.UpdateReady(oldScore, id, true) &&
+        (oldScore, id) in PairsOf(this.ranges.docs.Entries())
+      requires hasNew && !(hasOld && oldScore == newScore) ==>
+        (newScore, id) !in PairsOf(this.ranges.docs.Entries())
+      requires {this, this.keys, this.values, this.slots} *
+        (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+      requires this.retrievalWorker.Valid() && !this.retrievalWorker.stopped && !this.retrievalWorker.exhausted
+      requires this.retrievalWorker.Footprint() *
+        ({this, this.keys, this.values, this.slots} + this.ranges.docs.Repr +
+         this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+      modifies this`keys, this`values, this`slots, this`documentCount, this.keys, this.values, this.slots,
+        this.ranges.docs.Repr, this.ranges.queryIndex.Repr, this.ranges.QueryObjects()
+      modifies this.retrievalWorker.Footprint()
+      ensures result.docId == id
+      ensures this.retrievalWorker == old(this.retrievalWorker) && this.retrievalWorker.Valid()
+      ensures this.ranges.IndexesReady()
+    {
       result := this.ChangeDeferredCore(id, hasOld, oldScore, hasNew, newScore, false);
-    }
-
-    method {:verify false} ChangeDeferredCore(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int, inMemory: bool) returns (result: Result) {
-      var change := this.ChangeCore(id, hasOld, oldScore, hasNew, newScore, inMemory);
-      var index := 0;
-      while index < |change.retrievals| {
-        var retrieval := change.retrievals[index];
-        var ignored := this.retrievalWorker.Register(retrieval.docId, retrieval.queryId);
-        index := index + 1;
-      }
-      var resolved := this.retrievalWorker.Resolve(id, 0);
-      result := Result(change.docId, change.hasOld, change.oldScore, change.hasNew, change.newScore, change.matchedOld, change.matchedNew, change.evictions, []);
     }
 
     method {:isolate_assertions} BeginRetrieval() returns (started: bool, batchNumber: nat, docs: seq<int>)

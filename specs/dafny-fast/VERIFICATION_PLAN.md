@@ -339,7 +339,9 @@ implementation is claimed. No percentage is inferred from verifier counts.
   `BeginRetrieval` and `FinishRetrieval` verify under worker validity, with
   soundness and coverage contracts for loaded documents; their contracts do not
   yet specify full ordering or duplicate-score selection. Smoke proofs cover
-  empty and single-document retrieval. Deferred callers, full top-k/event
+  empty and single-document retrieval. The deferred callers verify under worker
+  validity and `RetrievalWorker.Footprint` separation from index and table
+  state (`RegisterAll`, `RegisterAndResolve`). Full top-k/event
   refinement and reachable-state establishment of all preconditions remain
   unproved. `GrowStore` now proves
   termination of cyclic probing, exact preservation of every key/value

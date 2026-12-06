@@ -22,7 +22,9 @@ of loaded documents, but not full ordering or duplicate-score semantics.
 registry, document membership and removal-readiness preconditions, preserving
 table and index validity and the exact document pair-set update. Verified smoke
 tests compose construction with two additions, an initial query, and retrieval
-start/finish. Deferred query and change callers remain unverified and the
+start/finish. The deferred query and change callers (`AddQueryDeferred`,
+`ChangeDeferredCore` and its wrappers) also verify, under worker validity and
+footprint-separation preconditions, preserving index and worker validity. The
 complete range-query lifecycle is not yet proved.
 The document treap separates its view model and proofs, node/core operations,
 insertion, removal, and rank/range operations into refinement modules.

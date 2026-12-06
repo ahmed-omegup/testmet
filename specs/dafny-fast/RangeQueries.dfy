@@ -198,6 +198,7 @@ module FastRangeQueries {
       ensures old(this.IndexesReady()) ==> this.IndexesReady()
       ensures id == old(this.nextId)
       ensures id < this.queries.Length && this.queries[id] != null
+      ensures forall query: QueryInfo :: query in this.QueryObjects() ==> query in old(this.QueryObjects()) || fresh(query)
       ensures this.queries.Length >= old(this.queries.Length)
       ensures forall index: nat :: index < old(this.queries.Length) && index != id ==>
         this.queries[index] == old(this.queries[index])
