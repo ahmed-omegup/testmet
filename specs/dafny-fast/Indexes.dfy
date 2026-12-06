@@ -15,6 +15,33 @@ module FastIndexes {
     else entry
   }
 
+  lemma ShiftedMatches(entries: set<IndexEntry>, shifted: set<IndexEntry>, key: int, delta: int,
+      value: int, cutoff: int, ids: seq<int>)
+    requires shifted == (set entry: IndexEntry | entry in entries :: ShiftEntry(entry, key, delta))
+    requires forall id: int :: id in ids <==>
+      exists entry: IndexEntry :: (entry in shifted && entry.id == id && EntryMatches(entry, value, cutoff))
+    ensures forall id: int :: id in ids <==>
+      exists entry: IndexEntry :: (entry in entries && entry.id == id &&
+        EntryMatches(ShiftEntry(entry, key, delta), value, cutoff))
+  {
+    forall id: int
+      ensures id in ids <==>
+        exists entry: IndexEntry :: (entry in entries && entry.id == id &&
+          EntryMatches(ShiftEntry(entry, key, delta), value, cutoff))
+    {
+      if id in ids {
+        var shiftedEntry: IndexEntry :| shiftedEntry in shifted && shiftedEntry.id == id &&
+          EntryMatches(shiftedEntry, value, cutoff);
+        var entry: IndexEntry :| entry in entries && ShiftEntry(entry, key, delta) == shiftedEntry;
+      } else if exists entry: IndexEntry :: (entry in entries && entry.id == id &&
+        EntryMatches(ShiftEntry(entry, key, delta), value, cutoff)) {
+        var entry: IndexEntry :| entry in entries && entry.id == id &&
+          EntryMatches(ShiftEntry(entry, key, delta), value, cutoff);
+        assert ShiftEntry(entry, key, delta) in shifted;
+      }
+    }
+  }
+
   ghost predicate IdsUnique(entries: set<IndexEntry>) {
     forall first, second :: first in entries && second in entries && first.id == second.id ==>
       first == second

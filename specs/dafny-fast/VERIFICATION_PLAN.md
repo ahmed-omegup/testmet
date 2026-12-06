@@ -329,13 +329,18 @@ implementation is claimed. No percentage is inferred from verifier counts.
   composes construction, insertion, update, deletion and tombstone reuse.
   `ChangeCore` and synchronous `Change` verify under explicit table/index
   ownership, document membership, and removal-readiness preconditions.
-  They preserve table and structural index validity, ownership separation,
-  the result's input fields, and the exact document pair-set update. Construction
-  establishes the ownership and index state needed for initial additions, and
-  a smoke proof composes two such changes. Synchronous `AddQuery` verifies under
-  explicit registry, ownership and selected-document table-membership
-  preconditions and preserves structural index readiness. Registry growth
-  initializes new slots to null to prove preservation of that invariant.
+  Synchronous `Change` updates the table before the index and preserves
+  `Contains` for every unrelated ID, so a smoke proof composes two sequential
+  insertions without assuming the second ID absent after the first. It still
+  requires the caller to prove that ID is absent from the document index; no
+  global table/index equality invariant is established. The methods preserve
+  table and structural index validity, ownership separation, the result's input
+  fields, and the exact document pair-set update. Construction establishes the
+  ownership and index state needed for initial additions. Synchronous
+  `AddQuery` verifies under explicit registry, ownership and selected-document
+  table-membership preconditions and preserves structural index readiness.
+  Registry growth initializes new slots to null to prove preservation of that
+  invariant.
   `BeginRetrieval` and `FinishRetrieval` verify under worker validity, with
   soundness, coverage, unique output IDs, and first-loaded-score selection for
   duplicate document IDs. An increasing sequence of batch positions proves
