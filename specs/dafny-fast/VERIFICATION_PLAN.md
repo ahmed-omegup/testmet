@@ -99,12 +99,12 @@ implementation is claimed. No percentage is inferred from verifier counts.
   index operations refine their contracts,
   including ties, duplicates, empty trees and absent removals.
 
-5. **Query index - In progress.** `Indexes.dfy` defines proposed index
-    interfaces and `DocsIndex.dfy` provides a verified document-treap adapter.
+5. **Query index - In progress.** `Indexes.dfy` defines index interfaces;
+    `DocsIndex.dfy` and `QueryIndex.dfy` provide verified treap adapters.
     `QueryIndexModel.dfy` relates the query treap's matching traversal to an
-    abstract entry set and proves insertion and score-shift model lemmas under
-    their stated preconditions. A query-index adapter still needs update
-    composition, removal, duplicate-free collection and ownership proofs.
+    abstract entry set and proves insertion, score-shift, removal and
+    duplicate-free collection model lemmas. The query adapter composes those
+    results with the mutable treap and preserves its ownership frame.
     Query-node bucket construction, insertion
    and deletion preserve active-entry bounds and exact local maxima/caps.
    Insertion preserves the active prefix and appends the new entry, including
@@ -276,15 +276,19 @@ implementation is claimed. No percentage is inferred from verifier counts.
    bounded, filtered in-order document sequence. `InitialSelection`, now used
    by `AddQuery`, proves its initial match count equals the length of that
    sequence and its starting rank is the number of entries below the minimum.
-   The registry constructor establishes `RegistryValid`, and the helpers used
+   The registry constructor establishes `RegistryValid`, an empty registry,
+   and `UpdateReady` for every document operation. A verified composition smoke
+   proves insertion of the first document. The helpers used
    by `AddQuery` and `RemoveQuery` verify monotonic ID reservation, array growth
    and preservation of old entries, exact query-info storage, and clearing
    without changing other slots. Reservation proves numeric freshness relative
    to previously issued IDs, not that every unissued slot is null.
-   These results require a valid document index; `AddQuery` and its query-index
-   updates remain unverified and do not yet establish those preconditions.
-   `RangeQueries` still uses concrete treaps; the proposed interfaces have not
-   yet been injected into it, and its `{:verify false}` methods remain unproved.
+   `RangeQueries` now accepts the index interfaces, with treap adapters supplied
+   by the engine. All `RangeQueries` methods now verify under explicit
+   framing, registry and input preconditions. Document updates prove their
+   pair-set changes, query-index score shifts, affected query IDs and counter
+   updates. Engine callers do not yet establish these preconditions; the
+   complete lifecycle and top-k refinement remain unproved.
    Connect both indexes to the query registry. Prove ID allocation/removal,
    visible selection, limits, gap filling and eviction, with score/ID ties,
    zero limits and boundaries.

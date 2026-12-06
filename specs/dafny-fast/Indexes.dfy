@@ -1,7 +1,6 @@
 include "treaps/IndexSpec.dfy"
 
-// Proposed implementation-independent contracts for the two data structures
-// the range-query engine needs. RangeQueries has not yet been migrated to them.
+// Implementation-independent contracts for the range-query indexes.
 module FastIndexes {
   import opened FastIndexSpec
 

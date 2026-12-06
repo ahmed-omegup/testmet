@@ -90,6 +90,55 @@ module FastQueryIndexModel {
       IndexEntry(item.id, key, item.maxCap, item.baseScore + accumulated)
   }
 
+  ghost function NodeEntries(shape: QueryShape, node: QueryNode): set<IndexEntry>
+    requires ShapeBucketsValid(shape) && node in ShapeNodes(shape)
+    reads ShapeNodes(shape), ShapeArrays(shape)
+  {
+    set i: nat | i < node.count :: NodeEntry(shape, node, i)
+  }
+
+  lemma ShapeEntryHasNode(shape: QueryShape, entry: IndexEntry)
+    requires ShapeBucketsValid(shape)
+    ensures entry in ShapeEntries(shape) <==>
+      exists node: QueryNode :: node in ShapeNodes(shape) && entry in NodeEntries(shape, node)
+  {
+    if entry in ShapeEntries(shape) {
+      var node: QueryNode, i: nat :| node in ShapeNodes(shape) && i < node.count &&
+        entry == NodeEntry(shape, node, i);
+      assert node.items[i] in node.items[..node.count];
+      assert entry in NodeEntries(shape, node);
+    }
+    if exists node: QueryNode :: node in ShapeNodes(shape) && entry in NodeEntries(shape, node) {
+      var node: QueryNode :| node in ShapeNodes(shape) && entry in NodeEntries(shape, node);
+      var i: nat :| i < node.count && entry == NodeEntry(shape, node, i);
+      assert entry == NodeEntry(shape, node, i);
+    }
+  }
+
+  lemma NodeEntriesAreBucket(shape: QueryShape, node: QueryNode)
+    requires ShapeBucketsValid(shape) && node in ShapeNodes(shape)
+    ensures NodeEntries(shape, node) ==
+      BucketEntries(node.key, node.items[..node.count], FramedAccumulatedAdd(shape, node.key))
+  {
+    forall entry: IndexEntry
+      ensures entry in NodeEntries(shape, node) <==>
+        entry in BucketEntries(node.key, node.items[..node.count], FramedAccumulatedAdd(shape, node.key))
+    {
+      if entry in NodeEntries(shape, node) {
+        var i: nat :| i < node.count && entry == NodeEntry(shape, node, i);
+        assert node.items[i] in node.items[..node.count];
+      }
+      if entry in BucketEntries(node.key, node.items[..node.count],
+          FramedAccumulatedAdd(shape, node.key)) {
+        var item: QueryEntry? :| item in node.items[..node.count] &&
+          entry == IndexEntry(item.id, node.key, item.maxCap,
+            item.baseScore + FramedAccumulatedAdd(shape, node.key));
+        var i: nat :| i < node.count && node.items[i] == item;
+        assert entry == NodeEntry(shape, node, i);
+      }
+    }
+  }
+
   ghost function TreeEntries(shape: QueryShape, accumulated: int): set<IndexEntry>
     requires ShapeBucketsValid(shape)
     reads ShapeNodes(shape), ShapeArrays(shape)
@@ -117,6 +166,49 @@ module FastQueryIndexModel {
       assert BucketEntries(key, items, accumulated) ==
         {IndexEntry(items[0].id, key, items[0].maxCap, items[0].baseScore + accumulated)} +
           BucketEntries(key, items[1..], accumulated);
+    }
+  }
+
+  ghost predicate DistinctIds(ids: seq<int>) {
+    forall i: nat, j: nat :: i < j < |ids| ==> ids[i] != ids[j]
+  }
+
+  lemma DistinctIdsConcat(left: seq<int>, right: seq<int>)
+    requires DistinctIds(left) && DistinctIds(right)
+    requires forall id: int :: id in left ==> id !in right
+    ensures DistinctIds(left + right)
+  {
+    forall i: nat, j: nat | i < j < |left + right|
+      ensures (left + right)[i] != (left + right)[j]
+    {
+      if j < |left| {
+        assert left[i] != left[j];
+      } else if i < |left| {
+        assert left[i] in left && right[j - |left|] in right;
+      } else {
+        assert right[i - |left|] != right[j - |left|];
+      }
+    }
+  }
+
+  lemma BucketMatchIdsDistinct(items: seq<QueryEntry?>, value: int, cutoff: int,
+      accumulated: int)
+    requires forall i: nat :: i < |items| ==> items[i] != null
+    requires forall i: nat, j: nat :: i < j < |items| ==> items[i].id != items[j].id
+    ensures DistinctIds(BucketMatchIds(items, value, cutoff, accumulated))
+    decreases |items|
+  {
+    if |items| > 0 {
+      BucketMatchIdsDistinct(items[1..], value, cutoff, accumulated);
+      BucketMatches(value, items[1..], accumulated, value, cutoff, items[0].id);
+      if items[0].id in BucketMatchIds(items[1..], value, cutoff, accumulated) {
+        var entry: IndexEntry :| entry in BucketEntries(value, items[1..], accumulated) &&
+          entry.id == items[0].id && EntryMatches(entry, value, cutoff);
+        var item: QueryEntry? :| item in items[1..] &&
+          entry == IndexEntry(item.id, value, item.maxCap, item.baseScore + accumulated);
+        var i: nat :| 1 <= i < |items| && items[i] == item;
+        assert items[0].id != items[i].id;
+      }
     }
   }
 
@@ -219,6 +311,93 @@ module FastQueryIndexModel {
     }
   }
 
+  lemma ShapeMatchIdOrigin(shape: QueryShape, accumulated: int, value: int, cutoff: int, id: int)
+    requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeBucketsValid(shape)
+    requires id in ShapeMatchIds(shape, value, cutoff, accumulated)
+    ensures exists node: QueryNode, i: nat ::
+      node in ShapeNodes(shape) && i < node.count && node.items[i].id == id
+  {
+    TreeMatches(shape, accumulated, value, cutoff, id);
+    var entry: IndexEntry :| entry in TreeEntries(shape, accumulated) &&
+      entry.id == id && EntryMatches(entry, value, cutoff);
+    TreeEntryMembership(shape, accumulated, entry);
+    var node: QueryNode, i: nat :| node in ShapeNodes(shape) && i < node.count &&
+      entry == IndexEntry(node.items[i].id, node.key, node.items[i].maxCap,
+        node.items[i].baseScore + accumulated + FramedAccumulatedAdd(shape, node.key));
+  }
+
+  lemma {:isolate_assertions} ShapeMatchIdsDistinct(shape: QueryShape,
+      accumulated: int, value: int, cutoff: int)
+    requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeBucketsValid(shape)
+    requires ShapeIdsUnique(shape)
+    ensures DistinctIds(ShapeMatchIds(shape, value, cutoff, accumulated))
+    decreases shape
+  {
+    match shape
+    case QueryEmpty =>
+    case QueryBranch(node, left, right) =>
+      assert node in ShapeNodes(shape) && node.BucketValid();
+      assert ShapeIdsUnique(left) && ShapeIdsUnique(right);
+      ShapeMatchIdsDistinct(left, accumulated + node.add, value, cutoff);
+      ShapeMatchIdsDistinct(right, accumulated + node.add, value, cutoff);
+      BucketMatchIdsDistinct(node.items[..node.count], value, cutoff,
+        accumulated + node.add + node.localAdd);
+      ghost var leftIds := ShapeMatchIds(left, value, cutoff, accumulated + node.add);
+      ghost var rightIds := ShapeMatchIds(right, value, cutoff, accumulated + node.add);
+      ghost var bucketIds := if node.key <= value then
+        BucketMatchIds(node.items[..node.count], value, cutoff,
+          accumulated + node.add + node.localAdd) else [];
+      forall id: int | id in leftIds
+        ensures id !in bucketIds && id !in rightIds
+      {
+        ShapeMatchIdOrigin(left, accumulated + node.add, value, cutoff, id);
+        var child: QueryNode, i: nat :| child in ShapeNodes(left) && i < child.count &&
+          child.items[i].id == id;
+        if id in bucketIds {
+          BucketMatches(node.key, node.items[..node.count],
+            accumulated + node.add + node.localAdd, value, cutoff, id);
+          var entry: IndexEntry :| entry in BucketEntries(node.key, node.items[..node.count],
+            accumulated + node.add + node.localAdd) && entry.id == id &&
+            EntryMatches(entry, value, cutoff);
+          var item: QueryEntry? :| item in node.items[..node.count] &&
+            entry == IndexEntry(item.id, node.key, item.maxCap,
+              item.baseScore + accumulated + node.add + node.localAdd);
+          var j: nat :| j < node.count && node.items[j] == item;
+          assert child == node;
+          assert false;
+        }
+        if id in rightIds {
+          ShapeMatchIdOrigin(right, accumulated + node.add, value, cutoff, id);
+          var other: QueryNode, j: nat :| other in ShapeNodes(right) && j < other.count &&
+            other.items[j].id == id;
+          assert child == other;
+          assert false;
+        }
+      }
+      forall id: int | id in bucketIds
+        ensures id !in rightIds
+      {
+        if id in rightIds {
+          BucketMatches(node.key, node.items[..node.count],
+            accumulated + node.add + node.localAdd, value, cutoff, id);
+          var entry: IndexEntry :| entry in BucketEntries(node.key, node.items[..node.count],
+            accumulated + node.add + node.localAdd) && entry.id == id &&
+            EntryMatches(entry, value, cutoff);
+          var item: QueryEntry? :| item in node.items[..node.count] &&
+            entry == IndexEntry(item.id, node.key, item.maxCap,
+              item.baseScore + accumulated + node.add + node.localAdd);
+          var i: nat :| i < node.count && node.items[i] == item;
+          ShapeMatchIdOrigin(right, accumulated + node.add, value, cutoff, id);
+          var child: QueryNode, j: nat :| child in ShapeNodes(right) && j < child.count &&
+            child.items[j].id == id;
+          assert child == node;
+          assert false;
+        }
+      }
+      DistinctIdsConcat(leftIds, bucketIds);
+      DistinctIdsConcat(leftIds + bucketIds, rightIds);
+  }
+
   lemma ShapeMatchIdsAreEntries(shape: QueryShape, value: int, cutoff: int, id: int)
     requires ShapeValid(shape) && ShapeOrdered(shape) && ShapeBucketsValid(shape)
     ensures (id in ShapeMatchIds(shape, value, cutoff, 0)) <==>
@@ -227,6 +406,236 @@ module FastQueryIndexModel {
   {
     TreeMatches(shape, 0, value, cutoff, id);
     TreeEntriesAreShapeEntries(shape);
+  }
+
+  lemma RemovedBucketMembers(before: seq<QueryEntry?>, after: seq<QueryEntry?>, id: int)
+    requires forall i: nat :: i < |before| ==> before[i] != null
+    requires forall i: nat, j: nat :: i < j < |before| ==> before[i].id != before[j].id
+    requires RemovedFrom(before, after, id)
+    ensures forall item: QueryEntry? :: item in after <==> item in before && item.id != id
+  {
+    if after != before {
+      var index: nat :| index < |before| && before[index] != null &&
+        before[index].id == id &&
+        (forall j: nat :: j < index ==> before[j] != null && before[j].id != id) &&
+        after == before[..index] + before[index + 1..];
+      forall item: QueryEntry?
+        ensures item in after <==> item in before && item.id != id
+      {
+        if item in after {
+          var i: nat :| i < |after| && after[i] == item;
+          var oldIndex := if i < index then i else i + 1;
+          assert oldIndex < |before| && before[oldIndex] == item;
+          if oldIndex < index {
+            assert before[oldIndex].id != before[index].id;
+          } else {
+            assert before[index].id != before[oldIndex].id;
+          }
+        }
+        if item in before && item.id != id {
+          var i: nat :| i < |before| && before[i] == item;
+          assert i != index;
+          if i < index {
+            assert item in before[..index];
+          } else {
+            assert item in before[index + 1..];
+          }
+        }
+      }
+    }
+  }
+
+  lemma RemovedBucketEntries(before: seq<QueryEntry?>, after: seq<QueryEntry?>,
+      key: int, accumulated: int, id: int)
+    requires forall i: nat :: i < |before| ==> before[i] != null
+    requires forall i: nat, j: nat :: i < j < |before| ==> before[i].id != before[j].id
+    requires forall i: nat :: i < |after| ==> after[i] != null
+    requires RemovedFrom(before, after, id)
+    ensures BucketEntries(key, after, accumulated) ==
+      (set entry: IndexEntry | entry in BucketEntries(key, before, accumulated) && entry.id != id)
+  {
+    RemovedBucketMembers(before, after, id);
+    forall entry: IndexEntry
+      ensures entry in BucketEntries(key, after, accumulated) <==>
+        entry in BucketEntries(key, before, accumulated) && entry.id != id
+    {
+      if entry in BucketEntries(key, after, accumulated) {
+        var item: QueryEntry? :| item in after &&
+          entry == IndexEntry(item.id, key, item.maxCap, item.baseScore + accumulated);
+        assert item in before && item.id != id;
+      }
+      if entry in BucketEntries(key, before, accumulated) && entry.id != id {
+        var item: QueryEntry? :| item in before &&
+          entry == IndexEntry(item.id, key, item.maxCap, item.baseScore + accumulated);
+        assert item.id != id && item in after;
+      }
+    }
+  }
+
+  lemma RemovedBucketDistinct(before: seq<QueryEntry?>, after: seq<QueryEntry?>, id: int)
+    requires forall i: nat :: i < |before| ==> before[i] != null
+    requires forall i: nat, j: nat :: i < j < |before| ==> before[i].id != before[j].id
+    requires RemovedFrom(before, after, id)
+    ensures forall i: nat :: i < |after| ==> after[i] in before
+    ensures forall i: nat, j: nat :: i < j < |after| ==> after[i] != after[j]
+  {
+    RemovedBucketMembers(before, after, id);
+    if after != before {
+      var index: nat :| index < |before| && before[index] != null &&
+        before[index].id == id &&
+        (forall j: nat :: j < index ==> before[j] != null && before[j].id != id) &&
+        after == before[..index] + before[index + 1..];
+      forall i: nat, j: nat | i < j < |after|
+        ensures after[i] != after[j]
+      {
+        var oldI := if i < index then i else i + 1;
+        var oldJ := if j < index then j else j + 1;
+        assert oldI < oldJ < |before|;
+        assert after[i] == before[oldI] && after[j] == before[oldJ];
+        assert before[oldI].id != before[oldJ].id;
+      }
+    }
+  }
+
+  twostate lemma NodeEntriesAfterRemove(before: QueryShape, new after: QueryShape,
+      node: QueryNode, id: int)
+    requires node in ShapeNodes(before) && node in ShapeNodes(after)
+    requires old(allocated(node))
+    requires old(ShapeBucketsValid(before)) && ShapeBucketsValid(after)
+    requires old(ShapeIdsUnique(before))
+    requires old(NodeEntries(before, node) ==
+      BucketEntries(node.key, node.items[..node.count], FramedAccumulatedAdd(before, node.key)))
+    requires FramedAccumulatedAdd(after, node.key) == old(FramedAccumulatedAdd(before, node.key))
+    requires RemovedFrom(old(node.items[..node.count]), node.items[..node.count], id)
+    ensures NodeEntries(after, node) ==
+      (set entry: IndexEntry | entry in old(NodeEntries(before, node)) && entry.id != id)
+  {
+    assert forall i: nat, j: nat :: i < j < |old(node.items[..node.count])| ==>
+      old(node.items[..node.count])[i].id != old(node.items[..node.count])[j].id;
+    NodeEntriesAreBucket(after, node);
+    RemovedBucketEntries(old(node.items[..node.count]), node.items[..node.count],
+      node.key, FramedAccumulatedAdd(after, node.key), id);
+  }
+
+  twostate lemma ShapeIdsUniqueAfterRemoval(before: QueryShape, new after: QueryShape)
+    requires old(ShapeBucketsValid(before)) && ShapeBucketsValid(after)
+    requires old(ShapeIdsUnique(before))
+    requires forall node: QueryNode :: node in ShapeNodes(before) ==> old(allocated(node))
+    requires ShapeNodes(after) <= ShapeNodes(before)
+    requires forall node: QueryNode :: node in ShapeNodes(after) ==>
+      forall i: nat :: i < node.count ==> node.items[i] in old(node.items[..node.count])
+    requires forall node: QueryNode :: node in ShapeNodes(after) ==>
+      forall i: nat, j: nat :: i < j < node.count ==> node.items[i] != node.items[j]
+    ensures ShapeIdsUnique(after)
+  {
+    forall first: QueryNode, i: nat, second: QueryNode, j: nat |
+        first in ShapeNodes(after) && second in ShapeNodes(after) &&
+        i < first.count && j < second.count && first.items[i].id == second.items[j].id
+      ensures first == second && i == j
+    {
+      var firstIndex: nat :| firstIndex < old(first.count) &&
+        old(first.items[firstIndex]) == first.items[i];
+      var secondIndex: nat :| secondIndex < old(second.count) &&
+        old(second.items[secondIndex]) == second.items[j];
+      assert old(first.items[firstIndex].id) == old(second.items[secondIndex].id);
+      assert first == second && firstIndex == secondIndex;
+      assert first.items[i] == second.items[j];
+      if i < j {
+        assert first.items[i] != first.items[j];
+      } else if j < i {
+        assert first.items[j] != first.items[i];
+      }
+    }
+  }
+
+  twostate lemma {:isolate_assertions} ShapeEntriesAfterRemove(before: QueryShape, new after: QueryShape,
+      key: int, id: int)
+    requires old(ShapeBucketsValid(before)) && ShapeBucketsValid(after)
+    requires forall node: QueryNode :: node in ShapeNodes(before) ==> old(allocated(node))
+    requires ShapeNodes(after) <= ShapeNodes(before)
+    requires forall node: QueryNode :: node in ShapeNodes(after) ==>
+      NodeEntries(after, node) ==
+        (set entry: IndexEntry | entry in old(NodeEntries(before, node)) &&
+          (node.key != key || entry.id != id))
+    requires forall node: QueryNode :: node in ShapeNodes(before) && node !in ShapeNodes(after) ==>
+      (forall entry: IndexEntry :: entry in old(NodeEntries(before, node)) ==>
+        node.key == key && entry.id == id)
+    ensures ShapeEntries(after) ==
+      old(set entry: IndexEntry | entry in ShapeEntries(before) &&
+        !(entry.key == key && entry.id == id))
+  {
+    forall entry: IndexEntry
+      ensures entry in ShapeEntries(after) <==>
+        entry in old(ShapeEntries(before)) && !(entry.key == key && entry.id == id)
+    {
+      ShapeEntryHasNode(after, entry);
+      if entry in ShapeEntries(after) {
+        var node: QueryNode :| node in ShapeNodes(after) && entry in NodeEntries(after, node);
+        assert entry in old(NodeEntries(before, node));
+        assert entry.key == node.key;
+        assert entry in old(ShapeEntries(before));
+      }
+      if entry in old(ShapeEntries(before)) && !(entry.key == key && entry.id == id) {
+        var node: QueryNode :| node in ShapeNodes(before) && entry in old(NodeEntries(before, node));
+        assert entry.key == node.key;
+        assert node in ShapeNodes(after);
+        assert entry in NodeEntries(after, node);
+      }
+    }
+  }
+
+  twostate lemma {:isolate_assertions} ShapeRemovalPreservesModel(before: QueryShape,
+      new after: QueryShape, key: int, id: int)
+    requires old(ShapeBucketsValid(before)) && ShapeBucketsValid(after)
+    requires old(ShapeIdsUnique(before))
+    requires forall node: QueryNode :: node in ShapeNodes(before) ==> old(allocated(node))
+    requires ShapeNodes(after) <= ShapeNodes(before)
+    requires forall node: QueryNode :: node in ShapeNodes(before) ==>
+      old(NodeEntries(before, node) ==
+        BucketEntries(node.key, node.items[..node.count], FramedAccumulatedAdd(before, node.key)))
+    requires forall node: QueryNode :: node in ShapeNodes(before) && node.key != key ==>
+      node in ShapeNodes(after) && node.count == old(node.count) &&
+      node.items[..node.count] == old(node.items[..node.count])
+    requires forall node: QueryNode :: node in ShapeNodes(before) && node.key == key ==>
+      (node in ShapeNodes(after) <==> node.count > 0) &&
+      RemovedFrom(old(node.items[..node.count]), node.items[..node.count], id)
+    requires forall node: QueryNode :: node in ShapeNodes(after) ==>
+      FramedAccumulatedAdd(after, node.key) == old(FramedAccumulatedAdd(before, node.key))
+    ensures ShapeEntries(after) ==
+      old(set entry: IndexEntry | entry in ShapeEntries(before) &&
+        !(entry.key == key && entry.id == id))
+    ensures ShapeIdsUnique(after)
+  {
+    forall node: QueryNode | node in ShapeNodes(after)
+      ensures NodeEntries(after, node) ==
+        (set entry: IndexEntry | entry in old(NodeEntries(before, node)) &&
+          (node.key != key || entry.id != id))
+      ensures forall i: nat :: i < node.count ==> node.items[i] in old(node.items[..node.count])
+      ensures forall i: nat, j: nat :: i < j < node.count ==> node.items[i] != node.items[j]
+    {
+      assert forall i: nat, j: nat :: i < j < old(node.count) ==>
+        old(node.items[i].id) != old(node.items[j].id);
+      if node.key == key {
+        NodeEntriesAfterRemove(before, after, node, id);
+        RemovedBucketDistinct(old(node.items[..node.count]), node.items[..node.count], id);
+      } else {
+        NodeEntriesAreBucket(after, node);
+        assert node.items[..node.count] == old(node.items[..node.count]);
+      }
+    }
+    forall node: QueryNode | node in ShapeNodes(before) && node !in ShapeNodes(after)
+      ensures forall entry: IndexEntry :: entry in old(NodeEntries(before, node)) ==>
+        node.key == key && entry.id == id
+    {
+      assert node.key == key && node.count == 0;
+      assert node.items[..node.count] == [];
+      assert forall i: nat, j: nat :: i < j < old(node.count) ==>
+        old(node.items[i].id) != old(node.items[j].id);
+      RemovedBucketEntries(old(node.items[..node.count]), node.items[..node.count],
+        node.key, old(FramedAccumulatedAdd(before, node.key)), id);
+    }
+    ShapeEntriesAfterRemove(before, after, key, id);
+    ShapeIdsUniqueAfterRemoval(before, after);
   }
 
   twostate lemma ShapeEntriesAfterAdd(before: QueryShape, new after: QueryShape,

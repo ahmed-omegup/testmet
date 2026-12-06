@@ -8,6 +8,14 @@ mutable document and query treaps, a mutable query registry and document table,
 change/eviction/refill processing, and a pending/processing retrieval state
 machine. The .NET replay host supplies the trace and controls retrieval batches.
 Treap sources and their smoke tests are in [treaps/](treaps/).
+`RangeQueries` accepts `DocIndex` and `QueryIndex` implementations defined in
+[`Indexes.dfy`](Indexes.dfy); the engine supplies the treap adapters from
+[`DocsIndex.dfy`](DocsIndex.dfy) and [`QueryIndex.dfy`](QueryIndex.dfy).
+The adapters and every `RangeQueries` method verify under explicit
+preconditions. Construction establishes document-update readiness for the empty
+registry, and a verified smoke test exercises the first document insertion.
+Engine callers remain unverified and do not yet establish or preserve those
+preconditions or prove the complete range-query lifecycle.
 The document treap separates its view model and proofs, node/core operations,
 insertion, removal, and rank/range operations into refinement modules.
 Verify all stages with

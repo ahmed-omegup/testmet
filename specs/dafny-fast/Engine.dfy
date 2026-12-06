@@ -1,9 +1,13 @@
 include "RangeQueries.dfy"
 include "RetrievalWorker.dfy"
+include "DocsIndex.dfy"
+include "QueryIndex.dfy"
 
 module FastEngine {
   import opened FastRangeQueries
   import opened FastRetrievalWorker
+  import opened FastDocsIndex
+  import opened FastQueryIndex
 
   datatype Retrieval = Retrieval(docId: int, score: int, queryId: int)
   datatype Eviction = Eviction(queryId: int, docId: int)
@@ -78,7 +82,9 @@ module FastEngine {
       ensures this.ActiveSlots() == {}
       ensures forall slot: nat :: slot < this.slots.Length ==> this.slots[slot] == 0
     {
-      this.ranges := new RangeQueries(queryCapacity);
+      var docs := new DocsTreapIndex();
+      var queries := new QueryTreapIndex(queryCapacity);
+      this.ranges := new RangeQueries(docs, queries, queryCapacity);
       this.retrievalWorker := new RetrievalWorker();
       this.keys := new int[2 * documentCapacity + 1];
       this.values := new int[2 * documentCapacity + 1];
