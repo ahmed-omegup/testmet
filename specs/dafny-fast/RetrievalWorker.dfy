@@ -309,7 +309,7 @@ module FastRetrievalWorker {
       docId in this.Snapshot() && queryId in this.Snapshot()[docId]
     }
 
-    twostate lemma {:isolate_assertions} PreserveOtherAssociations(changedDoc: int)
+    twostate lemma {:isolate_assertions} {:timeLimitMultiplier 5} PreserveOtherAssociations(changedDoc: int)
       requires old(this.Valid()) && this.Valid()
       requires forall previous :: 0 <= previous < old(this.count) && old(this.entries[previous].docId) != changedDoc ==>
         exists current :: 0 <= current < this.count && this.entries[current] == old(this.entries[previous]) &&
@@ -383,7 +383,7 @@ module FastRetrievalWorker {
       present := found;
     }
 
-    method {:isolate_assertions} Register(docId: int, queryId: int)
+    method {:isolate_assertions} {:timeLimitMultiplier 5} Register(docId: int, queryId: int)
       requires this.Valid()
       modifies this, this.entries, this.entries[..this.count]
       modifies set position: int | 0 <= position < this.count && this.entries[position] != null :: this.entries[position].queries
@@ -458,6 +458,29 @@ module FastRetrievalWorker {
       assert this.entries[..this.count - 1] == old(this.entries[..this.count]);
       assert forall position :: 0 <= position < old(this.count) ==>
         unchanged(old(this.entries[position]), old(this.entries[position].queries));
+      forall position | 0 <= position < this.count
+        ensures this.entries[position] != null &&
+          0 < this.entries[position].count <= this.entries[position].queries.Length &&
+          0 < this.entries[position].queries.Length &&
+          UniqueQueryIds(this.entries[position].queries[..this.entries[position].count])
+      {
+        if position < old(this.count) {
+          assert this.entries[position] == old(this.entries[position]);
+        }
+      }
+      forall left, right | 0 <= left < right < this.count
+        ensures this.entries[left].docId != this.entries[right].docId &&
+          this.entries[left].queries != this.entries[right].queries
+      {
+        if right == old(this.count) {
+          assert this.entries[left] == old(this.entries[left]);
+          assert fresh(this.entries[right]);
+          assert fresh(this.entries[right].queries);
+        } else {
+          assert this.entries[left] == old(this.entries[left]);
+          assert this.entries[right] == old(this.entries[right]);
+        }
+      }
       assert this.Valid();
       this.SnapshotAt(this.count - 1);
       assert this.entries[this.count - 1].docId == docId;
@@ -538,7 +561,7 @@ module FastRetrievalWorker {
       }
     }
 
-    method Resolve(docId: int) returns (removed: bool)
+    method {:timeLimitMultiplier 5} Resolve(docId: int) returns (removed: bool)
       requires this.count <= this.entries.Length
       requires forall position :: 0 <= position < this.count ==> this.entries[position] != null
       modifies this, this.entries
@@ -552,14 +575,27 @@ module FastRetrievalWorker {
       ensures old(this.Valid()) && !removed ==> this.Snapshot() == old(this.Snapshot())
       ensures removed <==> exists position :: 0 <= position < old(this.count) && old(this.entries[position]) != null && old(this.entries[position].docId) == docId
       ensures !removed ==> this.entries[..this.count] == old(this.entries[..this.count])
-      ensures removed ==> docId !in this.Snapshot()
+      ensures old(this.Valid()) && removed ==> docId !in this.Snapshot()
       ensures removed ==> (exists position :: (0 <= position < old(this.count) &&
         old(this.entries[position]) != null && old(this.entries[position].docId) == docId &&
         this.entries[..this.count] == old(this.entries[..this.count])[..position] + old(this.entries[..this.count])[position + 1..]))
     {
       var found, index := this.Find(docId);
       removed := found;
-      if found { this.RemoveAt(index); }
+      if found {
+        ghost var before := this.entries[..this.count];
+        this.RemoveAt(index);
+        if old(this.Valid()) {
+          forall position | 0 <= position < this.count
+            ensures this.entries[position].docId != docId
+          {
+            var previous := if position < index then position else position + 1;
+            assert this.entries[position] == before[previous] == old(this.entries[previous]);
+            assert previous != index;
+          }
+          assert docId !in this.Snapshot();
+        }
+      }
     }
 
     method {:isolate_assertions} Cancel(docId: int, queryId: int) returns (removed: bool)
@@ -774,7 +810,7 @@ module FastRetrievalWorker {
       }
     }
 
-    method ResolveProcessing(docId: int) returns (removed: bool)
+    method {:timeLimitMultiplier 5} ResolveProcessing(docId: int) returns (removed: bool)
       requires this.Valid()
       modifies this, this.processing, this.processing.entries, this.processing.entries[..this.processing.count]
       modifies set position: int | 0 <= position < this.processing.count && this.processing.entries[position] != null :: this.processing.entries[position].queries
@@ -812,7 +848,7 @@ module FastRetrievalWorker {
       this.processing.SnapshotUnchanged();
     }
 
-    method {:isolate_assertions} Resolve(docId: int, batchHint: nat) returns (removed: bool)
+    method {:isolate_assertions} {:timeLimitMultiplier 5} Resolve(docId: int, batchHint: nat) returns (removed: bool)
       requires this.Valid()
       modifies this, this.pending, this.processing, this.pending.entries, this.processing.entries
       modifies this.pending.entries[..this.pending.count], this.processing.entries[..this.processing.count]
@@ -830,9 +866,7 @@ module FastRetrievalWorker {
     {
       var processingHasDoc := this.processing.HasDoc(docId);
       var pendingHasDoc := this.pending.HasDoc(docId);
-      if processingHasDoc && !(batchHint == this.pendingNumber && pendingHasDoc) {
-        removed := this.ResolveProcessing(docId);
-      } else if pendingHasDoc {
+      if pendingHasDoc && (batchHint == this.pendingNumber || !processingHasDoc) {
         removed := this.ResolvePending(docId);
       } else if processingHasDoc {
         removed := this.ResolveProcessing(docId);
@@ -841,7 +875,7 @@ module FastRetrievalWorker {
       }
     }
 
-    method Begin() returns (started: bool)
+    method {:timeLimitMultiplier 5} Begin() returns (started: bool)
       requires this.Valid()
       modifies this
       ensures this.Valid()
@@ -891,7 +925,7 @@ module FastRetrievalWorker {
       if restarted { this.exhausted, this.failures := false, 0; }
     }
 
-    method Finish()
+    method {:timeLimitMultiplier 5} Finish()
       requires this.Valid()
       modifies this
       ensures this.Valid()

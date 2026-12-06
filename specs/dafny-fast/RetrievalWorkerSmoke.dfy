@@ -105,6 +105,15 @@ module FastRetrievalWorkerSmoke {
     expect removed && worker.processing.count == 0 && worker.pending.count == 1;
     removed := worker.Cancel(5, 3, next);
     expect removed && worker.pending.count == 0;
+    var pendingOnly := new RetrievalWorker();
+    var pendingOnlyBatch := pendingOnly.Register(6, 10);
+    removed := pendingOnly.Resolve(6, 0);
+    expect removed && pendingOnly.pending.count == 0;
+    var pendingOnlyFound, pendingOnlyPosition := pendingOnly.processing.Find(6);
+    expect !pendingOnlyFound;
+    pendingOnlyBatch := pendingOnly.Register(6, 11);
+    removed := pendingOnly.Resolve(6, pendingOnlyBatch);
+    expect removed && pendingOnly.pending.count == 0;
     var pendingHintWorker := new RetrievalWorker();
     var processingBatch := pendingHintWorker.Register(9, 20);
     started := pendingHintWorker.Begin();
