@@ -94,6 +94,54 @@ module FastEngineSmoke {
     assert docs == [RetrievedDocument(id, score, queries)];
   }
 
+  method {:isolate_assertions} RetrievalOrder(engine: Engine)
+    requires engine.retrievalWorker.Valid()
+    requires engine.retrievalWorker.processing.count == 3
+    modifies engine.retrievalWorker
+  {
+    var batch := engine.retrievalWorker.processing;
+    var first := batch.entries[0].docId;
+    var middle := batch.entries[1].docId;
+    var last := batch.entries[2].docId;
+    assert first != middle && first != last && middle != last;
+    var loaded := [LoadedDocument(last, 30), LoadedDocument(first, 10)];
+    label BeforeFinish:
+    var docs := engine.FinishRetrieval(loaded);
+    assert old@BeforeFinish(engine.retrievalWorker.processing.count) == 3;
+    assert old@BeforeFinish(engine.retrievalWorker.processing.entries[0].docId) == first;
+    assert old@BeforeFinish(engine.retrievalWorker.processing.entries[1].docId) == middle;
+    assert old@BeforeFinish(engine.retrievalWorker.processing.entries[2].docId) == last;
+    assert loaded[1].docId == old@BeforeFinish(engine.retrievalWorker.processing.entries[0].docId);
+    assert loaded[0].docId == old@BeforeFinish(engine.retrievalWorker.processing.entries[2].docId);
+    assert exists j: nat :: (j < |loaded| && loaded[j].docId ==
+      old@BeforeFinish(engine.retrievalWorker.processing.entries[0].docId));
+    assert exists j: nat :: (j < |loaded| && loaded[j].docId ==
+      old@BeforeFinish(engine.retrievalWorker.processing.entries[2].docId));
+    assert exists doc: RetrievedDocument :: doc in docs && doc.docId == first;
+    assert exists doc: RetrievedDocument :: doc in docs && doc.docId == last;
+    assert forall doc: RetrievedDocument :: doc in docs ==> doc.docId == first || doc.docId == last;
+    ghost var firstIndex: nat :| firstIndex < |docs| && docs[firstIndex].docId == first;
+    ghost var lastIndex: nat :| lastIndex < |docs| && docs[lastIndex].docId == last;
+    assert firstIndex != lastIndex;
+    assert |docs| >= 2;
+    if |docs| == 3 {
+      assert docs[0].docId != docs[1].docId && docs[0].docId != docs[2].docId &&
+        docs[1].docId != docs[2].docId;
+      assert docs[0].docId == first || docs[0].docId == last;
+      assert docs[1].docId == first || docs[1].docId == last;
+      assert docs[2].docId == first || docs[2].docId == last;
+      assert false;
+    }
+    assert |docs| == 2;
+    ghost var positions: seq<nat> :| |positions| == |docs| &&
+      (forall k: nat :: k < |docs| ==> (positions[k] < old@BeforeFinish(engine.retrievalWorker.processing.count) &&
+        docs[k].docId == old@BeforeFinish(engine.retrievalWorker.processing.entries[positions[k]].docId))) &&
+      (forall k: nat, l: nat :: k < l < |docs| ==> positions[k] < positions[l]);
+    assert positions[0] < positions[1] < 3;
+    assert docs[0].docId == first && docs[1].docId == last;
+    assert docs[0].score == 10 && docs[1].score == 30;
+  }
+
   method {:isolate_assertions} TwoChanges(engine: Engine, firstId: int, secondId: int, score: int)
     requires firstId != secondId
     requires engine.TableValid() && engine.ranges.IndexesReady()

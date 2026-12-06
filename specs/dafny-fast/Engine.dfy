@@ -819,11 +819,16 @@ module FastEngine {
         exists doc: RetrievedDocument :: doc in docs &&
           doc.docId == old(this.retrievalWorker.processing.entries[i].docId)
       ensures forall k: nat, l: nat :: k < l < |docs| ==> docs[k].docId != docs[l].docId
+      ensures exists positions: seq<nat> :: (|positions| == |docs| &&
+        (forall k: nat :: k < |docs| ==> (positions[k] < old(this.retrievalWorker.processing.count) &&
+          docs[k].docId == old(this.retrievalWorker.processing.entries[positions[k]].docId))) &&
+        (forall k: nat, l: nat :: k < l < |docs| ==> positions[k] < positions[l]))
     {
       var batch := this.retrievalWorker.processing;
       var output := new RetrievedDocument[batch.count];
       var used := 0;
       var index := 0;
+      ghost var positions: seq<nat> := [];
       while index < batch.count
         modifies output
         invariant 0 <= used <= index <= batch.count == output.Length
@@ -838,6 +843,10 @@ module FastEngine {
           (exists j: nat :: j < |loaded| && loaded[j].docId == batch.entries[i].docId)) ==>
             exists k: nat :: k < used && output[k].docId == batch.entries[i].docId
         invariant forall k: nat, l: nat :: k < l < used ==> output[k].docId != output[l].docId
+        invariant |positions| == used
+        invariant forall k: nat :: k < used ==>
+          positions[k] < index && output[k].docId == batch.entries[positions[k]].docId
+        invariant forall k: nat, l: nat :: k < l < used ==> positions[k] < positions[l]
       {
         var entry := batch.entries[index];
         var loadedIndex := 0;
@@ -851,6 +860,7 @@ module FastEngine {
           label BeforeAppend:
           output[used] := RetrievedDocument(entry.docId, loaded[loadedIndex].score, entry.queries[..entry.count]);
           assert output[..used] == old@BeforeAppend(output[..used]);
+          positions := positions + [index];
           used := used + 1;
         } else {
           assert forall j: nat :: j < |loaded| ==> loaded[j].docId != entry.docId;
@@ -858,7 +868,24 @@ module FastEngine {
         index := index + 1;
       }
       docs := output[..used];
+      forall k: nat | k < |docs|
+        ensures positions[k] < old(this.retrievalWorker.processing.count) &&
+          docs[k].docId == old(this.retrievalWorker.processing.entries[positions[k]].docId)
+      {
+        assert docs[k].docId == batch.entries[positions[k]].docId;
+        assert batch == old(this.retrievalWorker.processing);
+        assert batch.count == old(this.retrievalWorker.processing.count);
+        assert batch.entries[positions[k]].docId == old(this.retrievalWorker.processing.entries[positions[k]].docId);
+      }
       this.retrievalWorker.Finish();
+      assert |positions| == |docs|;
+      assert forall k: nat :: k < |docs| ==> (positions[k] < old(this.retrievalWorker.processing.count) &&
+        docs[k].docId == old(this.retrievalWorker.processing.entries[positions[k]].docId));
+      assert forall k: nat, l: nat :: k < l < |docs| ==> positions[k] < positions[l];
+      assert exists indices: seq<nat> :: (|indices| == |docs| &&
+        (forall k: nat :: k < |docs| ==> (indices[k] < old(this.retrievalWorker.processing.count) &&
+          docs[k].docId == old(this.retrievalWorker.processing.entries[indices[k]].docId))) &&
+        (forall k: nat, l: nat :: k < l < |docs| ==> indices[k] < indices[l]));
     }
 
     method Change(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result)

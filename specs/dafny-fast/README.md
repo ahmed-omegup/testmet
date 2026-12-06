@@ -18,7 +18,8 @@ The engine's `Seed`, `SeedExternal`, `RemoveQuery`, and synchronous `AddQuery`
 verify under explicit preconditions. `BeginRetrieval` and `FinishRetrieval`
 verify under a valid worker precondition; finish proves soundness and coverage
 of loaded documents, unique output document IDs, and selection of the first
-loaded score for duplicate IDs. Output ordering is not yet specified.
+loaded score for duplicate IDs. Output follows the processing batch order,
+omitting entries without a loaded document.
 `Change` and `ChangeCore` also verify under explicit ownership,
 registry, document membership and removal-readiness preconditions, preserving
 table and index validity and the exact document pair-set update. Verified smoke

@@ -338,8 +338,10 @@ implementation is claimed. No percentage is inferred from verifier counts.
   initializes new slots to null to prove preservation of that invariant.
   `BeginRetrieval` and `FinishRetrieval` verify under worker validity, with
   soundness, coverage, unique output IDs, and first-loaded-score selection for
-  duplicate document IDs; output ordering is not yet specified. Smoke proofs
-  cover empty, single-document, and duplicate-loaded-document retrieval.
+  duplicate document IDs. An increasing sequence of batch positions proves
+  that output preserves processing order while omitting unloaded entries.
+  Smoke proofs cover empty, single-document, duplicate-loaded-document, and
+  reordered/partially loaded retrieval.
   The deferred callers verify under worker
   validity and `RetrievalWorker.Footprint` separation from index and table
   state (`RegisterAll`, `RegisterAndResolve`). Full top-k/event
