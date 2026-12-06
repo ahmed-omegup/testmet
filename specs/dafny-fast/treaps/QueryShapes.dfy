@@ -525,14 +525,14 @@ module FastQueryShapes {
   }
 
   ghost predicate ShapeHeapOrdered(shape: QueryShape)
-    reads *
+    reads ShapeNodes(shape)
     decreases shape
   {
     match shape
     case QueryEmpty => true
     case QueryBranch(node, left, right) =>
-      (left.QueryBranch? ==> left.node.priority <= node.priority) &&
-      (right.QueryBranch? ==> right.node.priority <= node.priority) &&
+      (left.QueryBranch? ==> left.node in ShapeNodes(left) && left.node.priority <= node.priority) &&
+      (right.QueryBranch? ==> right.node in ShapeNodes(right) && right.node.priority <= node.priority) &&
       ShapeHeapOrdered(left) && ShapeHeapOrdered(right)
   }
 

@@ -2,30 +2,11 @@ include "treaps/DocsTreap.dfy"
 include "treaps/QueriesTreap.dfy"
 
 module FastRangeQueries {
+  import opened FastIndexSpec
   import opened FastDocsTreap
   import opened FastQueryNodes
   import opened FastQueryShapes
   import opened FastQueriesTreap
-
-  lemma RangeIdsCount(entries: seq<(int, int)>, minScore: int, maxScore: int)
-    ensures |RangeIds(entries, minScore, maxScore)| ==
-      (if EntriesAtMost(entries, maxScore) > EntriesBeforeRank(entries, minScore, false, 0)
-       then EntriesAtMost(entries, maxScore) - EntriesBeforeRank(entries, minScore, false, 0)
-       else 0)
-    ensures minScore <= maxScore ==>
-      EntriesBeforeRank(entries, minScore, false, 0) <= EntriesAtMost(entries, maxScore)
-    ensures minScore > maxScore ==>
-      EntriesAtMost(entries, maxScore) <= EntriesBeforeRank(entries, minScore, false, 0)
-    decreases |entries|
-  {
-    if |entries| > 0 {
-      RangeIdsCount(entries[1..], minScore, maxScore);
-      reveal RangeIds();
-      reveal EntriesAtMost();
-      reveal EntriesBeforeRank();
-      reveal EntryBeforeRank();
-    }
-  }
 
   class QueryInfo {
     var minScore: int

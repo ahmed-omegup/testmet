@@ -1,8 +1,7 @@
 include "treaps/IndexSpec.dfy"
 
-// Implementation-independent contracts for the two data structures the range-query
-// engine needs. RangeQueries is written against these traits only; treap-backed
-// implementations live in TreapIndexes.dfy.
+// Proposed implementation-independent contracts for the two data structures
+// the range-query engine needs. RangeQueries has not yet been migrated to them.
 module FastIndexes {
   import opened FastIndexSpec
 
@@ -45,13 +44,13 @@ module FastIndexes {
       requires Valid()
       modifies Repr
       ensures Valid() && fresh(Repr - old(Repr))
-      ensures PairsOf(Entries()) == old(PairsOf(Entries())) + {(score, id)}
+      ensures PairsOf(Entries()) == PairsOf(old(Entries())) + {(score, id)}
 
     method Remove(score: int, id: int)
       requires Valid()
       modifies Repr
       ensures Valid() && Repr <= old(Repr)
-      ensures PairsOf(Entries()) == old(PairsOf(Entries())) - {(score, id)}
+      ensures PairsOf(Entries()) == PairsOf(old(Entries())) - {(score, id)}
 
     method Rank(score: int, hasId: bool, id: int) returns (rank: nat)
       requires Valid()
@@ -108,5 +107,6 @@ module FastIndexes {
       ensures Valid() && fresh(Repr - old(Repr)) && Entries() == old(Entries())
       ensures forall id: int :: id in ids <==>
         exists entry :: entry in Entries() && entry.id == id && EntryMatches(entry, value, cutoff)
+      ensures forall i: nat, j: nat :: i < j < |ids| ==> ids[i] != ids[j]
   }
 }

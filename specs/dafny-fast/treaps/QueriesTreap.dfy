@@ -202,7 +202,7 @@ module FastQueriesTreap refines FastQueryTreapUpdate {
     ghost var shape: QueryShape
 
     ghost predicate Valid()
-      reads *
+      reads this, this.tree, ShapeNodes(this.shape), ShapeArrays(this.shape)
     {
       ShapeRoot(this.shape) == this.tree.root &&
       ShapeValid(this.shape) && ShapeOrdered(this.shape) && ShapeOwned(this.shape) &&
@@ -213,7 +213,7 @@ module FastQueriesTreap refines FastQueryTreapUpdate {
     constructor(capacity: nat)
       ensures this.Valid()
       ensures this.tree.root == null && this.shape == QueryEmpty
-      ensures fresh(this.tree)
+      ensures fresh(this.tree) && fresh(this.tree.scratch)
       ensures forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
     {
       this.tree := new QueriesTreap(capacity);
@@ -225,6 +225,7 @@ module FastQueriesTreap refines FastQueryTreapUpdate {
       requires forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
       modifies this, this.tree, ShapeNodes(this.shape), ShapeArrays(this.shape)
       ensures this.Valid() && this.tree == old(this.tree)
+      ensures this.tree.scratch == old(this.tree.scratch)
       ensures forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
       ensures target in ShapeNodes(this.shape) && target.key == key
       ensures target.items[target.count - 1].id == id
@@ -242,6 +243,7 @@ module FastQueriesTreap refines FastQueryTreapUpdate {
       ensures target in ShapeNodes(old(this.shape)) ==>
         target.count == old(target.count) + 1 &&
         target.items[..old(target.count)] == old(target.items[..target.count])
+      ensures target !in ShapeNodes(old(this.shape)) ==> target.count == 1
       ensures forall n: QueryNode :: n in ShapeNodes(old(this.shape)) ==>
         ShapeAccumulatedAdd(this.shape, n.key) == old(ShapeAccumulatedAdd(this.shape, n.key))
     {
@@ -264,6 +266,7 @@ module FastQueriesTreap refines FastQueryTreapUpdate {
       requires forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
       modifies this, this.tree, ShapeNodes(this.shape), ShapeArrays(this.shape)
       ensures this.Valid() && this.tree == old(this.tree)
+      ensures this.tree.scratch == old(this.tree.scratch)
       ensures forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
       ensures ShapeNodes(this.shape) <= ShapeNodes(old(this.shape))
       ensures forall n: QueryNode :: n in ShapeNodes(old(this.shape)) ==>
@@ -294,6 +297,7 @@ module FastQueriesTreap refines FastQueryTreapUpdate {
       requires forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
       modifies this, this.tree, ShapeNodes(this.shape)
       ensures this.Valid() && this.tree == old(this.tree)
+      ensures this.tree.scratch == old(this.tree.scratch)
       ensures forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
       ensures ShapeNodes(this.shape) == ShapeNodes(old(this.shape))
       ensures forall n: QueryNode :: n in ShapeNodes(this.shape) ==>
@@ -320,6 +324,7 @@ module FastQueriesTreap refines FastQueryTreapUpdate {
       requires forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
       modifies this.tree, this.tree.scratch
       ensures this.Valid()
+      ensures this.tree.scratch == old(this.tree.scratch) || fresh(this.tree.scratch)
       ensures forall n: QueryNode :: n in ShapeNodes(this.shape) ==> allocated(n)
       ensures ids == old(ShapeMatchIds(this.shape, value, cutoff, 0))
     {

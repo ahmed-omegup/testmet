@@ -373,6 +373,7 @@ module FastQueryTreapUpdate refines FastQueryTreapInsertRotations {
       requires forall n: QueryNode :: n in ShapeNodes(shape) ==> allocated(n)
       modifies this, ShapeNodes(shape)
       ensures ShapeRoot(joined) == this.root
+      ensures this.scratch == old(this.scratch)
       ensures ShapeValid(joined) && ShapeOrdered(joined) && ShapeOwned(joined)
       ensures ShapeBucketsValid(joined) && ShapeHeapOrdered(joined)
       ensures ShapeNodes(joined) == ShapeNodes(shape)

@@ -111,7 +111,7 @@ module FastDocsIndex {
       requires Valid()
       modifies Repr
       ensures Valid() && fresh(Repr - old(Repr))
-      ensures PairsOf(Entries()) == old(PairsOf(Entries())) + {(score, id)}
+      ensures PairsOf(Entries()) == PairsOf(old(Entries())) + {(score, id)}
     {
       ghost var before := this.model;
       ViewEntriesAreViewPairs(T.ViewOf(this.treap.root));
@@ -128,7 +128,7 @@ module FastDocsIndex {
       requires Valid()
       modifies Repr
       ensures Valid() && Repr <= old(Repr)
-      ensures PairsOf(Entries()) == old(PairsOf(Entries())) - {(score, id)}
+      ensures PairsOf(Entries()) == PairsOf(old(Entries())) - {(score, id)}
     {
       ViewEntriesAreViewPairs(T.ViewOf(this.treap.root));
       this.treap.Remove(score, id);

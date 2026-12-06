@@ -1,6 +1,7 @@
 include "RangeQueries.dfy"
 
 module FastRangeQueriesSmoke {
+  import opened FastIndexSpec
   import opened FastRangeQueries
   import opened FastDocsTreap
 

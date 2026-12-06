@@ -277,6 +277,7 @@ module FastQueryTreapRecursiveInsert refines FastQueryTreapCore {
       requires forall n: QueryNode :: n in ShapeNodes(shape) ==> n.count > 0 && allocated(n)
       modifies this, ShapeNodes(shape), ShapeArrays(shape)
       ensures ShapeRoot(resultShape) == this.root
+      ensures this.scratch == old(this.scratch)
       ensures ShapeValid(resultShape) && ShapeOrdered(resultShape) && ShapeOwned(resultShape)
       ensures ShapeBucketsValid(resultShape)
       ensures old(ShapeHeapOrdered(shape)) ==> ShapeHeapOrdered(resultShape)
