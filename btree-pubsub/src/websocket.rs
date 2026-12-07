@@ -2,7 +2,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::{accept_async, tungstenite::Message};
 use futures_util::{StreamExt, SinkExt};
 use std::sync::Arc;
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::{oneshot, RwLock, mpsc};
 use serde::{Deserialize, Serialize};
 use tracing::{info, error, warn};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -117,25 +117,33 @@ async fn handle_connection(
 
     // Send connection ID
     let msg = ServerMessage::Connected { connection_id: connection_id.to_string() };
-    let _ = tx.send(serde_json::to_string(&msg)?);
+    tx.send(serde_json::to_string(&msg)?)?;
 
     // Spawn task to send messages to WebSocket
     let connection_id_clone = connection_id;
+    let (sender_done_tx, mut sender_done_rx) = oneshot::channel();
     tokio::spawn(async move {
         let mut ws_sender = ws_sender;
         loop {
             tokio::select! {
                 // Forward notifications from replication events
                 Some(notification) = notif_rx.recv() => {
-                    if let Ok(json) = serde_json::to_string(&notification) {
-                        if ws_sender.send(Message::Text(json)).await.is_err() {
+                    let json = match serde_json::to_string(&notification) {
+                        Ok(json) => json,
+                        Err(error) => {
+                            error!("Failed to serialize notification for {}: {}", connection_id_clone, error);
                             break;
                         }
+                    };
+                    if let Err(error) = ws_sender.send(Message::Text(json)).await {
+                        warn!("Failed to send notification to {}: {}", connection_id_clone, error);
+                        break;
                     }
                 }
                 // Forward other messages (subscribe responses, etc)
                 Some(msg) = rx.recv() => {
-                    if ws_sender.send(Message::Text(msg)).await.is_err() {
+                    if let Err(error) = ws_sender.send(Message::Text(msg)).await {
+                        warn!("Failed to send control message to {}: {}", connection_id_clone, error);
                         break;
                     }
                 }
@@ -143,71 +151,93 @@ async fn handle_connection(
             }
         }
         info!("Sender task ended for {}", connection_id_clone);
+        let _ = sender_done_tx.send(());
     });
 
     // Handle messages
-    while let Some(msg) = ws_receiver.next().await {
-        match msg {
-            Ok(Message::Text(text)) => {
-                if let Ok(client_msg) = serde_json::from_str::<ClientMessage>(&text) {
-                    match client_msg {
-                        ClientMessage::Subscribe {
-                            min_score,
-                            max_score,
-                                limit,
-                        } => {
-                            handle_subscribe(
-                                connection_id,
-                                min_score,
-                                max_score,
-                                   limit,
-                                &range_index,
-                                &storage,
-                                &pool,
-                                &tx,
-                            )
-                            .await?;
+    let message_result: Result<(), Box<dyn std::error::Error + Send + Sync>> = async {
+        loop {
+            tokio::select! {
+                _ = &mut sender_done_rx => {
+                    warn!("WebSocket sender stopped for {}", connection_id);
+                    break;
+                }
+                incoming = ws_receiver.next() => {
+                    let Some(msg) = incoming else { break; };
+                    match msg {
+                        Ok(Message::Text(text)) => {
+                            if let Ok(client_msg) = serde_json::from_str::<ClientMessage>(&text) {
+                                match client_msg {
+                                    ClientMessage::Subscribe { min_score, max_score, limit } => {
+                                        handle_subscribe(
+                                            connection_id,
+                                            min_score,
+                                            max_score,
+                                            limit,
+                                            &range_index,
+                                            &storage,
+                                            &pool,
+                                            &tx,
+                                        )
+                                        .await?;
+                                    }
+                                    ClientMessage::Unsubscribe { min_score, max_score, limit } => {
+                                        handle_unsubscribe(
+                                            connection_id,
+                                            min_score,
+                                            max_score,
+                                            limit,
+                                            &range_index,
+                                            &storage,
+                                            &tx,
+                                        )
+                                        .await?;
+                                    }
+                                    ClientMessage::WaitForDoc { doc_id, query_id } => {
+                                        retrieval_jobs.register(doc_id, query_id).await;
+                                        let response = ServerMessage::WaitRegistered {
+                                            doc_id,
+                                            query_id,
+                                            batch: "registration".to_string(),
+                                        };
+                                        tx.send(serde_json::to_string(&response)?)?;
+                                    }
+                                    ClientMessage::Rank { score } => {
+                                        let count = {
+                                            let di = doc_index.read().await;
+                                            di.rank(score)
+                                        };
+                                        let response = ServerMessage::RankResult { score, count };
+                                        tx.send(serde_json::to_string(&response)?)?;
+                                    }
+                                    ClientMessage::RangeCount { min, max } => {
+                                        let count = {
+                                            let di = doc_index.read().await;
+                                            di.range_count(min, max)
+                                        };
+                                        let response = ServerMessage::RangeCountResult { min, max, count };
+                                        tx.send(serde_json::to_string(&response)?)?;
+                                    }
+                                }
+                            } else {
+                                warn!("Failed to parse message: {}", text);
+                            }
                         }
-                        ClientMessage::Unsubscribe { min_score, max_score, limit } => {
-                            handle_unsubscribe(connection_id, min_score, max_score, limit, &range_index, &storage, &tx).await?;
+                        Ok(Message::Close(_)) => {
+                            info!("Client closed connection: {}", connection_id);
+                            break;
                         }
-                        ClientMessage::WaitForDoc { doc_id, query_id } => {
-                            retrieval_jobs.register(doc_id, query_id).await;
-                            let response = ServerMessage::WaitRegistered { doc_id, query_id, batch: "registration".to_string() };
-                            tx.send(serde_json::to_string(&response)?)?;
+                        Err(e) => {
+                            warn!("WebSocket error: {}", e);
+                            break;
                         }
-                        ClientMessage::Rank { score } => {
-                            let count = {
-                                let di = doc_index.read().await;
-                                di.rank(score)
-                            };
-                            let response = ServerMessage::RankResult { score, count };
-                            tx.send(serde_json::to_string(&response)?)?;
-                        }
-                        ClientMessage::RangeCount { min, max } => {
-                            let count = {
-                                let di = doc_index.read().await;
-                                di.range_count(min, max)
-                            };
-                            let response = ServerMessage::RangeCountResult { min, max, count };
-                            tx.send(serde_json::to_string(&response)?)?;
-                        }
+                        _ => {}
                     }
-                } else {
-                    warn!("Failed to parse message: {}", text);
                 }
             }
-            Ok(Message::Close(_)) => {
-                info!("Client closed connection: {}", connection_id);
-                break;
-            }
-            Err(e) => {
-                warn!("WebSocket error: {}", e);
-                break;
-            }
-            _ => {}
         }
-    }
+        Ok(())
+    }.await;
 
     // Cleanup on disconnect
     registry.unregister(connection_id).await;
@@ -222,11 +252,14 @@ async fn handle_connection(
         }
     }
 
-    if let Err(e) = storage.remove_connection(connection_id) {
-        error!("Failed to cleanup connection storage: {}", e);
-    }
+    let cleanup_result = storage.remove_connection(connection_id).map_err(|error| {
+        error!("Failed to cleanup connection storage: {}", error);
+        error
+    });
 
     info!("Connection closed: {}", connection_id);
+    message_result?;
+    cleanup_result?;
     Ok(())
 }
 
@@ -313,9 +346,8 @@ async fn handle_unsubscribe(
     let mut index = range_index.write().await;
     let desired = limit.unwrap_or(u32::MAX) as i64;
     if let Some(qid) = index.lookup_range_query_id(min_score as f64, desired, max_score as f64) {
+        storage.remove_query_for_connection(connection_id, qid)?;
         index.unsubscribe_connection(connection_id, qid);
-        // Cleanup LMDB entries for this (connection, query)
-        let _ = storage.remove_query_for_connection(connection_id, qid);
         if index.get_connections_for_query(qid).is_empty() {
             index.remove_query(qid);
         }

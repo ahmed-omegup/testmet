@@ -26,6 +26,7 @@ module FastEngineSmoke {
   method {:isolate_assertions} SequentialInsertLifecycle()
   {
     var engine := new Engine(2, 8);
+    assert engine.TableIndexConsistent();
     assert !engine.Contains(1);
     var first := engine.Change(1, false, 0, true, 10);
     assert engine.HasValue(1, 10);
@@ -33,18 +34,23 @@ module FastEngineSmoke {
     var second := engine.Change(2, false, 0, true, 20);
     assert engine.HasValue(2, 20);
     assert engine.TableValid() && engine.ranges.IndexesReady();
+    assert engine.TableIndexConsistent();
     assert PairsOf(engine.ranges.docs.Entries()) == {(10, 1), (20, 2)};
     assert engine.Contains(1) && engine.Contains(2);
+    var queryId, initial := engine.AddQuery(0, 100, 1);
+    assert queryId == 1 && engine.TableIndexConsistent();
+    assert queryId in EntryIdsOf(engine.ranges.queryIndex.Entries());
   }
 
   method {:isolate_assertions} OldMatchEvent(engine: Engine, id: int, unchangedScore: bool)
     requires engine.TableValid() && engine.ranges.IndexesReady()
+    requires engine.TableIndexConsistent()
     requires engine.ranges.docs.Entries() == [(10, id)]
-    requires engine.HasValue(id, 10)
     requires engine.ranges.queryIndex.Entries() == {IndexEntry(7, 0, 100, 2)}
     requires !unchangedScore ==> engine.ranges.UpdateReady(10, id, true)
     requires {engine, engine.keys, engine.values, engine.slots} *
-      (engine.ranges.docs.Repr + engine.ranges.queryIndex.Repr + engine.ranges.QueryObjects()) == {}
+      ({engine.ranges, engine.ranges.queries} + engine.ranges.docs.Repr +
+        engine.ranges.queryIndex.Repr + engine.ranges.QueryObjects()) == {}
     modifies engine`keys, engine`values, engine`slots, engine`documentCount,
       engine.keys, engine.values, engine.slots,
       engine.ranges.docs.Repr, engine.ranges.queryIndex.Repr, engine.ranges.QueryObjects()
@@ -71,13 +77,15 @@ module FastEngineSmoke {
 
   method {:isolate_assertions} InsertMatchEvent(engine: Engine, existingId: int, newId: int)
     requires engine.TableValid() && engine.ranges.IndexesReady()
+    requires engine.TableIndexConsistent()
     requires engine.ranges.docs.Entries() == [(10, existingId)]
-    requires !engine.Contains(newId)
+    requires newId != existingId
     requires forall pair: (int, int) :: pair in PairsOf(engine.ranges.docs.Entries()) ==> pair.1 != newId
     requires engine.ranges.queryIndex.Entries() ==
       {IndexEntry(7, 0, 100, 2), IndexEntry(8, 0, 100, 1)}
     requires {engine, engine.keys, engine.values, engine.slots} *
-      (engine.ranges.docs.Repr + engine.ranges.queryIndex.Repr + engine.ranges.QueryObjects()) == {}
+      ({engine.ranges, engine.ranges.queries} + engine.ranges.docs.Repr +
+        engine.ranges.queryIndex.Repr + engine.ranges.QueryObjects()) == {}
     modifies engine`keys, engine`values, engine`slots, engine`documentCount,
       engine.keys, engine.values, engine.slots,
       engine.ranges.docs.Repr, engine.ranges.queryIndex.Repr, engine.ranges.QueryObjects()
@@ -219,13 +227,14 @@ module FastEngineSmoke {
   method {:isolate_assertions} TwoChanges(engine: Engine, firstId: int, secondId: int, score: int)
     requires firstId != secondId
     requires engine.TableValid() && engine.ranges.IndexesReady()
-    requires !engine.Contains(firstId) && !engine.Contains(secondId)
+    requires engine.TableIndexConsistent()
     requires forall pair: (int, int) :: pair in PairsOf(engine.ranges.docs.Entries()) ==>
       pair.1 != firstId && pair.1 != secondId
     requires (score, firstId) !in PairsOf(engine.ranges.docs.Entries())
     requires (score, secondId) !in PairsOf(engine.ranges.docs.Entries())
     requires {engine, engine.keys, engine.values, engine.slots} *
-      (engine.ranges.docs.Repr + engine.ranges.queryIndex.Repr + engine.ranges.QueryObjects()) == {}
+      ({engine.ranges, engine.ranges.queries} + engine.ranges.docs.Repr +
+        engine.ranges.queryIndex.Repr + engine.ranges.QueryObjects()) == {}
     modifies engine`keys, engine`values, engine`slots, engine`documentCount,
       engine.keys, engine.values, engine.slots,
       engine.ranges.docs.Repr, engine.ranges.queryIndex.Repr, engine.ranges.QueryObjects()

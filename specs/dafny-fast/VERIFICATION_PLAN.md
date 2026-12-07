@@ -329,30 +329,63 @@ implementation is claimed. No percentage is inferred from verifier counts.
   composes construction, insertion, update, deletion and tombstone reuse.
   `ChangeCore` and synchronous `Change` verify under explicit table/index
   ownership, document membership, and removal-readiness preconditions.
-  Synchronous `Change` updates the table before the index and preserves
-  `Contains` for every unrelated ID, so a smoke proof composes two sequential
-  insertions without assuming the second ID absent after the first. It still
-  requires the caller to prove that ID is absent from the document index; no
-  global table/index equality invariant is established. The methods preserve
+  `TableIndexConsistent` equates table ID/score associations with the document
+  index pair set. Construction and `Seed` establish it; synchronous `Change`
+  requires and preserves it. A smoke composes two insertions, deriving the
+  second ID's document-index absence from the preceding transition. Synchronous
+  `AddQuery` derives selected-document table membership from this invariant and
+  the range-index sequence; its caller no longer supplies selected IDs as an
+  assumption. EngineSmoke passed with this lifecycle (1,335 verified, 0 errors).
+  External changes and deferred changes still need a mode-aware invariant and
+  composed callers; the current relation describes only the synchronous
+  in-memory path. The methods preserve
   table and structural index validity, ownership separation, the result's input
   fields, and the exact document pair-set update. Construction establishes the
   ownership and index state needed for initial additions. Synchronous
-  `AddQuery` verifies under explicit registry, ownership and selected-document
-  table-membership preconditions and preserves structural index readiness.
-  Registry growth initializes new slots to null to prove preservation of that
-  invariant.
+  `AddQuery` verifies under explicit registry, ownership and table/index
+  consistency preconditions and preserves structural index readiness. Registry
+  growth initializes new slots to null to prove preservation of that invariant.
   `BeginRetrieval` and `FinishRetrieval` verify under worker validity, with
   soundness, coverage, unique output IDs, and first-loaded-score selection for
   duplicate document IDs. An increasing sequence of batch positions proves
   that output preserves processing order while omitting unloaded entries.
   Smoke proofs cover empty, single-document, duplicate-loaded-document, and
   reordered/partially loaded retrieval.
-  The deferred callers verify under worker
+  `RetrievalWorker.RegisterAll` and `RegisterAndResolve` verify under worker
   validity and `RetrievalWorker.Footprint` separation from index and table
-  state (`RegisterAll`, `RegisterAndResolve`). Full top-k/event
+  state. Full top-k/event
   refinement and reachable-state establishment of all preconditions remain
-  unproved. `GrowStore` now proves
-  termination of cyclic probing, exact preservation of every key/value
+  unproved. `ConnectionProjection.dfy` now formalizes per-connection refcounts
+  as the number of subscribed query IDs in a document's old/new match sets and
+  classifies exactly one Added/Updated/Removed/NoEvent kind per connection.
+  A composed caller constructs an empty engine, creates a query through
+  `Engine.AddQuery`, inserts a matching document through `ChangeAndProject`,
+  and proves an `Added` event reaches its subscribed connection (139 verified,
+  0 errors). A separate caller composes a score-changing `Engine.Change` with
+  connection event classification (2 verified, 0 errors). Focused checks also
+  pass for public `Change` (279 verified), `AddQuery` (232 verified), and the
+  two-insert/query lifecycle (166 verified), all with 0 errors under the
+  one-CPU/1-GiB/one-core/20-second verification budget. Focused body checks
+  also pass for `ChangeDeferredCore` (285 verified) and its in-memory and
+  external wrappers (2 verified each), but no verified live caller yet
+  establishes every mode-specific precondition. The constructor exposes worker
+  validity and empty batches, but not the active-state flags or the full
+  worker-footprint separation needed by a caller; a focused live-caller
+  verification attempt exceeded the 1-GiB/120-second cap (exit 137). These
+  filtered successes do not imply full `EngineSmoke` verification; full
+  top-k/event refinement and
+  reachable-state establishment of all preconditions remain unproved. The
+  connection projection is not yet a refinement proof of Rust, LMDB,
+  PostgreSQL, or WebSocket execution. The PostgreSQL reader now buffers row
+  messages until their transaction commits; focused Rust tests were added, but
+  could not run because the build requires unavailable `protoc`. Replication
+  now propagates LMDB transition/refill-read failures, batches each
+  document/connection's association and refcount changes in one LMDB
+  transaction, and runs connection cleanup after message-handler or sender
+  failures. These Rust changes are also uncompiled pending `protoc`; they do
+  not provide transaction-wide rollback, crash-safe slot acknowledgement, or
+  PostgreSQL snapshot/WAL coordination. `GrowStore`
+  now proves termination of cyclic probing, exact preservation of every key/value
   association, count and table invariants across rehash. `Put` proves
   insertion or replacement, exact count change, preservation of other entries
   and the invariant, including when growth occurs. Both require `TableValid`;
@@ -624,9 +657,11 @@ implementation is claimed. No percentage is inferred from verifier counts.
   value fields from the result; the latest 360,098-step comparison reports zero
   match/query-content and retrieval-association mismatches. That single run took
   6.262s and allocated 1.664 GB; paired performance evidence is still needed.
-  `ChangeDeferredCore` remains unproved: its calls into worker `Register` and
-  `Resolve` need a verified nested modifies frame and validity preservation.
-  Deferred public methods and client wire delivery remain unproved/unimplemented.
+  At this checkpoint, `ChangeDeferredCore` and its worker `Register`/`Resolve`
+  calls were still unproved. Later focused checks reported in the current
+  deferred/event-routing status above verify the core and its public wrappers;
+  a live caller establishing all deferred preconditions and client wire
+  delivery remain unproved/unimplemented.
 - Probe-reachability, unique-key and valid-slot-state predicates and the
   conditional table-helper contracts above pass an enabled engine-class
   verification (516 verified, 0 errors). This does not verify methods marked

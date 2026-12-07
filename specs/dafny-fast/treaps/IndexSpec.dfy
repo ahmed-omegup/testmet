@@ -16,6 +16,57 @@ module FastIndexSpec {
     else [ids[0]] + TakeIds(ids[1..], limit - 1)
   }
 
+  lemma TakeIdsComeFromSequence(ids: seq<int>, limit: nat)
+    ensures forall id: int :: id in TakeIds(ids, limit) ==> id in ids
+    decreases |ids|
+  {
+    if limit > 0 && |ids| > 0 {
+      TakeIdsComeFromSequence(ids[1..], limit - 1);
+      assert TakeIds(ids, limit) == [ids[0]] + TakeIds(ids[1..], limit - 1);
+      forall id: int | id in TakeIds(ids, limit)
+        ensures id in ids
+      {
+        if id == ids[0] {
+          assert id in ids;
+        } else {
+          assert id in TakeIds(ids[1..], limit - 1);
+          assert id in ids[1..];
+          assert id in ids;
+        }
+      }
+    }
+  }
+
+  lemma RangeIdsComeFromEntries(entries: seq<(int, int)>, minScore: int, maxScore: int)
+    ensures forall id: int :: id in RangeIds(entries, minScore, maxScore) ==>
+      exists pair: (int, int) :: pair in entries && pair.1 == id &&
+        minScore <= pair.0 <= maxScore
+    decreases |entries|
+  {
+    if |entries| > 0 {
+      RangeIdsComeFromEntries(entries[1..], minScore, maxScore);
+      if minScore <= entries[0].0 <= maxScore {
+        assert RangeIds(entries, minScore, maxScore) ==
+          [entries[0].1] + RangeIds(entries[1..], minScore, maxScore);
+        forall id: int | id in RangeIds(entries, minScore, maxScore)
+          ensures exists pair: (int, int) :: pair in entries && pair.1 == id &&
+            minScore <= pair.0 <= maxScore
+        {
+          if id == entries[0].1 {
+            assert entries[0] in entries;
+          } else {
+            assert id in RangeIds(entries[1..], minScore, maxScore);
+            var pair: (int, int) :| pair in entries[1..] && pair.1 == id &&
+              minScore <= pair.0 <= maxScore;
+            assert pair in entries;
+          }
+        }
+      } else {
+        assert RangeIds(entries, minScore, maxScore) == RangeIds(entries[1..], minScore, maxScore);
+      }
+    }
+  }
+
   lemma TakeIdsLength(ids: seq<int>, limit: nat)
     ensures |TakeIds(ids, limit)| == (if limit < |ids| then limit else |ids|)
     decreases |ids|

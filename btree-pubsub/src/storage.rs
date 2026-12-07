@@ -130,8 +130,7 @@ impl SubscriptionStore {
         // Collect keys and states to remove first (cannot mutate while iterating)
         let mut keys: Vec<(Vec<u8>, i8)> = Vec::new();
         {
-            let rtxn = self.env.read_txn()?;
-            let iter = self.connection_documents.prefix_iter(&rtxn, &prefix)?;
+            let iter = self.connection_documents.prefix_iter(&wtxn, &prefix)?;
             for result in iter {
                 let (key, state) = result?;
                 keys.push((key.to_vec(), state));
@@ -153,7 +152,7 @@ impl SubscriptionStore {
                 let doc_key = Self::enc_doc_conn_key(doc_id, connection_id);
                 if let Some(count) = self.document_connections.get(&wtxn, &doc_key)? {
                     if count <= 1 {
-                        self.document_connections.delete(&mut wtxn, &doc_key).ok();
+                        self.document_connections.delete(&mut wtxn, &doc_key)?;
                     } else {
                         self.document_connections.put(&mut wtxn, &doc_key, &(count - 1))?;
                     }
@@ -172,20 +171,54 @@ impl SubscriptionStore {
         query_id: u32,
         doc_id: u32,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.apply_document_transitions(connection_id, doc_id, &[query_id], &[])
+    }
+
+    /// Apply all per-query association changes for one document/connection atomically.
+    pub fn apply_document_transitions(
+        &self,
+        connection_id: u64,
+        doc_id: u32,
+        added_queries: &[u32],
+        removed_queries: &[u32],
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let mut wtxn = self.env.write_txn()?;
 
-        // key -> 1 (exists)
-        let conn_key = Self::enc_conn_doc_key(connection_id, query_id, doc_id);
-        let old_state = self.connection_documents.get(&wtxn, &conn_key)?;
-        
-        // Insertion event: any -> 1
-        self.connection_documents.put(&mut wtxn, &conn_key, &(DocState::Exists as i8))?;
+        for query_id in added_queries {
+            let conn_key = Self::enc_conn_doc_key(connection_id, *query_id, doc_id);
+            let old_state = self.connection_documents.get(&wtxn, &conn_key)?;
 
-        // Update id:connection count if state changed from non-1 to 1
-        if old_state != Some(DocState::Exists as i8) {
-            let doc_key = Self::enc_doc_conn_key(doc_id, connection_id);
-            let count = self.document_connections.get(&wtxn, &doc_key)?.unwrap_or(0);
-            self.document_connections.put(&mut wtxn, &doc_key, &(count + 1))?;
+            self.connection_documents.put(&mut wtxn, &conn_key, &(DocState::Exists as i8))?;
+            if old_state != Some(DocState::Exists as i8) {
+                let doc_key = Self::enc_doc_conn_key(doc_id, connection_id);
+                let count = self.document_connections.get(&wtxn, &doc_key)?.unwrap_or(0);
+                self.document_connections.put(&mut wtxn, &doc_key, &(count + 1))?;
+            }
+        }
+
+        for query_id in removed_queries {
+            let conn_key = Self::enc_conn_doc_key(connection_id, *query_id, doc_id);
+            let old_state = self.connection_documents.get(&wtxn, &conn_key)?;
+
+            match old_state {
+                None => {
+                    self.connection_documents.put(&mut wtxn, &conn_key, &(DocState::Deleted as i8))?;
+                }
+                Some(state_val) => {
+                    self.connection_documents.delete(&mut wtxn, &conn_key)?;
+
+                    if state_val == DocState::Exists as i8 {
+                        let doc_key = Self::enc_doc_conn_key(doc_id, connection_id);
+                        if let Some(count) = self.document_connections.get(&wtxn, &doc_key)? {
+                            if count <= 1 {
+                                self.document_connections.delete(&mut wtxn, &doc_key)?;
+                            } else {
+                                self.document_connections.put(&mut wtxn, &doc_key, &(count - 1))?;
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         wtxn.commit()?;
@@ -199,36 +232,7 @@ impl SubscriptionStore {
         query_id: u32,
         doc_id: u32,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let mut wtxn = self.env.write_txn()?;
-
-        let conn_key = Self::enc_conn_doc_key(connection_id, query_id, doc_id);
-        let old_state = self.connection_documents.get(&wtxn, &conn_key)?;
-
-        match old_state {
-            None => {
-                // No existing key: create with -1
-                self.connection_documents.put(&mut wtxn, &conn_key, &(DocState::Deleted as i8))?;
-            }
-            Some(state_val) => {
-                // Existing key: delete it
-                self.connection_documents.delete(&mut wtxn, &conn_key)?;
-                
-                // Update count if it was in Exists state
-                if state_val == DocState::Exists as i8 {
-                    let doc_key = Self::enc_doc_conn_key(doc_id, connection_id);
-                    if let Some(count) = self.document_connections.get(&wtxn, &doc_key)? {
-                        if count <= 1 {
-                            self.document_connections.delete(&mut wtxn, &doc_key)?;
-                        } else {
-                            self.document_connections.put(&mut wtxn, &doc_key, &(count - 1))?;
-                        }
-                    }
-                }
-            }
-        }
-
-        wtxn.commit()?;
-        Ok(())
+        self.apply_document_transitions(connection_id, doc_id, &[], &[query_id])
     }
 
     /// Apply DB query result for a document
@@ -354,8 +358,7 @@ impl SubscriptionStore {
         // Collect keys to remove
         let mut keys_to_remove: Vec<Vec<u8>> = Vec::new();
         {
-            let rtxn = self.env.read_txn()?;
-            let iter = self.connection_documents.prefix_iter(&rtxn, &prefix)?;
+            let iter = self.connection_documents.prefix_iter(&wtxn, &prefix)?;
             for result in iter {
                 let (key, _) = result?;
                 keys_to_remove.push(key.to_vec());
@@ -373,7 +376,7 @@ impl SubscriptionStore {
                         let doc_key = Self::enc_doc_conn_key(doc_id, connection_id);
                         if let Some(count) = self.document_connections.get(&wtxn, &doc_key)? {
                             if count <= 1 {
-                                self.document_connections.delete(&mut wtxn, &doc_key).ok();
+                                self.document_connections.delete(&mut wtxn, &doc_key)?;
                             } else {
                                 self.document_connections.put(&mut wtxn, &doc_key, &(count - 1))?;
                             }

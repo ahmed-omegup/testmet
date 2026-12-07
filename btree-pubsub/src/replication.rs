@@ -1,14 +1,16 @@
-use tokio_postgres::{Client, NoTls};
+use crate::btree_index::RangeQueryIndex;
+use crate::connection_registry::{ConnectionRegistry, Notification, DocState};
+use crate::doc_index::DocIndex;
+use crate::retrieval_job::RetrievalJobIndex;
+use crate::storage::SubscriptionStore;
+use std::collections::{HashMap, HashSet};
+use prost::Message;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use tracing::{info, error, warn};
-use crate::btree_index::RangeQueryIndex;
-use crate::storage::SubscriptionStore;
-use crate::connection_registry::{ConnectionRegistry, Notification, DocState};
-use crate::retrieval_job::RetrievalJobIndex;
-use crate::doc_index::DocIndex;
-use std::collections::HashSet;
-use prost::Message;
+use tokio_postgres::{Client, NoTls};
+use tracing::{error, info};
+
+type ReplicationResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
 mod decoderbufs {
     include!(concat!(env!("OUT_DIR"), "/decoderbufs.rs"));
@@ -79,16 +81,28 @@ async fn consume_changes(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     info!("Starting to consume logical replication stream...");
     let query = "SELECT lsn, xid, data FROM pg_logical_slot_get_binary_changes('btree_pubsub_slot', NULL, NULL)";
+    let mut transactions = ReplicationTransactions::default();
     loop {
         match client.query(query, &[]).await {
             Ok(rows) => {
                 if rows.len() > 0 { info!("Received {} replication messages", rows.len()); }
                 for row in rows {
-                    if let Ok(data) = row.try_get::<_, Vec<u8>>(2) {
-                        process_decoderbufs_message(&data, &range_index, &storage, &registry, &retrieval_jobs, &doc_index).await;
+                    let data: Vec<u8> = row.try_get(2)?;
+                    if let Some(changes) = transactions.push(&data)? {
+                        for change in changes {
+                            process_decoderbufs_message(
+                                &change,
+                                &range_index,
+                                &storage,
+                                &registry,
+                                &retrieval_jobs,
+                                &doc_index,
+                            )
+                            .await?;
+                        }
                     }
                 }
-                // Chain retrieval job rotation: promote registration batch only if it has entries
+                // Preserve polling-cycle retrieval rotation after committed changes are applied.
                 retrieval_jobs.promote_if_needed().await;
             }
             Err(e) => {
@@ -99,35 +113,80 @@ async fn consume_changes(
     }
 }
 
+#[derive(Default)]
+struct ReplicationTransactions {
+    pending: HashMap<u32, Vec<decoderbufs::RowMessage>>,
+}
+
+impl ReplicationTransactions {
+    fn push(
+        &mut self,
+        data: &[u8],
+    ) -> Result<Option<Vec<decoderbufs::RowMessage>>, Box<dyn std::error::Error + Send + Sync>> {
+        let message = decoderbufs::RowMessage::decode(data)?;
+        let transaction_id = message.transaction_id.ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "logical replication message is missing its transaction ID",
+            )
+        })?;
+
+        match message.op() {
+            decoderbufs::Op::Begin => {
+                if self.pending.contains_key(&transaction_id) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("duplicate BEGIN for transaction {transaction_id}"),
+                    )
+                    .into());
+                }
+                self.pending.insert(transaction_id, Vec::new());
+                Ok(None)
+            }
+            decoderbufs::Op::Commit => {
+                self.pending.remove(&transaction_id).map(Some).ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("COMMIT without BEGIN for transaction {transaction_id}"),
+                    )
+                    .into()
+                })
+            }
+            decoderbufs::Op::Insert | decoderbufs::Op::Update | decoderbufs::Op::Delete => {
+                let Some(changes) = self.pending.get_mut(&transaction_id) else {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("row change outside transaction {transaction_id}"),
+                    )
+                    .into());
+                };
+                changes.push(message);
+                Ok(None)
+            }
+            op => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("unsupported logical replication operation: {op:?}"),
+            )
+            .into()),
+        }
+    }
+}
+
 async fn process_decoderbufs_message(
-    data: &[u8],
+    row_msg: &decoderbufs::RowMessage,
     range_index: &Arc<RwLock<RangeQueryIndex>>,
     storage: &Arc<SubscriptionStore>,
     registry: &Arc<ConnectionRegistry>,
     retrieval_jobs: &Arc<RetrievalJobIndex>,
     doc_index: &Arc<RwLock<DocIndex>>,
-) {
-    if data.is_empty() {
-        return;
-    }
-
-    // Decode protobuf message
-    let row_msg = match decoderbufs::RowMessage::decode(data) {
-        Ok(msg) => msg,
-        Err(e) => {
-            error!("Failed to decode protobuf message: {}", e);
-            return;
-        }
-    };
-
-    // Check operation type
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let op = row_msg.op();
     
     match op {
         decoderbufs::Op::Insert => {
             if let Some((id, score_opt, ts_opt)) = extract_id_score_ts(&row_msg.new_tuple) {
                 if let Some(score) = score_opt {
-                    handle_insert(id, score, ts_opt.unwrap_or(0), range_index, storage, registry, retrieval_jobs, doc_index).await;
+                    handle_insert(id, score, ts_opt.unwrap_or(0), range_index, storage, registry, retrieval_jobs, doc_index).await?;
                 }
             }
         }
@@ -138,10 +197,10 @@ async fn process_decoderbufs_message(
                 (Some((id_new, new_score_opt, new_ts_opt)), Some((_id_old, old_score_opt, _))) => {
                     match (new_score_opt, new_ts_opt) {
                         (Some(new_score), ts_opt) => {
-                            handle_update(id_new, old_score_opt, new_score, ts_opt, range_index, storage, registry, retrieval_jobs, doc_index).await;
+                            handle_update(id_new, old_score_opt, new_score, ts_opt, range_index, storage, registry, retrieval_jobs, doc_index).await?;
                         }
                         (None, Some(ts)) => {
-                            timestamp_only_update(id_new, ts, range_index, registry).await;
+                            timestamp_only_update(id_new, ts, range_index, registry).await?;
                         }
                         _ => {}
                     }
@@ -149,10 +208,10 @@ async fn process_decoderbufs_message(
                 (Some((id, new_score_opt, new_ts_opt)), None) => {
                     match (new_score_opt, new_ts_opt) {
                         (Some(new_score), ts_opt) => {
-                            handle_update(id, None, new_score, ts_opt, range_index, storage, registry, retrieval_jobs, doc_index).await;
+                            handle_update(id, None, new_score, ts_opt, range_index, storage, registry, retrieval_jobs, doc_index).await?;
                         }
                         (None, Some(ts)) => {
-                            timestamp_only_update(id, ts, range_index, registry).await;
+                            timestamp_only_update(id, ts, range_index, registry).await?;
                         }
                         _ => {}
                     }
@@ -163,21 +222,30 @@ async fn process_decoderbufs_message(
         decoderbufs::Op::Delete => {
             if let Some((id, old_score_opt, _)) = extract_id_score_ts(&row_msg.old_tuple) {
                 if let Some(old_score) = old_score_opt {
-                    handle_delete(id, old_score, range_index, storage, registry, retrieval_jobs, doc_index).await;
+                    handle_delete(id, old_score, range_index, storage, registry, retrieval_jobs, doc_index).await?;
                 } else if let Some(id2) = extract_id(&row_msg.old_tuple) {
-                    handle_delete_no_value(id2, range_index, storage, registry, retrieval_jobs, doc_index).await;
+                    handle_delete_no_value(id2, range_index, storage, registry, retrieval_jobs, doc_index).await?;
                 }
             } else if let Some(id) = extract_id(&row_msg.old_tuple) {
-                handle_delete_no_value(id, range_index, storage, registry, retrieval_jobs, doc_index).await;
+                handle_delete_no_value(id, range_index, storage, registry, retrieval_jobs, doc_index).await?;
             }
         }
         decoderbufs::Op::Begin | decoderbufs::Op::Commit => {
-            // Transaction markers - ignore
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "transaction marker reached row-change processing before commit",
+            )
+            .into());
         }
         _ => {
-            warn!("Unknown operation type: {:?}", op);
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("unsupported committed row operation: {op:?}"),
+            )
+            .into());
         }
     }
+    Ok(())
 }
 
 fn extract_id_score_ts(tuple: &[decoderbufs::DatumMessage]) -> Option<(u32, Option<i32>, Option<i32>)> {
@@ -241,13 +309,14 @@ async fn handle_insert(
     registry: &Arc<ConnectionRegistry>,
     retrieval_jobs: &Arc<RetrievalJobIndex>,
     doc_index: &Arc<RwLock<DocIndex>>,
-) {
+) -> ReplicationResult {
     // Compute added queries and update LMDB per (conn,query) while notifying per-connection
     use std::collections::{HashMap, HashSet};
     let added_queries = {
         let mut index = range_index.write().await;
         index.get_queries_for_change(id, None, score as f64, 1).added_to
     };
+    let mut notified_connections = HashSet::new();
     if !added_queries.is_empty() {
         // Build per-connection list of added queries
         let mut per_conn_added: HashMap<u64, Vec<u32>> = HashMap::new();
@@ -261,11 +330,10 @@ async fn handle_insert(
         }
         // For each connection: add all (conn,qid,doc) and send a single Added
         for (conn_id, qids) in per_conn_added.iter() {
-            for qid in qids.iter() {
-                let _ = storage.add_document_to_connection(*conn_id, *qid, id);
-            }
+            storage.apply_document_transitions(*conn_id, id, qids, &[])?;
             let notification = Notification::Added { id, new: DocState { score: Some(score), timestamp: Some(timestamp) } };
             registry.notify(*conn_id, notification).await;
+            notified_connections.insert(*conn_id);
         }
     }
 
@@ -274,16 +342,22 @@ async fn handle_insert(
         let mut di = doc_index.write().await;
         di.insert(id, score);
     }
-    let waiting_queries = retrieval_jobs.document_arrived(id).await;
+    let waiting_queries: HashSet<u32> = retrieval_jobs.document_arrived(id).await.into_iter().collect();
     if !waiting_queries.is_empty() {
         let index = range_index.read().await;
         for qid in &waiting_queries {
             for conn in index.get_connections_for_query(*qid) {
-                let notification = Notification::Added { id, new: DocState { score: Some(score), timestamp: Some(timestamp) } };
-                registry.notify(conn, notification).await;
+                if notified_connections.insert(conn) {
+                    let notification = Notification::Added {
+                        id,
+                        new: DocState { score: Some(score), timestamp: Some(timestamp) },
+                    };
+                    registry.notify(conn, notification).await;
+                }
             }
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -295,6 +369,38 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use tokio::time::{timeout, Duration};
+
+    fn encoded_message(op: decoderbufs::Op, transaction_id: u32) -> Vec<u8> {
+        decoderbufs::RowMessage {
+            transaction_id: Some(transaction_id),
+            op: Some(op as i32),
+            ..Default::default()
+        }
+        .encode_to_vec()
+    }
+
+    #[test]
+    fn replication_transactions_release_changes_only_on_commit() {
+        let mut transactions = ReplicationTransactions::default();
+        let begin = encoded_message(decoderbufs::Op::Begin, 7);
+        let insert = encoded_message(decoderbufs::Op::Insert, 7);
+        let commit = encoded_message(decoderbufs::Op::Commit, 7);
+
+        assert!(transactions.push(&begin).unwrap().is_none());
+        assert!(transactions.push(&insert).unwrap().is_none());
+
+        let committed = transactions.push(&commit).unwrap().unwrap();
+        assert_eq!(committed.len(), 1);
+        assert_eq!(committed[0].op(), decoderbufs::Op::Insert);
+    }
+
+    #[test]
+    fn replication_transactions_reject_changes_without_begin() {
+        let mut transactions = ReplicationTransactions::default();
+        let insert = encoded_message(decoderbufs::Op::Insert, 9);
+
+        assert!(transactions.push(&insert).is_err());
+    }
 
     #[tokio::test]
     async fn change_event_insert_update_delete() {
@@ -319,11 +425,11 @@ mod tests {
             qid
         };
 
-        // Rotate retrieval jobs after registering unrelated wait so processing batch non-empty
-        retrieval_jobs.register(999u32, qid).await;
+        // A matching insertion should notify this connection once even when a retrieval job also waits for it.
+        retrieval_jobs.register(1u32, qid).await;
         retrieval_jobs.rotate().await;
 
-        handle_insert(1u32, 50, 0, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await;
+        handle_insert(1u32, 50, 0, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await.unwrap();
         {
             let idx = range_index.read().await;
             let tracked = idx.get_tracked_queries_for_document(1u32);
@@ -333,14 +439,15 @@ mod tests {
         if let Notification::Added { id, .. } = first {
             assert_eq!(id, 1u32);
         } else { panic!("Expected Added"); }
+        assert!(rx.try_recv().is_err(), "matching query and retrieval job must not duplicate Added");
 
-        handle_update(1u32, Some(50), 500, None, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await;
+        handle_update(1u32, Some(50), 500, None, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await.unwrap();
         let second = timeout(Duration::from_millis(500), rx.recv()).await.expect("update timeout").expect("channel closed");
         if let Notification::Removed { id, .. } = second {
             assert_eq!(id, 1u32);
         } else { panic!("Expected Removed"); }
 
-        handle_delete(1u32, 500, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await;
+        handle_delete(1u32, 500, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await.unwrap();
         // No further notification expected here since the doc was already removed
         let idx = range_index.read().await;
         let tracked = idx.get_tracked_queries_for_document(1u32);
@@ -374,7 +481,7 @@ mod tests {
         };
 
         // Insert doc within overlap => Added once
-        handle_insert(500u32, 60, 0, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await;
+        handle_insert(500u32, 60, 0, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await.unwrap();
         let n1 = timeout(Duration::from_millis(500), rx.recv()).await.expect("added timeout").expect("channel closed");
         match n1 { Notification::Added { id, .. } => assert_eq!(id, 500), _ => panic!("Expected Added") }
         // Ensure LMDB has both (conn,q,doc) entries reflected
@@ -382,34 +489,42 @@ mod tests {
         let docs_q2 = store.get_documents_for_query(conn_id, q2).unwrap();
         assert!(docs_q1.contains(&500));
         assert!(docs_q2.contains(&500));
+        assert_eq!(store.get_connections_for_document(500).unwrap(), vec![conn_id]);
 
         // Move but still inside both => Updated
-        handle_update(500u32, Some(60), 75, None, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await;
+        handle_update(500u32, Some(60), 75, None, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await.unwrap();
         let n2 = timeout(Duration::from_millis(500), rx.recv()).await.expect("updated timeout").expect("channel closed");
         match n2 { Notification::Updated { id, .. } => assert_eq!(id, 500), _ => panic!("Expected Updated") }
 
         // Move to match only q1 => Updated (count remains > 0)
-        handle_update(500u32, Some(75), 45, None, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await;
+        handle_update(500u32, Some(75), 45, None, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await.unwrap();
         let n3 = timeout(Duration::from_millis(500), rx.recv()).await.expect("updated timeout 2").expect("channel closed");
         match n3 { Notification::Updated { id, .. } => assert_eq!(id, 500), _ => panic!("Expected Updated") }
         let docs_q1_after = store.get_documents_for_query(conn_id, q1).unwrap();
         let docs_q2_after = store.get_documents_for_query(conn_id, q2).unwrap();
         assert!(docs_q1_after.contains(&500));
         assert!(!docs_q2_after.contains(&500));
+        assert_eq!(store.get_connections_for_document(500).unwrap(), vec![conn_id]);
 
         // Move out of all => Removed
-        handle_update(500u32, Some(45), 10, None, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await;
+        handle_update(500u32, Some(45), 10, None, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await.unwrap();
         let n4 = timeout(Duration::from_millis(500), rx.recv()).await.expect("removed timeout").expect("channel closed");
         match n4 { Notification::Removed { id, .. } => assert_eq!(id, 500), _ => panic!("Expected Removed") }
         let docs_q1_none = store.get_documents_for_query(conn_id, q1).unwrap();
         let docs_q2_none = store.get_documents_for_query(conn_id, q2).unwrap();
         assert!(!docs_q1_none.contains(&500));
         assert!(!docs_q2_none.contains(&500));
+        assert!(store.get_connections_for_document(500).unwrap().is_empty());
 
         // Move back into overlap => Added
-        handle_update(500u32, Some(10), 55, None, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await;
+        handle_update(500u32, Some(10), 55, None, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await.unwrap();
         let n5 = timeout(Duration::from_millis(500), rx.recv()).await.expect("added timeout 2").expect("channel closed");
         match n5 { Notification::Added { id, .. } => assert_eq!(id, 500), _ => panic!("Expected Added") }
+
+        handle_delete(500u32, 55, &range_index, &store, &registry, &retrieval_jobs, &doc_index).await.unwrap();
+        let n6 = timeout(Duration::from_millis(500), rx.recv()).await.expect("removed timeout").expect("channel closed");
+        match n6 { Notification::Removed { id, .. } => assert_eq!(id, 500), _ => panic!("Expected Removed") }
+        assert!(rx.try_recv().is_err(), "a connection receives one removal despite overlapping queries");
     }
 }
 
@@ -423,7 +538,7 @@ async fn handle_update(
     registry: &Arc<ConnectionRegistry>,
     _retrieval_jobs: &Arc<RetrievalJobIndex>,
     doc_index: &Arc<RwLock<DocIndex>>,
-) {
+) -> ReplicationResult {
     // Compute before/after queries and perform per-(conn,query) LMDB updates.
     use std::collections::{HashMap, HashSet};
     let (before_queries, added_queries, removed_queries) = {
@@ -468,8 +583,7 @@ async fn handle_update(
         let mut removed_qs: Vec<u32> = before_set.difference(&after_set).cloned().collect();
 
         // Apply LMDB transitions
-        for q in &added_qs { let _ = storage.add_document_to_connection(conn, *q, id); }
-        for q in &removed_qs { let _ = storage.handle_deletion(conn, *q, id); }
+        storage.apply_document_transitions(conn, id, &added_qs, &removed_qs)?;
 
         let before_count = before_set.len();
         let after_count = after_set.len();
@@ -500,7 +614,10 @@ async fn handle_update(
     }
 
     // Run refills now that doc_index reflects the new score
-    for (conn, q) in refill_list { refill_deficit(conn, q, range_index, storage, doc_index, registry).await; }
+    for (conn, q) in refill_list {
+        refill_deficit(conn, q, range_index, storage, doc_index, registry).await?;
+    }
+    Ok(())
 }
 
 /// Refill a (connection, query) pair up to its configured num_docs using DocIndex as source.
@@ -511,26 +628,24 @@ async fn refill_deficit(
     storage: &Arc<SubscriptionStore>,
     doc_index: &Arc<RwLock<DocIndex>>,
     registry: &Arc<ConnectionRegistry>,
-) {
+) -> ReplicationResult {
     // Fetch query definition
     let (min_f, max_f, limit_i64) = {
         let idx = range_index.read().await;
         if let Some(q) = idx.get_query(query_id) {
             (q.min_value, q.max_value, q.num_docs)
         } else {
-            return;
+            return Ok(());
         }
     };
-    if limit_i64 >= i64::MAX / 2 { return; } // treat "infinite" as no refill needed
-    if limit_i64 <= 0 { return; }
+    if limit_i64 >= i64::MAX / 2 { return Ok(()); } // treat "infinite" as no refill needed
+    if limit_i64 <= 0 { return Ok(()); }
     let limit = limit_i64 as usize;
 
     // Current docs for this (conn, query)
-    let current = match storage.get_documents_for_query(connection_id, query_id) {
-        Ok(v) => v,
-        Err(_) => Vec::new(),
-    };
-    if current.len() >= limit { return; }
+    let current = storage.get_documents_for_query(connection_id, query_id)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error.to_string()))?;
+    if current.len() >= limit { return Ok(()); }
     let deficit = limit - current.len();
 
     // Build skip set
@@ -546,10 +661,11 @@ async fn refill_deficit(
     };
 
     for (doc_id, score) in candidates {
-        let _ = storage.add_document_to_connection(connection_id, query_id, doc_id);
+        storage.add_document_to_connection(connection_id, query_id, doc_id)?;
         let notification = Notification::Added { id: doc_id, new: DocState { score: Some(score), timestamp: None } };
         registry.notify(connection_id, notification).await;
     }
+    Ok(())
 }
 
 async fn handle_delete(
@@ -560,24 +676,36 @@ async fn handle_delete(
     registry: &Arc<ConnectionRegistry>,
     _retrieval_jobs: &Arc<RetrievalJobIndex>,
     doc_index: &Arc<RwLock<DocIndex>>,
-) {
+) -> ReplicationResult {
     // Remove from index and notify 'Removed' per connection
     let query_ids = {
         let mut index = range_index.write().await;
         index.remove_document(id, old_score as f64, 1)
     };
-    for qid in &query_ids {
-        let conns = { let index = range_index.read().await; index.get_connections_for_query(*qid) };
-        for conn_id in conns {
-            let _ = storage.handle_deletion(conn_id, *qid, id);
-            let notification = Notification::Removed { id, old: DocState { score: Some(old_score), timestamp: None } };
-            registry.notify(conn_id, notification).await;
-            refill_deficit(conn_id, *qid, range_index, storage, doc_index, registry).await;
+    let mut connections: HashMap<u64, Vec<u32>> = HashMap::new();
+    {
+        let index = range_index.read().await;
+        for qid in &query_ids {
+            for conn_id in index.get_connections_for_query(*qid) {
+                connections.entry(conn_id).or_default().push(*qid);
+            }
         }
     }
     {
-        let mut di = doc_index.write().await; di.delete(id, old_score);
+        let mut di = doc_index.write().await;
+        di.delete(id, old_score);
     }
+    for (conn_id, qids) in &connections {
+        storage.apply_document_transitions(*conn_id, id, &[], qids)?;
+    }
+    for (conn_id, qids) in connections {
+        let notification = Notification::Removed { id, old: DocState { score: Some(old_score), timestamp: None } };
+        registry.notify(conn_id, notification).await;
+        for qid in qids {
+            refill_deficit(conn_id, qid, range_index, storage, doc_index, registry).await?;
+        }
+    }
+    Ok(())
 }
 
 async fn handle_delete_no_value(
@@ -587,23 +715,35 @@ async fn handle_delete_no_value(
     registry: &Arc<ConnectionRegistry>,
     _retrieval_jobs: &Arc<RetrievalJobIndex>,
     doc_index: &Arc<RwLock<DocIndex>>,
-) {
+) -> ReplicationResult {
     let query_ids = {
         let index = range_index.read().await;
         index.get_tracked_queries_for_document(id)
     };
-    for qid in &query_ids {
-        let conns = { let index = range_index.read().await; index.get_connections_for_query(*qid) };
-        for conn_id in conns {
-            let _ = storage.handle_deletion(conn_id, *qid, id);
-            let notification = Notification::Removed { id, old: DocState { score: None, timestamp: None } };
-            registry.notify(conn_id, notification).await;
-            refill_deficit(conn_id, *qid, range_index, storage, doc_index, registry).await;
+    let mut connections: HashMap<u64, Vec<u32>> = HashMap::new();
+    {
+        let index = range_index.read().await;
+        for qid in &query_ids {
+            for conn_id in index.get_connections_for_query(*qid) {
+                connections.entry(conn_id).or_default().push(*qid);
+            }
         }
     }
     {
-        let mut di = doc_index.write().await; di.delete(id, 0);
+        let mut di = doc_index.write().await;
+        di.delete(id, 0);
     }
+    for (conn_id, qids) in &connections {
+        storage.apply_document_transitions(*conn_id, id, &[], qids)?;
+    }
+    for (conn_id, qids) in connections {
+        let notification = Notification::Removed { id, old: DocState { score: None, timestamp: None } };
+        registry.notify(conn_id, notification).await;
+        for qid in qids {
+            refill_deficit(conn_id, qid, range_index, storage, doc_index, registry).await?;
+        }
+    }
+    Ok(())
 }
 
 async fn timestamp_only_update(
@@ -611,20 +751,24 @@ async fn timestamp_only_update(
     timestamp: i32,
     range_index: &Arc<RwLock<RangeQueryIndex>>,
     registry: &Arc<ConnectionRegistry>,
-) {
+) -> ReplicationResult {
     let query_ids = {
         let index = range_index.read().await;
         index.get_tracked_queries_for_document(id)
     };
-    for query_id in query_ids {
-        let conns = { let index = range_index.read().await; index.get_connections_for_query(query_id) };
-        for conn_id in conns {
-            let notification = Notification::Updated {
-                id,
-                old: DocState { score: None, timestamp: None },
-                new: DocState { score: None, timestamp: Some(timestamp) },
-            };
-            registry.notify(conn_id, notification).await;
-        }
+    let connections: HashSet<u64> = {
+        let index = range_index.read().await;
+        query_ids.iter()
+            .flat_map(|query_id| index.get_connections_for_query(*query_id))
+            .collect()
+    };
+    for conn_id in connections {
+        let notification = Notification::Updated {
+            id,
+            old: DocState { score: None, timestamp: None },
+            new: DocState { score: None, timestamp: Some(timestamp) },
+        };
+        registry.notify(conn_id, notification).await;
     }
+    Ok(())
 }

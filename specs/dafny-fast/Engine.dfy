@@ -94,6 +94,7 @@ module FastEngine {
       ensures this.ranges.IndexesReady()
       ensures this.ranges.docs.Entries() == []
       ensures this.ranges.queryIndex.Entries() == {} && this.ranges.RegistryValid()
+      ensures this.TableIndexConsistent()
       ensures this.ranges.nextId == 1
       ensures this.ranges.nextId !in EntryIdsOf(this.ranges.queryIndex.Entries())
       ensures this.ranges.QueryObjects() == {}
@@ -104,7 +105,8 @@ module FastEngine {
       ensures fresh(this.retrievalWorker) && fresh(this.retrievalWorker.pending) &&
         fresh(this.retrievalWorker.processing)
       ensures {this, this.keys, this.values, this.slots} *
-        (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+        ({this.ranges, this.ranges.queries} + this.ranges.docs.Repr +
+          this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
       ensures {this, this.keys, this.values, this.slots} *
         ({this.ranges, this.ranges.queries} + this.ranges.queryIndex.Repr) == {}
     {
@@ -199,6 +201,33 @@ module FastEngine {
     {
       exists position: nat :: position < this.slots.Length &&
         this.slots[position] == 1 && this.keys[position] == id && this.values[position] == score
+    }
+
+    ghost predicate TableIndexConsistent()
+      reads this, this.keys, this.values, this.slots, this.ranges, this.ranges.docs,
+        this.ranges.docs.Repr
+    {
+      forall id: int, score: int ::
+        this.HasValue(id, score) <==> (score, id) in PairsOf(this.ranges.docs.Entries())
+    }
+
+    lemma TableIndexConsistentExcludesAbsentId(id: int)
+      requires this.TableValid()
+      requires this.TableIndexConsistent()
+      requires forall pair: (int, int) :: pair in PairsOf(this.ranges.docs.Entries()) ==> pair.1 != id
+      ensures !this.Contains(id)
+    {
+      forall score: int
+        ensures !this.HasValue(id, score)
+      {
+        assert (score, id) !in PairsOf(this.ranges.docs.Entries());
+      }
+      if this.Contains(id) {
+        var position: nat :| position < this.slots.Length &&
+          this.slots[position] == 1 && this.keys[position] == id;
+        assert this.HasValue(id, this.values[position]);
+        assert false;
+      }
     }
 
     ghost predicate TableValid()
@@ -558,12 +587,16 @@ module FastEngine {
     method Seed(id: int, score: int)
       requires this.TableValid()
       requires this.ranges.docs.Valid()
+      requires this.TableIndexConsistent()
+      requires !this.Contains(id)
+      requires forall pair: (int, int) :: pair in PairsOf(this.ranges.docs.Entries()) ==> pair.1 != id
       requires this !in this.ranges.docs.Repr && this.ranges !in this.ranges.docs.Repr
       requires this.keys !in this.ranges.docs.Repr && this.values !in this.ranges.docs.Repr &&
         this.slots !in this.ranges.docs.Repr
       modifies this, this.keys, this.values, this.slots, this.ranges.docs.Repr
       ensures this.TableValid() && this.HasValue(id, score)
       ensures this.ranges.docs.Valid()
+      ensures this.TableIndexConsistent()
       ensures PairsOf(this.ranges.docs.Entries()) ==
         PairsOf(old(this.ranges.docs.Entries())) + {(score, id)}
     {
@@ -587,25 +620,54 @@ module FastEngine {
 
     method {:isolate_assertions} AddQuery(minScore: int, maxScore: int, limit: nat) returns (id: nat, retrievals: seq<Retrieval>)
       requires this.TableValid()
+      requires this.TableIndexConsistent()
       requires this.ranges.RegistryValid() && this.ranges.docs.Valid() && this.ranges.queryIndex.Valid()
       requires this.ranges.nextId !in EntryIdsOf(this.ranges.queryIndex.Entries())
       requires this.ranges !in this.ranges.docs.Repr && this.ranges !in this.ranges.queryIndex.Repr
       requires this.ranges.queries !in this.ranges.docs.Repr && this.ranges.queries !in this.ranges.queryIndex.Repr
       requires this.ranges.docs.Repr * this.ranges.queryIndex.Repr == {}
       requires {this, this.keys, this.values, this.slots} *
-        ({this.ranges, this.ranges.queries} + this.ranges.queryIndex.Repr) == {}
-      requires forall doc: int ::
-        doc in TakeIds(RangeIds(this.ranges.docs.Entries(), minScore, maxScore), limit) ==> this.Contains(doc)
+        ({this.ranges, this.ranges.queries} + this.ranges.docs.Repr +
+          this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
       modifies this.ranges, this.ranges.queries, this.ranges.queryIndex.Repr
       ensures this.TableValid()
+      ensures this.TableIndexConsistent()
+      ensures {this, this.keys, this.values, this.slots} *
+        ({this.ranges, this.ranges.queries} + this.ranges.docs.Repr +
+          this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
       ensures old(this.ranges.IndexesReady()) ==> this.ranges.IndexesReady()
       ensures id == old(this.ranges.nextId)
+      ensures this.ranges.docs.Entries() == old(this.ranges.docs.Entries())
+      ensures fresh(this.ranges.queryIndex.Repr - old(this.ranges.queryIndex.Repr))
+      ensures forall query: QueryInfo ::
+        query in this.ranges.QueryObjects() ==>
+          query in old(this.ranges.QueryObjects()) || fresh(query)
+      ensures this.ranges.queryIndex.Entries() ==
+        old(this.ranges.queryIndex.Entries()) +
+          {IndexEntry(id, minScore, maxScore,
+            EntriesBeforeRank(old(this.ranges.docs.Entries()), minScore, false, 0) + limit)}
+      ensures id in EntryIdsOf(this.ranges.queryIndex.Entries())
       ensures |retrievals| == |TakeIds(RangeIds(old(this.ranges.docs.Entries()), minScore, maxScore), limit)|
       ensures forall i: nat :: i < |retrievals| ==>
         retrievals[i].queryId == id &&
         retrievals[i].docId == TakeIds(RangeIds(old(this.ranges.docs.Entries()), minScore, maxScore), limit)[i] &&
         this.HasValue(retrievals[i].docId, retrievals[i].score)
     {
+      RangeIdsComeFromEntries(this.ranges.docs.Entries(), minScore, maxScore);
+      TakeIdsComeFromSequence(RangeIds(this.ranges.docs.Entries(), minScore, maxScore), limit);
+      forall doc: int |
+        doc in TakeIds(RangeIds(this.ranges.docs.Entries(), minScore, maxScore), limit)
+        ensures this.Contains(doc)
+      {
+        assert doc in RangeIds(this.ranges.docs.Entries(), minScore, maxScore);
+        var pair: (int, int) :| pair in this.ranges.docs.Entries() && pair.1 == doc &&
+          minScore <= pair.0 <= maxScore;
+        assert (pair.0, doc) in PairsOf(this.ranges.docs.Entries());
+        assert this.HasValue(doc, pair.0);
+        var position: nat :| position < this.slots.Length && this.slots[position] == 1 &&
+          this.keys[position] == doc && this.values[position] == pair.0;
+        assert this.Contains(doc);
+      }
       id := this.ranges.AddQuery(minScore, maxScore, limit);
       var docs := this.ranges.GetDocs(id);
       var output := new Retrieval[|docs|];
@@ -685,14 +747,21 @@ module FastEngine {
 
     method {:isolate_assertions} ChangeDeferredCore(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int, inMemory: bool) returns (result: Result)
       requires !inMemory || this.TableValid()
+      requires this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
       requires this.ranges.IndexesReady()
+      requires hasOld ==> (oldScore, id) in PairsOf(this.ranges.docs.Entries())
+      requires inMemory && hasOld ==> this.HasValue(id, oldScore)
+      requires inMemory && !hasOld ==> !this.Contains(id)
+      requires !hasOld && hasNew ==>
+        (forall pair: (int, int) :: pair in PairsOf(this.ranges.docs.Entries()) ==> pair.1 != id)
       requires hasOld && !(hasNew && oldScore == newScore) ==>
         this.ranges.UpdateReady(oldScore, id, true) &&
         (oldScore, id) in PairsOf(this.ranges.docs.Entries())
       requires hasNew && !(hasOld && oldScore == newScore) ==>
         (newScore, id) !in PairsOf(this.ranges.docs.Entries())
       requires {this, this.keys, this.values, this.slots} *
-        (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+        ({this.ranges, this.ranges.queries} + this.ranges.docs.Repr +
+          this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
       requires this.retrievalWorker.Valid() && !this.retrievalWorker.stopped && !this.retrievalWorker.exhausted
       requires this.retrievalWorker.Footprint() *
         ({this, this.keys, this.values, this.slots} + this.ranges.docs.Repr +
@@ -712,12 +781,30 @@ module FastEngine {
         exists entry: IndexEntry :: (entry in old(this.ranges.queryIndex.Entries()) &&
           entry.id == queryId &&
           EntryMatches(entry, newScore, EntriesBeforeRank(old(this.ranges.docs.Entries()), newScore, true, id))))
+      ensures hasOld && hasNew && oldScore != newScore ==>
+        (forall queryId: int :: queryId in result.matchedNew <==>
+          exists entry: IndexEntry :: (entry in old(this.ranges.queryIndex.Entries()) &&
+            entry.id == queryId &&
+            EntryMatches(ShiftEntry(entry, oldScore, -1), newScore,
+              EntriesBeforeRank(old(this.ranges.docs.Entries()), newScore, true, id) -
+                (if EntryBeforeRank((oldScore, id), newScore, true, id) then 1 else 0))))
       ensures hasOld && hasNew && oldScore == newScore ==>
         result.matchedNew == result.matchedOld && result.evictions == [] && result.retrievals == []
       ensures this.retrievalWorker == old(this.retrievalWorker)
       ensures this.retrievalWorker.Valid()
       ensures this.ranges.IndexesReady()
       ensures !inMemory || this.TableValid()
+      ensures !inMemory ==>
+        this.keys == old(this.keys) && this.values == old(this.values) &&
+        this.slots == old(this.slots) && this.documentCount == old(this.documentCount)
+      ensures !inMemory ==>
+        this.keys[..] == old(this.keys[..]) &&
+        this.values[..] == old(this.values[..]) &&
+        this.slots[..] == old(this.slots[..])
+      ensures !inMemory ==> this.TableValid() == old(this.TableValid())
+      ensures !inMemory ==> this.keys.Length == this.slots.Length &&
+        this.values.Length == this.slots.Length
+      ensures !inMemory ==> this.Contains(id) == old(this.Contains(id))
       ensures PairsOf(this.ranges.docs.Entries()) ==
         (if hasOld && hasNew && oldScore == newScore then PairsOf(old(this.ranges.docs.Entries()))
          else ((PairsOf(old(this.ranges.docs.Entries())) - (if hasOld then {(oldScore, id)} else {})) +
@@ -725,6 +812,9 @@ module FastEngine {
     {
       var change := this.ChangeCore(id, hasOld, oldScore, hasNew, newScore, inMemory);
       this.retrievalWorker.FootprintUnchanged();
+      assert this.retrievalWorker.Footprint() *
+        ({this, this.keys, this.values, this.slots} + this.ranges.docs.Repr +
+          this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {};
       var docs := seq(|change.retrievals|, i requires 0 <= i < |change.retrievals| => change.retrievals[i].docId);
       var queries := seq(|change.retrievals|, i requires 0 <= i < |change.retrievals| => change.retrievals[i].queryId);
       ghost var docFrame := this.ranges.docs.Repr;
@@ -734,6 +824,7 @@ module FastEngine {
       this.retrievalWorker.RegisterAndResolve(docs, queries, id);
       assert unchanged@AfterChange(this, this.keys, this.values, this.slots, this.ranges, this.ranges.queries,
         docFrame, indexFrame, queryFrame);
+      assert this.ranges == old(this.ranges);
       assert this.ranges.IndexesReady();
       result := Result(change.docId, change.hasOld, change.oldScore, change.hasNew, change.newScore, change.matchedOld, change.matchedNew, change.evictions, []);
     }
@@ -752,7 +843,8 @@ module FastEngine {
       requires hasNew && !(hasOld && oldScore == newScore) ==>
         (newScore, id) !in PairsOf(this.ranges.docs.Entries())
       requires {this, this.keys, this.values, this.slots} *
-        (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+        ({this.ranges, this.ranges.queries} + this.ranges.docs.Repr +
+          this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
       requires this.retrievalWorker.Valid() && !this.retrievalWorker.stopped && !this.retrievalWorker.exhausted
       requires this.retrievalWorker.Footprint() *
         ({this, this.keys, this.values, this.slots} + this.ranges.docs.Repr +
@@ -770,6 +862,13 @@ module FastEngine {
         exists entry: IndexEntry :: (entry in old(this.ranges.queryIndex.Entries()) &&
           entry.id == queryId &&
           EntryMatches(entry, newScore, EntriesBeforeRank(old(this.ranges.docs.Entries()), newScore, true, id))))
+      ensures hasOld && hasNew && oldScore != newScore ==>
+        (forall queryId: int :: queryId in result.matchedNew <==>
+          exists entry: IndexEntry :: (entry in old(this.ranges.queryIndex.Entries()) &&
+            entry.id == queryId &&
+            EntryMatches(ShiftEntry(entry, oldScore, -1), newScore,
+              EntriesBeforeRank(old(this.ranges.docs.Entries()), newScore, true, id) -
+                (if EntryBeforeRank((oldScore, id), newScore, true, id) then 1 else 0))))
       ensures this.retrievalWorker == old(this.retrievalWorker) && this.retrievalWorker.Valid()
       ensures this.ranges.IndexesReady() && this.TableValid()
     {
@@ -778,6 +877,7 @@ module FastEngine {
 
     method ChangeDeferredExternal(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result)
       requires this.ranges.IndexesReady()
+      requires this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
       requires hasOld ==> (oldScore, id) in PairsOf(this.ranges.docs.Entries())
       requires !hasOld && hasNew ==>
         (forall pair: (int, int) :: pair in PairsOf(this.ranges.docs.Entries()) ==> pair.1 != id)
@@ -787,7 +887,8 @@ module FastEngine {
       requires hasNew && !(hasOld && oldScore == newScore) ==>
         (newScore, id) !in PairsOf(this.ranges.docs.Entries())
       requires {this, this.keys, this.values, this.slots} *
-        (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+        ({this.ranges, this.ranges.queries} + this.ranges.docs.Repr +
+          this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
       requires this.retrievalWorker.Valid() && !this.retrievalWorker.stopped && !this.retrievalWorker.exhausted
       requires this.retrievalWorker.Footprint() *
         ({this, this.keys, this.values, this.slots} + this.ranges.docs.Repr +
@@ -805,6 +906,13 @@ module FastEngine {
         exists entry: IndexEntry :: (entry in old(this.ranges.queryIndex.Entries()) &&
           entry.id == queryId &&
           EntryMatches(entry, newScore, EntriesBeforeRank(old(this.ranges.docs.Entries()), newScore, true, id))))
+      ensures hasOld && hasNew && oldScore != newScore ==>
+        (forall queryId: int :: queryId in result.matchedNew <==>
+          exists entry: IndexEntry :: (entry in old(this.ranges.queryIndex.Entries()) &&
+            entry.id == queryId &&
+            EntryMatches(ShiftEntry(entry, oldScore, -1), newScore,
+              EntriesBeforeRank(old(this.ranges.docs.Entries()), newScore, true, id) -
+                (if EntryBeforeRank((oldScore, id), newScore, true, id) then 1 else 0))))
       ensures this.retrievalWorker == old(this.retrievalWorker) && this.retrievalWorker.Valid()
       ensures this.ranges.IndexesReady()
     {
@@ -927,13 +1035,12 @@ module FastEngine {
         (forall k: nat, l: nat :: k < l < |docs| ==> indices[k] < indices[l]));
     }
 
-    method Change(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result)
+    method {:isolate_assertions} Change(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int) returns (result: Result)
       requires this.TableValid()
       requires this.ranges.IndexesReady()
+      requires this.TableIndexConsistent()
       requires hasOld ==> (oldScore, id) in PairsOf(this.ranges.docs.Entries())
-      requires hasOld ==> this.HasValue(id, oldScore)
-      requires !hasOld ==> !this.Contains(id)
-      requires !hasOld && hasNew ==>
+      requires !hasOld ==>
         (forall pair: (int, int) :: pair in PairsOf(this.ranges.docs.Entries()) ==> pair.1 != id)
       requires hasOld && !(hasNew && oldScore == newScore) ==>
         this.ranges.UpdateReady(oldScore, id, true) &&
@@ -941,15 +1048,18 @@ module FastEngine {
       requires hasNew && !(hasOld && oldScore == newScore) ==>
         (newScore, id) !in PairsOf(this.ranges.docs.Entries())
       requires {this, this.keys, this.values, this.slots} *
-        (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+        ({this.ranges, this.ranges.queries} + this.ranges.docs.Repr +
+          this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
       modifies this`keys, this`values, this`slots, this`documentCount, this.keys, this.values, this.slots,
         this.ranges.docs.Repr, this.ranges.queryIndex.Repr, this.ranges.QueryObjects()
       ensures result.docId == id
       ensures result.hasOld == hasOld && result.oldScore == oldScore
       ensures result.hasNew == hasNew && result.newScore == newScore
+      ensures this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
       ensures hasNew ==> this.HasValue(id, newScore)
       ensures forall otherId: int :: otherId != id ==>
         this.Contains(otherId) == old(this.Contains(otherId))
+      ensures !hasOld ==> result.matchedOld == []
       ensures !hasNew ==> result.matchedNew == []
       ensures forall queryId: int :: queryId in result.matchedOld <==>
         hasOld && (exists entry: IndexEntry :: (entry in old(this.ranges.queryIndex.Entries()) &&
@@ -959,12 +1069,21 @@ module FastEngine {
         exists entry: IndexEntry :: (entry in old(this.ranges.queryIndex.Entries()) &&
           entry.id == queryId &&
           EntryMatches(entry, newScore, EntriesBeforeRank(old(this.ranges.docs.Entries()), newScore, true, id))))
+      ensures hasOld && hasNew && oldScore != newScore ==>
+        (forall queryId: int :: queryId in result.matchedNew <==>
+          exists entry: IndexEntry :: (entry in old(this.ranges.queryIndex.Entries()) &&
+            entry.id == queryId &&
+            EntryMatches(ShiftEntry(entry, oldScore, -1), newScore,
+              EntriesBeforeRank(old(this.ranges.docs.Entries()), newScore, true, id) -
+                (if EntryBeforeRank((oldScore, id), newScore, true, id) then 1 else 0))))
       ensures hasOld && hasNew && oldScore == newScore ==>
         result.matchedNew == result.matchedOld && result.evictions == [] && result.retrievals == []
       ensures this.ranges.IndexesReady()
       ensures this.TableValid()
+      ensures this.TableIndexConsistent()
       ensures {this, this.keys, this.values, this.slots} *
-        (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+        ({this.ranges, this.ranges.queries} + this.ranges.docs.Repr +
+          this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
       ensures this.keys == old(this.keys) || fresh(this.keys)
       ensures this.values == old(this.values) || fresh(this.values)
       ensures this.slots == old(this.slots) || fresh(this.slots)
@@ -976,16 +1095,48 @@ module FastEngine {
          else ((PairsOf(old(this.ranges.docs.Entries())) - (if hasOld then {(oldScore, id)} else {})) +
            (if hasNew then {(newScore, id)} else {})))
     {
+      if !hasOld {
+        this.TableIndexConsistentExcludesAbsentId(id);
+      }
+      result := this.ChangeCore(id, hasOld, oldScore, hasNew, newScore, false);
+      ghost var docFrame := this.ranges.docs.Repr;
+      ghost var indexFrame := this.ranges.queryIndex.Repr;
+      ghost var queryFrame := this.ranges.QueryObjects();
+      label BeforeTableSync:
       if hasNew {
         this.Put(id, newScore);
       } else if hasOld {
         var removed, removedSlot := this.Delete(id);
       }
-      result := this.ChangeCore(id, hasOld, oldScore, hasNew, newScore, false);
+      assert unchanged@BeforeTableSync(this.ranges, this.ranges.docs,
+        this.ranges.queryIndex, this.ranges.queries, docFrame, indexFrame, queryFrame);
+      assert this.ranges.IndexesReady();
+      assert this.TableIndexConsistent() by {
+        forall docId: int, score: int
+          ensures this.HasValue(docId, score) <==>
+            (score, docId) in PairsOf(this.ranges.docs.Entries())
+        {
+          if docId == id {
+            if hasNew {
+              assert this.HasValue(id, score) <==> score == newScore;
+              assert (score, id) in PairsOf(this.ranges.docs.Entries()) <==> score == newScore;
+            } else {
+              assert !this.Contains(id);
+              assert !this.HasValue(id, score);
+              assert (score, id) !in PairsOf(this.ranges.docs.Entries());
+            }
+          } else {
+            assert this.HasValue(docId, score) == old(this.HasValue(docId, score));
+            assert ((score, docId) in PairsOf(this.ranges.docs.Entries())) ==
+              ((score, docId) in PairsOf(old(this.ranges.docs.Entries())));
+          }
+        }
+      }
     }
 
     method {:isolate_assertions} ChangeCore(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int, inMemory: bool) returns (result: Result)
       requires !inMemory || this.TableValid()
+      requires this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
       requires this.ranges.IndexesReady()
       requires hasOld ==> (oldScore, id) in PairsOf(this.ranges.docs.Entries())
       requires inMemory && hasOld ==> this.HasValue(id, oldScore)
@@ -998,7 +1149,8 @@ module FastEngine {
       requires hasNew && !(hasOld && oldScore == newScore) ==>
         (newScore, id) !in PairsOf(this.ranges.docs.Entries())
       requires {this, this.keys, this.values, this.slots} *
-        (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
+        ({this.ranges, this.ranges.queries} + this.ranges.docs.Repr +
+          this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
       modifies this`keys, this`values, this`slots, this`documentCount, this.keys, this.values, this.slots,
         this.ranges.docs.Repr, this.ranges.queryIndex.Repr, this.ranges.QueryObjects()
       ensures result.docId == id
@@ -1026,6 +1178,17 @@ module FastEngine {
       ensures this.retrievalWorker == old(this.retrievalWorker)
       ensures this.ranges.IndexesReady()
       ensures !inMemory || this.TableValid()
+      ensures !inMemory ==>
+        this.keys == old(this.keys) && this.values == old(this.values) &&
+        this.slots == old(this.slots) && this.documentCount == old(this.documentCount)
+      ensures !inMemory ==>
+        this.keys[..] == old(this.keys[..]) &&
+        this.values[..] == old(this.values[..]) &&
+        this.slots[..] == old(this.slots[..])
+      ensures !inMemory ==> this.TableValid() == old(this.TableValid())
+      ensures !inMemory ==> this.keys.Length == this.slots.Length &&
+        this.values.Length == this.slots.Length
+      ensures !inMemory ==> this.Contains(id) == old(this.Contains(id))
       ensures {this, this.keys, this.values, this.slots} *
         (this.ranges.docs.Repr + this.ranges.queryIndex.Repr + this.ranges.QueryObjects()) == {}
       ensures this.keys == old(this.keys) || fresh(this.keys)

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{RwLock, mpsc};
 use serde::{Serialize};
+use tracing::warn;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DocState {
@@ -49,20 +50,62 @@ impl ConnectionRegistry {
     }
 
     /// Send notification to a specific connection
-    pub async fn notify(&self, connection_id: u64, notification: Notification) {
-        let conns = self.connections.read().await;
-        if let Some(sender) = conns.get(&connection_id) {
-            let _ = sender.send(notification);
+    pub async fn notify(
+        &self,
+        connection_id: u64,
+        notification: Notification,
+    ) {
+        let mut conns = self.connections.write().await;
+        if let Some(error) = conns
+            .get(&connection_id)
+            .and_then(|sender| sender.send(notification).err())
+        {
+            warn!("Notification channel closed for connection {}: {}", connection_id, error);
+            conns.remove(&connection_id);
         }
     }
 
     /// Send notification to multiple connections
-    pub async fn notify_many(&self, connection_ids: &[u64], notification: Notification) {
-        let conns = self.connections.read().await;
+    pub async fn notify_many(
+        &self,
+        connection_ids: &[u64],
+        notification: Notification,
+    ) {
+        let mut conns = self.connections.write().await;
+        let mut failed_connections = Vec::new();
         for conn_id in connection_ids {
             if let Some(sender) = conns.get(conn_id) {
-                let _ = sender.send(notification.clone());
+                if let Err(error) = sender.send(notification.clone()) {
+                    warn!("Notification channel closed for connection {}: {}", conn_id, error);
+                    failed_connections.push(*conn_id);
+                }
             }
         }
+        for connection_id in failed_connections {
+            conns.remove(&connection_id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn notify_removes_a_closed_connection_channel() {
+        let registry = ConnectionRegistry::new();
+        let (sender, receiver) = mpsc::unbounded_channel();
+        registry.register(1, sender).await;
+        drop(receiver);
+
+        let notification = Notification::Removed {
+            id: 7,
+            old: DocState {
+                score: Some(12),
+                timestamp: None,
+            },
+        };
+        registry.notify(1, notification).await;
+        assert!(!registry.connections.read().await.contains_key(&1));
     }
 }
