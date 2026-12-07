@@ -396,6 +396,27 @@ implementation is claimed. No percentage is inferred from verifier counts.
   proves all exported engine operations, including event payloads and store/index
   consistency under their stated preconditions.
 
+   The 2026-12-07 engine repair makes `TableIndexConsistent` well formed by
+   guarding `HasValue` with the table-array length equalities. `ChangeCore`
+   now exposes those equalities before its value postcondition and separates
+   the index transition (`RangeQueries.ChangeDocuments`) from query refilling
+   (`Engine.RefillChanges`). Explicit phase frames preserve table contents,
+   index validity, and allocation freshness across calls and loops; the
+   existing core postconditions remain enabled.
+
+   Focused checks pass with Dafny 4.11.0, one CPU, 1 GiB RAM/no extra swap,
+   one solver core, and a 20-second assertion limit:
+   `ChangeCore` (466 obligations), `ChangeDocuments` (184),
+   `RefillChanges` (164), the consistency predicate/absence lemma (3),
+   synchronous `Change` (295), deferred core/wrappers (289), and
+   `SequentialInsertLifecycle` (178), each with zero errors.
+   The runtime engine smoke exposed a separate synchronous-wrapper handoff
+   bug: external-mode core retrievals carried placeholder zero scores.
+   `LoadRetrievalScores` now materializes them after table synchronization;
+   its 27 obligations verify, and the engine smoke passes with `--no-verify`
+   compilation followed by execution. This runtime check is not a full
+   included-files proof or top-k/event refinement.
+
 8. **Service and I/O integration - Not started.** Specify the adapter contract
    for LMDB transactions, missing data, errors, persistence and recovery;
    implement and test the intended asynchronous scheduler, protocol and

@@ -207,8 +207,9 @@ module FastEngine {
       reads this, this.keys, this.values, this.slots, this.ranges, this.ranges.docs,
         this.ranges.docs.Repr
     {
-      forall id: int, score: int ::
-        this.HasValue(id, score) <==> (score, id) in PairsOf(this.ranges.docs.Entries())
+      this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length &&
+      (forall id: int, score: int ::
+        this.HasValue(id, score) <==> (score, id) in PairsOf(this.ranges.docs.Entries()))
     }
 
     lemma TableIndexConsistentExcludesAbsentId(id: int)
@@ -1132,6 +1133,37 @@ module FastEngine {
           }
         }
       }
+      var scored := this.LoadRetrievalScores(result.retrievals);
+      result := result.(retrievals := scored);
+    }
+
+    method {:isolate_assertions} LoadRetrievalScores(requests: seq<Retrieval>)
+        returns (loaded: seq<Retrieval>)
+      requires this.TableValid()
+      ensures |loaded| <= |requests|
+      ensures forall item: Retrieval :: item in loaded ==> (this.HasValue(item.docId, item.score) &&
+        (exists request: Retrieval :: request in requests &&
+          request.docId == item.docId && request.queryId == item.queryId))
+    {
+      var output := new Retrieval[|requests|];
+      var count := 0;
+      var index := 0;
+      while index < |requests|
+        invariant index <= |requests|
+        invariant count <= index
+        invariant forall item: Retrieval :: item in output[..count] ==> (this.HasValue(item.docId, item.score) &&
+          (exists request: Retrieval :: request in requests[..index] &&
+            request.docId == item.docId && request.queryId == item.queryId))
+      {
+        var request := requests[index];
+        var found, score := this.Lookup(request.docId);
+        if found {
+          output[count] := Retrieval(request.docId, score, request.queryId);
+          count := count + 1;
+        }
+        index := index + 1;
+      }
+      loaded := output[..count];
     }
 
     method {:isolate_assertions} ChangeCore(id: int, hasOld: bool, oldScore: int, hasNew: bool, newScore: int, inMemory: bool) returns (result: Result)
@@ -1158,6 +1190,7 @@ module FastEngine {
       ensures result.hasNew == hasNew && result.newScore == newScore
       ensures !hasOld ==> result.matchedOld == []
       ensures !hasNew ==> result.matchedNew == []
+      ensures this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
       ensures inMemory && hasNew ==> this.HasValue(id, newScore)
       ensures forall queryId: int :: queryId in result.matchedOld <==>
         hasOld && (exists entry: IndexEntry :: (entry in old(this.ranges.queryIndex.Entries()) &&
@@ -1206,7 +1239,6 @@ module FastEngine {
       ghost var indexFrame := this.ranges.queryIndex.Repr;
       ghost var queryFrame := this.ranges.QueryObjects();
       ghost var beforeDocs := this.ranges.docs.Entries();
-      ghost var beforeIndex := this.ranges.queryIndex.Entries();
       forall obj: object | obj in docFrame + indexFrame + queryFrame
         ensures obj != this && obj != this.keys && obj != this.values && obj != this.slots
       {
@@ -1222,6 +1254,12 @@ module FastEngine {
       }
       assert unchanged@BeforeTable(this.ranges, this.ranges.queries, docFrame, indexFrame, queryFrame);
       assert this.ranges.IndexesReady();
+      assert this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length;
+      assert inMemory ==> this.TableValid();
+      assert inMemory && hasNew ==> this.HasValue(id, newScore);
+      assert this.keys == old(this.keys) || fresh(this.keys);
+      assert this.values == old(this.values) || fresh(this.values);
+      assert this.slots == old(this.slots) || fresh(this.slots);
       if hasOld && hasNew && oldScore == newScore {
         var covering := this.ranges.Covering(oldScore, id);
         result := Result(id, hasOld, oldScore, hasNew, newScore, covering, covering, [], []);
@@ -1230,27 +1268,71 @@ module FastEngine {
       var oldMatches: seq<int> := [];
       var newMatches: seq<int> := [];
       var blocked: seq<int> := [];
-      if hasOld { oldMatches := this.ranges.RemoveDocument(oldScore, id); }
-      if hasNew {
-        this.ranges.ReadyToAdd(newScore, id);
-        ghost var preAddIndex := this.ranges.queryIndex.Entries();
-        ghost var preAddRank := EntriesBeforeRank(this.ranges.docs.Entries(), newScore, true, id);
-        if hasOld {
-          assert preAddRank == EntriesBeforeRank(beforeDocs, newScore, true, id) -
-            (if EntryBeforeRank((oldScore, id), newScore, true, id) then 1 else 0) by {
-            EntriesBeforeRankAfterRemove(beforeDocs, this.ranges.docs.Entries(), (oldScore, id), newScore, true, id);
-          }
-        }
-        newMatches, blocked := this.ranges.AddDocument(newScore, id);
-        if hasOld {
-          assert forall queryId: int :: queryId in newMatches <==>
-            exists entry: IndexEntry :: (entry in beforeIndex && entry.id == queryId &&
-              EntryMatches(ShiftEntry(entry, oldScore, -1), newScore, preAddRank)) by {
-            ShiftedMatches(beforeIndex, preAddIndex, oldScore, -1, newScore, preAddRank, newMatches);
-          }
-        }
-      }
+      label BeforeIndexChange:
+      oldMatches, newMatches, blocked :=
+        this.ranges.ChangeDocuments(id, hasOld, oldScore, hasNew, newScore);
+      assert unchanged@BeforeIndexChange(this, this.keys, this.values, this.slots);
+      assert inMemory && hasNew ==> this.HasValue(id, newScore);
+      assert this.keys == old(this.keys) || fresh(this.keys);
+      assert this.values == old(this.values) || fresh(this.values);
+      assert this.slots == old(this.slots) || fresh(this.slots);
 
+      assert this.ranges.IndexesReady();
+      assert inMemory ==> this.TableValid();
+      assert this.ranges.QueryObjects() == queryFrame;
+      assert fresh(this.ranges.docs.Repr - docFrame);
+      assert fresh(this.ranges.queryIndex.Repr - indexFrame);
+      assert PairsOf(this.ranges.docs.Entries()) ==
+        (PairsOf(beforeDocs) - (if hasOld then {(oldScore, id)} else {})) +
+          (if hasNew then {(newScore, id)} else {});
+      ghost var changedDocFrame := this.ranges.docs.Repr;
+      ghost var changedIndexFrame := this.ranges.queryIndex.Repr;
+      label AfterIndex:
+      var retrieved := this.RefillChanges(oldMatches, newMatches, inMemory);
+      assert unchanged@AfterIndex(this, this.keys, this.values, this.slots,
+        this.ranges, this.ranges.queries, changedDocFrame, changedIndexFrame);
+      assert inMemory && hasNew ==> this.HasValue(id, newScore);
+      assert this.keys == old(this.keys) || fresh(this.keys);
+      assert this.values == old(this.values) || fresh(this.values);
+      assert this.slots == old(this.slots) || fresh(this.slots);
+      assert this.retrievalWorker == old(this.retrievalWorker);
+
+      var evictions := new Eviction[|blocked|];
+      var evictionCount := 0;
+      var index := 0;
+      while index < |blocked|
+        modifies evictions
+        invariant index <= |blocked|
+        invariant evictionCount <= index
+        invariant this.ranges.docs.Valid()
+      {
+        var queryId := blocked[index];
+        if queryId >= 0 && !(queryId in oldMatches) {
+          var found, evicted := this.ranges.PickOverflowDoc(queryId as nat);
+          if found {
+            evictions[evictionCount] := Eviction(queryId, evicted);
+            evictionCount := evictionCount + 1;
+          }
+        }
+        index := index + 1;
+      }
+      result := Result(id, hasOld, oldScore, hasNew, newScore, oldMatches, newMatches,
+        evictions[..evictionCount], retrieved);
+    }
+
+    method {:isolate_assertions} RefillChanges(oldMatches: seq<int>, newMatches: seq<int>, inMemory: bool)
+        returns (retrieved: seq<Retrieval>)
+      requires this.ranges.IndexesReady()
+      requires this.keys.Length == this.slots.Length && this.values.Length == this.slots.Length
+      requires inMemory ==> this.TableValid()
+      requires {this, this.keys, this.values, this.slots, this.ranges, this.ranges.queries} *
+        this.ranges.QueryObjects() == {}
+      modifies this.ranges.QueryObjects()
+      ensures this.ranges.IndexesReady()
+    {
+      ghost var changedDocFrame := this.ranges.docs.Repr;
+      ghost var changedIndexFrame := this.ranges.queryIndex.Repr;
+      label AfterIndex:
       var retrievals := new Retrieval[|oldMatches|];
       var retrievalCount := 0;
       var index := 0;
@@ -1270,6 +1352,8 @@ module FastEngine {
         modifies retrievals, this.ranges.QueryObjects()
         invariant index <= |oldMatches|
         invariant retrievalCount <= index
+        invariant unchanged@AfterIndex(this, this.keys, this.values, this.slots,
+          this.ranges, this.ranges.queries, changedDocFrame, changedIndexFrame)
         invariant inMemory ==> this.TableValid()
         invariant this.ranges.docs.Valid()
         invariant this.ranges.IndexesReady()
@@ -1296,26 +1380,7 @@ module FastEngine {
         index := index + 1;
       }
 
-      var evictions := new Eviction[|blocked|];
-      var evictionCount := 0;
-      index := 0;
-      while index < |blocked|
-        modifies evictions
-        invariant index <= |blocked|
-        invariant evictionCount <= index
-        invariant this.ranges.docs.Valid()
-      {
-        var queryId := blocked[index];
-        if queryId >= 0 && !(queryId in oldMatches) {
-          var found, evicted := this.ranges.PickOverflowDoc(queryId as nat);
-          if found {
-            evictions[evictionCount] := Eviction(queryId, evicted);
-            evictionCount := evictionCount + 1;
-          }
-        }
-        index := index + 1;
-      }
-      result := Result(id, hasOld, oldScore, hasNew, newScore, oldMatches, newMatches, evictions[..evictionCount], retrievals[..retrievalCount]);
+      retrieved := retrievals[..retrievalCount];
     }
   }
 }

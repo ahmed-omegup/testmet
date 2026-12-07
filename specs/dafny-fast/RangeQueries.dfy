@@ -605,6 +605,71 @@ module FastRangeQueries {
       docId := if found then id else 0;
     }
 
+    method {:isolate_assertions} ChangeDocuments(id: int, hasOld: bool, oldScore: int,
+        hasNew: bool, newScore: int)
+        returns (oldMatches: seq<int>, newMatches: seq<int>, blocked: seq<int>)
+      requires this.IndexesReady()
+      requires !(hasOld && hasNew && oldScore == newScore)
+      requires hasOld ==> (this.UpdateReady(oldScore, id, true) &&
+        (oldScore, id) in PairsOf(this.docs.Entries()))
+      requires hasNew ==> (newScore, id) !in PairsOf(this.docs.Entries())
+      modifies this.docs.Repr, this.queryIndex.Repr, this.QueryObjects()
+      ensures this.IndexesReady()
+      ensures this.QueryObjects() == old(this.QueryObjects())
+      ensures fresh(this.docs.Repr - old(this.docs.Repr))
+      ensures fresh(this.queryIndex.Repr - old(this.queryIndex.Repr))
+      ensures PairsOf(this.docs.Entries()) ==
+        (PairsOf(old(this.docs.Entries())) - (if hasOld then {(oldScore, id)} else {})) +
+          (if hasNew then {(newScore, id)} else {})
+      ensures !hasOld ==> oldMatches == []
+      ensures !hasNew ==> newMatches == []
+      ensures forall queryId: int :: queryId in oldMatches <==>
+        hasOld && (exists entry: IndexEntry :: (entry in old(this.queryIndex.Entries()) &&
+          entry.id == queryId &&
+          EntryMatches(entry, oldScore, EntriesBeforeRank(old(this.docs.Entries()), oldScore, true, id))))
+      ensures !hasOld && hasNew ==> (forall queryId: int :: queryId in newMatches <==>
+        exists entry: IndexEntry :: entry in old(this.queryIndex.Entries()) &&
+          entry.id == queryId &&
+          EntryMatches(entry, newScore, EntriesBeforeRank(old(this.docs.Entries()), newScore, true, id)))
+      ensures hasOld && hasNew ==> (forall queryId: int :: queryId in newMatches <==>
+        exists entry: IndexEntry :: entry in old(this.queryIndex.Entries()) &&
+          entry.id == queryId && EntryMatches(ShiftEntry(entry, oldScore, -1), newScore,
+            EntriesBeforeRank(old(this.docs.Entries()), newScore, true, id) -
+              (if EntryBeforeRank((oldScore, id), newScore, true, id) then 1 else 0)))
+    {
+      ghost var beforeDocs := this.docs.Entries();
+      ghost var beforeIndex := this.queryIndex.Entries();
+      oldMatches, newMatches, blocked := [], [], [];
+      if !hasOld {
+        if hasNew {
+          this.ReadyToAdd(newScore, id);
+          newMatches, blocked := this.AddDocument(newScore, id);
+        }
+        return;
+      }
+      oldMatches := this.RemoveDocument(oldScore, id);
+      assert forall queryId: int :: queryId in oldMatches <==>
+        exists entry: IndexEntry :: (entry in beforeIndex && entry.id == queryId &&
+          EntryMatches(entry, oldScore, EntriesBeforeRank(beforeDocs, oldScore, true, id)));
+      if !hasNew { return; }
+      this.ReadyToAdd(newScore, id);
+      ghost var removedIndexFrame := this.queryIndex.Repr;
+      ghost var preAddIndex := this.queryIndex.Entries();
+      ghost var preAddRank := EntriesBeforeRank(this.docs.Entries(), newScore, true, id);
+      EntriesBeforeRankAfterRemove(beforeDocs, this.docs.Entries(),
+        (oldScore, id), newScore, true, id);
+      ghost var cutoff := EntriesBeforeRank(beforeDocs, newScore, true, id) -
+        (if EntryBeforeRank((oldScore, id), newScore, true, id) then 1 else 0);
+      assert preAddRank == cutoff;
+      newMatches, blocked := this.AddDocument(newScore, id);
+      assert fresh(this.queryIndex.Repr - old(this.queryIndex.Repr)) by {
+        assert this.queryIndex.Repr - old(this.queryIndex.Repr) <=
+          (this.queryIndex.Repr - removedIndexFrame) +
+            (removedIndexFrame - old(this.queryIndex.Repr));
+      }
+      ShiftedMatches(beforeIndex, preAddIndex, oldScore, -1, newScore, cutoff, newMatches);
+    }
+
     method FillGap(id: nat) returns (found: bool, docId: int)
       requires this.docs.Valid()
       requires id < this.queries.Length && this.queries[id] != null ==>
