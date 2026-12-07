@@ -46,6 +46,46 @@ scores, matched query IDs, evictions, and retrieval requests. This is an
 internal value-bearing result, not a client wire event; the TCP worker still
 uses the benchmark protocol and does not deliver per-document notifications.
 
+## Injected snapshot source
+
+[`ServicePlugins.dfy`](ServicePlugins.dfy) defines the snapshot-source contract
+and an in-memory implementation. [`ServiceBootstrap.dfy`](ServiceBootstrap.dfy)
+injects a source and seeds a new engine with exactly its unique documents, or
+returns the source error without creating an engine. The
+[`PostgresSnapshotSource.cs`](PostgresSnapshotSource.cs) adapter captures one
+read-only, repeatable-read snapshot and caches it. It expects
+`public.docs(id, score)` with non-null PostgreSQL integer values and rejects
+duplicate IDs or other types. It does not read column families.
+
+The C# adapter, Npgsql and PostgreSQL are trusted, not Dafny-proved. This is
+only a snapshot: there is no coordinated WAL position, change-stream plugin,
+durable outbox, WebSocket delivery or full service proof. The ghost outbox in
+[`ServiceRefinement.dfy`](ServiceRefinement.dfy) is a conditional model, not
+an implemented queue. Its increasing sequence numbers are abstract and are
+not PostgreSQL LSNs. It models the changed document only, not top-k evictions
+or retrievals affecting other documents.
+
+To build and test the snapshot adapter, choose an absolute writable output
+directory and an **empty disposable PostgreSQL database** (the smoke test
+creates and alters `public.docs`):
+
+```sh
+export OUTPUT_DIR=/absolute/path/to/output
+mkdir -p "$OUTPUT_DIR"
+docker run --rm --cpus=1 --memory=1g --memory-swap=1g \
+  -v "$PWD:/work:ro" -v "$OUTPUT_DIR:/output" -w /work xtrm0/dafny:4.11.0 \
+  dafny build specs/dafny-fast/ServiceBootstrap.dfy --no-verify --allow-warnings \
+  -o /output/ServiceBootstrapBuild
+dotnet build specs/dafny-fast/PostgresSnapshotSmoke.csproj \
+  --artifacts-path "$OUTPUT_DIR/artifacts" \
+  -p:DafnyPluginAssembly="$OUTPUT_DIR/ServiceBootstrapBuild.dll"
+POSTGRES_TEST_CONNECTION='Host=...;Username=...;Database=...' \
+  dotnet "$OUTPUT_DIR/artifacts/bin/PostgresSnapshotSmoke/debug/PostgresSnapshotSmoke.dll"
+```
+
+The build command does not verify the Dafny program. Proof checks and their
+limits are described in the [verification plan](VERIFICATION_PLAN.md).
+
 ## TCP worker
 
 ```sh

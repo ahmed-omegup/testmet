@@ -20,6 +20,36 @@ Status labels: **Done** means the stated gate is met; **In progress** means only
 the listed part is complete; **Not started** means no proof of this fast
 implementation is claimed. No percentage is inferred from verifier counts.
 
+## Snapshot injection and service model
+
+`ServicePlugins.dfy` verifies a source contract, an in-memory implementation
+and a framework caller. Success returns a stable snapshot with unique document
+IDs; failure carries a nonempty message. `ServiceBootstrap.Initialize` composes
+the injected source with a fresh actual `Engine`, proving that success seeds
+exactly the snapshot pairs and preserves the table/index consistency, and that
+failure returns no engine. It does not establish a complete service lifecycle.
+`Engine.Seed` additionally exposes frame and freshness facts for this loop.
+
+With Dafny 4.11.0, Docker limited to one CPU and 1 GiB with no extra swap,
+one solver core, and a 20-second per-assertion limit, checks passed for
+`ServicePlugins.dfy` (17 verified), `ServiceBootstrap.dfy` (194 verified),
+the focused `Engine.Seed` and `ConnectionProjection.ChangeAndProject` symbols
+(2 each), and `ServiceRefinement.dfy` (134 verified). These checks do not
+verify all included files. `ServiceRefinement` proves conditional ghost
+association and outbox properties after an engine change; it assumes the
+prior associations and increasing abstract event sequence. The model is not a
+durable outbox and the sequence is not a PostgreSQL LSN. It only updates
+associations for the changed document; eviction and retrieval effects on other
+documents are not modeled.
+
+The C# PostgreSQL adapter implements the generated interface as a trusted
+boundary. Its smoke test passed against an isolated PostgreSQL 15 container,
+including empty and nonempty engine initialization, stable rereads, updated
+snapshots, source failure, and duplicate, null and non-integer rejection.
+The adapter assumes the stated schema and PostgreSQL/Npgsql snapshot behavior.
+No snapshot/WAL handoff, change stream, crash recovery, WebSocket transport,
+or proof of real adapter compliance or end-to-end delivery is present.
+
 ## Milestones
 
 1. **Behavioral contract and trust boundaries - In progress.** Define the

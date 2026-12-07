@@ -594,12 +594,20 @@ module FastEngine {
       requires this !in this.ranges.docs.Repr && this.ranges !in this.ranges.docs.Repr
       requires this.keys !in this.ranges.docs.Repr && this.values !in this.ranges.docs.Repr &&
         this.slots !in this.ranges.docs.Repr
-      modifies this, this.keys, this.values, this.slots, this.ranges.docs.Repr
+      modifies this`keys, this`values, this`slots, this`documentCount,
+        this.keys, this.values, this.slots, this.ranges.docs.Repr
       ensures this.TableValid() && this.HasValue(id, score)
       ensures this.ranges.docs.Valid()
       ensures this.TableIndexConsistent()
       ensures PairsOf(this.ranges.docs.Entries()) ==
         PairsOf(old(this.ranges.docs.Entries())) + {(score, id)}
+      ensures this.keys == old(this.keys) || fresh(this.keys)
+      ensures this.values == old(this.values) || fresh(this.values)
+      ensures this.slots == old(this.slots) || fresh(this.slots)
+      ensures fresh(this.ranges.docs.Repr - old(this.ranges.docs.Repr))
+      ensures this !in this.ranges.docs.Repr && this.ranges !in this.ranges.docs.Repr
+      ensures this.keys !in this.ranges.docs.Repr && this.values !in this.ranges.docs.Repr &&
+        this.slots !in this.ranges.docs.Repr
     {
       this.Put(id, score);
       this.ranges.SeedDocument(score, id);

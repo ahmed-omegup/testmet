@@ -114,6 +114,9 @@ module FastConnectionProjection {
       engine.keys, engine.values, engine.slots, engine.ranges.docs.Repr,
       engine.ranges.queryIndex.Repr, engine.ranges.QueryObjects()
     ensures engine.TableIndexConsistent()
+    ensures result.docId == id
+    ensures result.hasOld == hasOld && result.oldScore == oldScore
+    ensures result.hasNew == hasNew && result.newScore == newScore
     ensures events == ProjectEvents(result, queryConnections)
     ensures events.Keys == AllConnections(queryConnections)
     ensures !hasOld ==> result.matchedOld == []
